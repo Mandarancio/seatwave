@@ -1,0 +1,23 @@
+# swaylock-effects theme: clock, date, username, dark palette
+# Copied to ~/.config/swaylock/config on the target host.
+clock
+timestr=%H:%M
+datestr=%A, %d %B
+username=tcrb15
+font=Noto Sans Mono
+font-size=24
+indicator
+indicator-radius=110
+indicator-thickness=10
+color=1e1e2e00
+inside-color=1e1e2ecc
+ring-color=46a758
+ring-clear-color=e5484d
+ring-ver-color=3ca4ff
+ring-wrong-color=e5484d
+key-hl-color=46a758
+text-color=cdd6f4
+text-wrong-color=e5484d
+effect-blur=7x5
+fade-in=1
+no-inhibit
