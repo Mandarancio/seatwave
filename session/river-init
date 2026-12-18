@@ -6,4 +6,5 @@
 ~/.local/bin/make-seat-cursors 2>/dev/null || true
 ~/.local/bin/jrwm &
 ~/.local/bin/river-seat-config > ~/.cache/river-seat-config.log 2>&1 &
+~/.local/bin/river-outputs > ~/.cache/river-outputs.log 2>&1 &
 waybar &
