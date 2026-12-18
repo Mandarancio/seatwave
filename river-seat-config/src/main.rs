@@ -163,7 +163,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     ] {
         state.config.insert(dev.to_string(), "seat-a".to_string());
     }
-    for dev in ["KB150 KB & MS Mouse", "KB150 KB & MS "] {
+    for dev in ["KB150 KB & MS Mouse", "KB150 KB & MS"] {
         state.config.insert(dev.to_string(), "seat-b".to_string());
     }
 

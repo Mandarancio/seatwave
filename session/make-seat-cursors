@@ -36,10 +36,9 @@ def parse(data):
     ntoc = struct.unpack_from("<I", data, 12)[0]
     frames = []
     for i in range(ntoc):
-        t, _st, pos = struct.unpack_from("<III", data, 16 + 12 * i)
+        t, nominal, pos = struct.unpack_from("<III", data, 16 + 12 * i)
         if t != 0xFFFD0002:
             continue
-        nominal = struct.unpack_from("<I", data, pos + 4)[0]
         w, h, xhot, yhot, delay = struct.unpack_from("<IIIII", data, pos + 16)
         off = pos + 36
         frames.append((nominal, w, h, xhot, yhot, delay, data[off:off + w * h * 4]))
@@ -61,13 +60,19 @@ def recolor(px, rgb):
 
 
 def write_xcursor(frames, path):
+    # Xcursor file layout (per XcursorFileLoadImage(3)):
+    #   file header: 'Xcur', header=16, version=0x10000, ntoc
+    #   toc: ntoc x (type=0xfffd0002, subtype=nominal size, position)
+    #   image chunk (36-byte header): header=36, type=0xfffd0002,
+    #       subtype=nominal size, version=1, then width, height,
+    #       xhot, yhot, delay, then ARGB pixels
     ntoc = len(frames)
     pos = 16 + 12 * ntoc
     toc, body = b"", b""
     for nominal, w, h, xhot, yhot, delay, px in frames:
-        chunk = struct.pack("<IIII", 36 + w * h * 4, nominal, 0x10000, 0xFFFD0002)
+        chunk = struct.pack("<IIII", 36, 0xFFFD0002, nominal, 1)
         chunk += struct.pack("<IIIII", w, h, xhot, yhot, delay) + px
-        toc += struct.pack("<III", 0xFFFD0002, 1, pos)
+        toc += struct.pack("<III", 0xFFFD0002, nominal, pos)
         body += chunk
         pos += len(chunk)
     path.write_bytes(struct.pack("<4sIII", b"Xcur", 16, 0x10000, ntoc) + toc + body)

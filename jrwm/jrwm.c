@@ -362,12 +362,21 @@ static void wm_handle_output(void *data, struct river_window_manager_v1 *obj, st
 static void wm_handle_seat(void *data, struct river_window_manager_v1 *obj, struct river_seat_v1 *river_seat) {
 	static int seat_count = 0;
 	struct Seat *seat = calloc(1, sizeof(struct Seat));
-	seat->index = seat_count++;
 	seat->obj = river_seat;
 	seat->ls = river_layer_shell_v1_get_seat(layer_shell_v1, seat->obj);
 
 	wl_list_init(&seat->xkb_bindings);
 	init_xkb_bindings(seat);
+
+	// River emits seats in creation order: "default" first, then named seats.
+	// The default seat gets index -1 (no per-seat color/cursor theme); the
+	// first physical seat (seat-a) gets 0 (red), seat-b gets 1 (green), etc.
+	if (seat_count == 0) {
+		seat->index = -1;
+	} else {
+		seat->index = seat_count;
+	}
+	seat_count++;
 
 	place_seat(seat);
 	river_seat_v1_add_listener(seat->obj, &river_seat_listener, seat);

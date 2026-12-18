@@ -313,7 +313,7 @@ void seat_focus_window(struct Seat *seat, struct Window *window) {
 
 extern void manage_seat_focus(struct Seat *seat) {
 	// Give every seat its own cursor theme so the pointers can be told apart
-	if (!seat->cursor_set) {
+	if (seat->index >= 0 && !seat->cursor_set) {
 		char theme[32];
 		snprintf(theme, sizeof theme, "mpx-seat-%d", seat->index + 1);
 		river_seat_v1_set_xcursor_theme(seat->obj, theme, 24);
@@ -409,14 +409,23 @@ extern void render_seat_focus(struct Seat *seat) {
 	if (window == NULL || seat->ls_focused)
 		return;
 
-	// Two seats typing into the same window: show a neutral (white) border.
-	// Evaluated before the return above so a seat that has left the window
-	// still repaints its border back to its own colour.
-	uint32_t *color = seat->index < seat_color_count ? seat_colors[seat->index] : focused_color;
-	struct Seat *other;
-	wl_list_for_each(other, &wm.seats, link)
-		if (other != seat && !other->ls_focused && seat_window(other) == window)
-			color = shared_focus_color;
+	// Pick this seat's colour. Index -1 is the default seat (no per-seat
+	// colour); out-of-range indices also fall back to the default colour.
+	uint32_t *color = (seat->index >= 0 && seat->index < seat_color_count)
+		? seat_colors[seat->index] : focused_color;
+
+	// Show a neutral (white) border only when another seat has *explicitly*
+	// focused this same window. Comparing seat_window() is not enough: it
+	// falls back to space->focused when a seat's per-seat focus is stale, so
+	// two seats could otherwise appear to share focus just because one seat
+	// never clicked anything.
+	if (seat->focused_window != NULL) {
+		struct Seat *other;
+		wl_list_for_each(other, &wm.seats, link)
+			if (other != seat && !other->ls_focused &&
+					other->focused_window == window)
+				color = shared_focus_color;
+	}
 
 	if (window->floating) {
 		render_border(window, 0, color);
