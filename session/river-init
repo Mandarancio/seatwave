@@ -19,6 +19,10 @@ mako &
 
 # Idle/lock: lock after 10 min idle and before sleep. swaylock themes
 # itself from ~/.config/swaylock/config (clock, user, seat colours).
+# The lock command below MUST be a lock client river can hand the
+# ext-session-lock to: swaylock or swaylock-effects. Do NOT kill the lock
+# client while river is in the locked state - there is no unlock path and
+# the session stays locked until river is restarted.
 # (No output power control: river has no sway-IPC equivalent.)
 swayidle -w \
 	timeout 600 'swaylock -f' \
