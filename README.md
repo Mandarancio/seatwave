@@ -28,10 +28,14 @@ The changes here are:
   seat's keyboard is on; `seat_window()` resolves it with a fallback to
   `Space->focused`, so an untouched seat still behaves sanely.
 * **Per-seat border colour.** `seat_colors[]` in `config-mpx.c`, indexed by
-  seat position. Red for seat 1, green for seat 2.
-* **Shared focus in white.** When two seats focus the same window the border
-  turns white, and back again as soon as either seat moves to a different
-  window.
+  seat position. Red for seat 1, green for seat 2. The `default` seat gets
+  index −1 (no per-seat colour, no cursor theme) so the built-in keyboard
+  keeps working.
+* **Shared focus in white.** When two seats *explicitly* focus the same window
+  (`focused_window == window` on both sides) the border turns white, and back
+  again as soon as either seat moves to a different window. The `seat_window()`
+  fallback to `space->focused` is kept for keyboard-focus safety but does not
+  trigger the white border.
 * **Per-seat cursor theme.** `manage_seat_focus()` sends
   `river_seat_v1.set_xcursor_theme()` once per seat so the two pointers can
   be told apart.
@@ -74,8 +78,11 @@ install -m755 jrwm ~/.local/bin/jrwm
 
 `river-seat-config` builds with `cargo build --release`. The session scripts
 are plain files copied to `~/.local/bin` and `~/.config/river/`; `river-outputs`
-needs `pywayland` in a Python virtualenv, and its shebang points at that
-venv's interpreter.
+needs `pywayland` (≥ 0.4.19) in a Python virtualenv, and its shebang points at
+that venv's interpreter. The `wlr_output_management_unstable_v1` protocol module
+must be regenerated from the v4 XML (`wayland-protocols-wlr` 0.3.12) using
+`python -m pywayland.scanner`; pywayland 0.4.17 cannot decode `new_id` arguments
+in received events, which breaks the `head` event.
 
 ## Limitations
 
