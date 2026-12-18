@@ -25,5 +25,5 @@ mako &
 # the session stays locked until river is restarted.
 # (No output power control: river has no sway-IPC equivalent.)
 swayidle -w \
-	timeout 600 'swaylock -f' \
-	before-sleep 'swaylock -f' &
+	timeout 600 '~/.local/bin/swaylock-effects -f' \
+	before-sleep '~/.local/bin/swaylock-effects -f' &
