@@ -1,0 +1,9 @@
+#!/bin/sh
+# River session: window manager, seat assignment, bar.
+# Tinyrwm keybindings: Super+Space terminal, Super+d launcher, Super+q close,
+# Super+n cycle focus, Super+Left-drag move, Super+Right-drag resize,
+# Super+Escape log out.
+~/.local/bin/make-seat-cursors 2>/dev/null || true
+~/.local/bin/jrwm &
+~/.local/bin/river-seat-config > ~/.cache/river-seat-config.log 2>&1 &
+waybar &

@@ -1,0 +1,22 @@
+# SPDX-FileCopyrightText: NONE
+#
+# SPDX-License-Identifier: CC0-1.0
+
+[package]
+name = "river-multi-seat-configurator"
+edition = "2024"
+
+[dependencies]
+wayland-backend = "0.3.15"
+wayland-client = "0.31.14"
+wayland-scanner = "0.31.10"
+# rfb = { path = "../rfb/" }
+# tokio = "1.52.3"
+# async-trait = "0.1.89"
+# anyhow = "1.0.103"
+# grim-rs = "0.2.0"
+# evdev = "0.13.2"
+
+[lints.clippy]
+pedantic = { level = "warn" }
+nursery = { level = "warn" }

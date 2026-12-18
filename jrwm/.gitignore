@@ -1,0 +1,4 @@
+*.o
+jrwm
+protocol/*.c
+protocol/*.h
