@@ -26,6 +26,10 @@ static bool valid_rect(struct Rect r) {
 	return r.width >= 0 && r.height >= 0;
 }
 
+// Forward declaration: applied during the manage sequence (see
+// manage_seat_focus), defined below with the other pointer-op functions.
+static void apply_pointer_op(struct Seat *seat, struct Window *window);
+
 // In-place shrink the boundaries of a Rect to accommodate the given border radius
 static void subtract_border(struct Rect *rect, int32_t border) {
 	rect->x = rect->x + border;
@@ -322,17 +326,30 @@ extern void manage_seat_focus(struct Seat *seat) {
 		// ("default", "left_ptr", ...) resolves to the seat badge arrow.
 		seat->cursor_set = true;
 	}
+
+	// Start a pending interactive pointer operation. op_start_pointer is
+	// only valid during the manage sequence; while an op is in flight the
+	// compositor keeps the window on top and delivers pointer deltas, and
+	// the seat keeps its focus (no focus_window during an op).
+	if (seat->op_pending) {
+		river_seat_v1_op_start_pointer(seat->obj);
+		seat->op_pending = false;
+		seat->op_started = true;
+	}
+	if (seat->op_window != NULL)
+		apply_pointer_op(seat, seat->op_window);
+
 	// Change focus, if necessary
-	if (seat->moved && seat->entered != NULL)
+	if (seat->moved && seat->entered != NULL && !seat->op_started)
 		seat_focus_window(seat, seat->entered);
 	struct Window *focus = seat_window(seat);
 
 	// Propagate focus information to River
 	if (seat->focused->output != NULL)
 		river_layer_shell_output_v1_set_default(seat->focused->output->ls);
-	if (focus != NULL)
+	if (focus != NULL && !seat->op_started)
 		river_seat_v1_focus_window(seat->obj, focus->obj);
-	else
+	else if (seat->op_window == NULL)
 		river_seat_v1_clear_focus(seat->obj);
 
 	// Un-fullscreen if there's a layer shell focused
@@ -341,7 +358,8 @@ extern void manage_seat_focus(struct Seat *seat) {
 	}
 
 	// Warp the pointer to the focused window
-	if (pointer_follows_focus && seat->warp && !seat->ls_focused) {
+	if (pointer_follows_focus && seat->warp && !seat->ls_focused &&
+				seat->op_window == NULL) {
 		struct Window *window = seat_window(seat);
 		if (window != NULL) {
 			int32_t x = window->layout.x + window->layout.width/2;
@@ -352,6 +370,103 @@ extern void manage_seat_focus(struct Seat *seat) {
 	seat->warp = false;
 	seat->moved = false;
 	seat->entered = NULL;
+
+	// End the pointer operation once all buttons are released; the
+	// op_end request is only valid during the manage sequence.
+	if (seat->op_window != NULL && !seat->op_pending)
+		river_seat_v1_op_end(seat->obj);
+}
+
+
+// Interactive pointer operations (river_seat_v1 op API)
+//
+// A pointer operation is one river_seat_v1 op: the client asks for an
+// interactive move/resize (river_window_v1.pointer_move_requested /
+// pointer_resize_requested), the WM starts an op with
+// river_seat_v1.op_start_pointer, and the compositor then reports cumulative
+// pointer deltas (op_delta) and release (op_release). The WM applies the
+// deltas by updating the window's layout rect each manage sequence.
+
+// Begin an interactive move/resize of window. Deferred to the manage
+// sequence: op_start_pointer is only valid there.
+extern void start_pointer_op(struct Seat *seat, struct Window *window, uint32_t edges) {
+	if (seat->op_pending || seat->op_started)
+		return;
+	if (window == NULL || !valid_rect(window->layout))
+		return;
+
+	seat->op_window = window;
+	seat->op_dx = 0;
+	seat->op_dy = 0;
+	seat->op_start_x = window->layout.x;
+	seat->op_start_y = window->layout.y;
+	seat->op_start_w = window->layout.width;
+	seat->op_start_h = window->layout.height;
+	seat->op_edges = edges;
+	seat->op_pending = true;
+	seat->op_started = false;
+}
+
+// Apply cumulative pointer deltas to the op window's layout. Called from the
+// op_delta event, before the manage sequence that follows it.
+extern void update_pointer_op(struct Seat *seat, int32_t dx, int32_t dy) {
+	if (seat->op_window == NULL || !seat->op_started)
+		return;
+	seat->op_dx = dx;
+	seat->op_dy = dy;
+}
+
+// Tear down op state; called from op_release. The op_end request is sent
+// from the manage sequence (see manage_seat_focus).
+extern void finish_pointer_op(struct Seat *seat) {
+	if (seat->op_window == NULL)
+		return;
+	seat->op_window = NULL;
+	seat->op_started = false;
+	seat->op_pending = false;
+	seat->op_dx = 0;
+	seat->op_dy = 0;
+	seat->op_edges = 0;
+}
+
+// Apply the op's deltas to window->layout. Floating windows are centred on
+// the output (float_window) so drags feel natural; tiled windows keep their
+// tiled size (propose_dimensions). The op window is kept on top
+// (place_top) for the duration so it doesn't jump behind tiled windows.
+static void apply_pointer_op(struct Seat *seat, struct Window *window) {
+	struct Rect layout;
+
+	if (window->floating) {
+		layout = window->layout;
+		layout.x = seat->op_start_x + seat->op_dx;
+		layout.y = seat->op_start_y + seat->op_dy;
+
+		if (seat->op_edges != 0) {
+			// Resize: anchor the edge opposite the dragged one.
+			if (seat->op_edges & RIVER_WINDOW_V1_EDGES_LEFT)
+				layout.width = seat->op_start_w - seat->op_dx;
+			if (seat->op_edges & RIVER_WINDOW_V1_EDGES_TOP)
+				layout.height = seat->op_start_h - seat->op_dy;
+			if (seat->op_edges & RIVER_WINDOW_V1_EDGES_RIGHT)
+				layout.width = seat->op_start_w + seat->op_dx;
+			if (seat->op_edges & RIVER_WINDOW_V1_EDGES_BOTTOM)
+				layout.height = seat->op_start_h + seat->op_dy;
+
+			// Clamp to a usable minimum size.
+			if (layout.width < 100)  layout.width = 100;
+			if (layout.height < 60) layout.height = 60;
+		}
+		window->layout = layout;
+		float_window(window);
+	} else {
+		// Tiled: keep the space layout size; just move the origin.
+		layout = window->layout;
+		layout.x = seat->op_start_x + seat->op_dx;
+		layout.y = seat->op_start_y + seat->op_dy;
+		window->layout = layout;
+	}
+
+	river_node_v1_place_top(window->node);
 }
 
 // Perform the main, per-Space, manage sequence logic

@@ -238,8 +238,28 @@ static void window_handle_app_id(void *data, struct river_window_v1 *obj, const 
 static void window_handle_decoration_hint(void *data, struct river_window_v1 *obj, uint32_t hint) {}
 static void window_handle_identifier(void *data, struct river_window_v1 *obj, const char *indentifier) {}
 static void window_handle_minimize_requested(void *data, struct river_window_v1 *obj) {}
-static void window_handle_pointer_move_requested(void *data, struct river_window_v1 *obj, struct river_seat_v1 *river_seat) {}
-static void window_handle_pointer_resize_requested(void *data, struct river_window_v1 *obj, struct river_seat_v1 *river_seat, uint32_t edges) {}
+// Interactive pointer move/resize (Option A): map the river_seat_v1
+// object to our struct Seat, then defer the op to the manage sequence.
+static struct Seat *seat_for_river_seat(struct river_seat_v1 *river_seat) {
+	struct Seat *seat;
+	wl_list_for_each(seat, &wm.seats, link)
+		if (seat->obj == river_seat)
+			return seat;
+	return NULL;
+}
+
+static void window_handle_pointer_move_requested(void *data, struct river_window_v1 *obj, struct river_seat_v1 *river_seat) {
+	struct Window *window = data;
+	struct Seat *seat = seat_for_river_seat(river_seat);
+	if (seat != NULL)
+		start_pointer_op(seat, window, 0);
+}
+static void window_handle_pointer_resize_requested(void *data, struct river_window_v1 *obj, struct river_seat_v1 *river_seat, uint32_t edges) {
+	struct Window *window = data;
+	struct Seat *seat = seat_for_river_seat(river_seat);
+	if (seat != NULL)
+		start_pointer_op(seat, window, edges);
+}
 static void window_handle_presentation_hint(void *data, struct river_window_v1 *obj, uint32_t hint) {}
 static void window_handle_show_window_menu_requested(void *data, struct river_window_v1 *obj, int32_t x, int32_t y) {}
 static void window_handle_title(void *data, struct river_window_v1 *obj, const char *title) {}
@@ -308,8 +328,12 @@ static void seat_handle_pointer_position(void *data, struct river_seat_v1 *obj, 
 	}
 }
 
-static void seat_handle_op_delta(void *data, struct river_seat_v1 *obj, int32_t dx, int32_t dy) {}
-static void seat_handle_op_release(void *data, struct river_seat_v1 *obj) {}
+static void seat_handle_op_delta(void *data, struct river_seat_v1 *obj, int32_t dx, int32_t dy) {
+	update_pointer_op(data, dx, dy);
+}
+static void seat_handle_op_release(void *data, struct river_seat_v1 *obj) {
+	finish_pointer_op(data);
+}
 static void seat_handle_pointer_leave(void *data, struct river_seat_v1 *obj) {}
 static void seat_handle_shell_surface_interaction(void *data, struct river_seat_v1 *obj, struct river_shell_surface_v1 *river_shell_surface) {}
 static void seat_handle_wl_seat(void *data, struct river_seat_v1 *obj, uint32_t id) {}

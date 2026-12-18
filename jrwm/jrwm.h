@@ -105,6 +105,15 @@ struct Seat {
 	bool cursor_set;        // Cursor theme has been sent to the compositor
 	struct Window *focused_window; // Per-seat keyboard focus; may be null
 	                           // or stale (falls back to Space->focused)
+
+	// Interactive pointer operation state (river_seat_v1 op API)
+	struct Window *op_window;  // Window being moved/resized; may be null
+	int32_t op_dx, op_dy;      // Cumulative pointer delta since op start
+	int32_t op_start_x, op_start_y;      // Window layout origin at op start
+	int32_t op_start_w, op_start_h;      // Window size at op start
+	uint32_t op_edges;         // RIVER_WINDOW_V1_EDGES_* for resize, else 0
+	bool op_pending;           // op_start_pointer request deferred to manage
+	bool op_started;           // op_start_pointer has been sent
 };
 
 
@@ -167,6 +176,11 @@ extern void manage_space(struct Space *);
 extern void manage_seat_focus(struct Seat *);
 struct Window *seat_window(struct Seat *seat);
 void seat_focus_window(struct Seat *seat, struct Window *window);
+
+// Interactive pointer operations (move/resize via the river_seat_v1 op API)
+extern void start_pointer_op(struct Seat *seat, struct Window *window, uint32_t edges);
+extern void update_pointer_op(struct Seat *seat, int32_t dx, int32_t dy);
+extern void finish_pointer_op(struct Seat *seat);
 
 // Called during the render sequence
 extern void render_space(struct Space *);
