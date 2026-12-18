@@ -373,10 +373,12 @@ static void wm_handle_seat(void *data, struct river_window_manager_v1 *obj, stru
 	// first physical seat (seat-a) gets 0 (red), seat-b gets 1 (green), etc.
 	if (seat_count == 0) {
 		seat->index = -1;
+		seat_count++;
 	} else {
-		seat->index = seat_count;
+		// Physical seats start at 0: first physical = seat_count-1 = 0
+		seat->index = seat_count - 1;
+		seat_count++;
 	}
-	seat_count++;
 
 	place_seat(seat);
 	river_seat_v1_add_listener(seat->obj, &river_seat_listener, seat);

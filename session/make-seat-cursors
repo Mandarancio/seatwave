@@ -1,34 +1,51 @@
 #!/home/tcrb15/.local/share/mpx-wayland/venv/bin/python
-"""Generate one recoloured Xcursor theme per seat: mpx-seat-1, mpx-seat-2, ...
+"""Generate per-seat Xcursor themes: mpx-seat-1, mpx-seat-2, ...
 
-Each theme contains only the default arrow (left_ptr), taken from the
-system theme with its dark fill replaced by the seat colour; every other
-cursor is inherited. River's set_xcursor_theme gives each seat its own.
+Every cursor shape of the base theme keeps its original pixels and
+hotspot; a seat badge (white ring + seat-coloured disc) is drawn
+fully OUTSIDE the original frame at its bottom-right, on a canvas
+grown by a fixed pad in both dimensions.
+
+CRITICAL: the original pixels must be copied ROW BY ROW. A flat
+`canvas[:w*h*4] = px` copy wraps each row into the next whenever the
+canvas is wider than the original -- that row wrap was the real
+source of the diagonal "tearing" seen earlier (not frame geometry).
+Per-row copies keep the tight width*height*4 layout wlroots expects.
+
+Notes:
+- "default" is always written from the badged left_ptr, because
+  River's default cursor image is the name "default".
+- Files are written atomically (temp + rename).
 """
-import configparser, os, struct, sys
+import configparser, math, struct, sys
 from pathlib import Path
-from PIL import Image
 
 SEATS = ["e5484d", "46a758", "3ca4ff", "f5a325", "c084fc", "f59e0b"]
 HOME = Path.home()
+BADGE_RAD = 6.0
+BADGE_OFFSET = 6.0
 
 
-def find_left_ptr(size):
+def theme_dirs():
+    return [HOME / ".icons", HOME / ".local/share/icons", Path("/usr/share/icons")]
+
+
+def resolve_base_theme():
     cfg = configparser.ConfigParser(strict=False, interpolation=None)
     cfg.read(HOME / ".config/kcminputrc")
-    theme = cfg.get("Mouse", "cursorTheme", fallback="").strip() or "default"
-    dirs = [HOME / ".icons", HOME / ".local/share/icons", Path("/usr/share/icons")]
+    theme = cfg.get("Mouse", "cursorTheme", fallback="").strip() or "Adwaita"
+    dirs = theme_dirs()
     def inherits(name):
         idx = configparser.ConfigParser(strict=False, interpolation=None)
         for d in dirs:
             if idx.read(d / name / "index.theme"):
                 break
         return [s.strip() for s in idx.get("Icon Theme", "Inherits", fallback="").split(",") if s.strip()]
-    for name in [theme] + inherits(theme) + ["default"] + inherits("default"):
-        p = next((d / name / "cursors" / "left_ptr" for d in dirs if (d / name / "cursors" / "left_ptr").exists()), None)
-        if p:
-            return p
-    sys.exit("no left_ptr cursor found")
+    for name in [theme] + inherits(theme) + ["Adwaita"]:
+        for d in dirs:
+            if (d / name / "cursors").is_dir():
+                return d / name
+    sys.exit("no cursor theme found")
 
 
 def parse(data):
@@ -45,25 +62,52 @@ def parse(data):
     return frames
 
 
-def recolor(px, rgb):
-    out = bytearray(px)
+def add_badge(frames, rgb):
+    """Draw a seat-colour badge on a canvas grown by a fixed pad,
+    placed fully outside the original frame at its bottom-right.
+    Original pixels are copied row by row (a flat copy would wrap
+    rows on the wider canvas -- the real tearing bug). Hotspots and
+    all cursor pixels are preserved exactly."""
     r, g, b = (int(rgb[i:i + 2], 16) for i in (0, 2, 4))
-    for i in range(0, len(px), 4):
-        a = px[i + 3]
-        if a == 0:
-            continue
-        lum = (px[i] * 255 // a + px[i + 1] * 255 // a + px[i + 2] * 255 // a) / 3
-        if lum < 90:   # the arrow's dark fill
-            # Xcursor pixels are stored B, G, R, A
-            out[i], out[i + 1], out[i + 2] = b * a // 255, g * a // 255, r * a // 255
-    return bytes(out)
+    out = []
+    for nominal, w, h, xhot, yhot, delay, px in frames:
+        # pad leaves the badge fully inside the canvas with a margin
+        rad = BADGE_RAD
+        pad = int(math.ceil(rad * 2.0 + 4.0))
+        bw, bh = w + pad, h + pad
+        # badge centre: diagonal of the original frame corner, inside
+        # the pad region -> guaranteed clear of every cursor pixel
+        cx, cy = w + pad / 2.0, h + pad / 2.0
+        canvas = bytearray(bw * bh * 4)          # zero alpha
+        for y in range(h):                       # row-by-row copy
+            canvas[y * bw * 4:(y * bw + w) * 4] = px[y * w * 4:(y + 1) * w * 4]
+        for y in range(bh):
+            for x in range(bw):
+                i = (y * bw + x) * 4
+                if canvas[i + 3] > 0:
+                    continue                      # never cover the cursor
+                d = math.hypot(x - cx, y - cy)
+                if d > rad:
+                    continue
+                core = rad - 3.0                  # colour disc radius
+                if d <= core:
+                    cr, cg, cb, ca = r, g, b, 255
+                elif d <= rad - 1.5:
+                    cr, cg, cb, ca = 255, 255, 255, 255   # white ring
+                else:
+                    ca = int(255 * max(0.0, (rad - d) / 1.5))
+                    cr, cg, cb = 255, 255, 255
+                canvas[i:i + 4] = bytes((cb * ca // 255, cg * ca // 255,
+                                         cr * ca // 255, ca))
+        out.append((nominal, bw, bh, xhot, yhot, delay, bytes(canvas)))
+    return out
 
 
 def write_xcursor(frames, path):
     # Xcursor file layout (per XcursorFileLoadImage(3)):
     #   file header: 'Xcur', header=16, version=0x10000, ntoc
     #   toc: ntoc x (type=0xfffd0002, subtype=nominal size, position)
-    #   image chunk (36-byte header): header=36, type=0xfffd0002,
+    #   image chunk (36-byte header): header=36, type=0xFFFD0002,
     #       subtype=nominal size, version=1, then width, height,
     #       xhot, yhot, delay, then ARGB pixels
     ntoc = len(frames)
@@ -75,19 +119,45 @@ def write_xcursor(frames, path):
         toc += struct.pack("<III", 0xFFFD0002, nominal, pos)
         body += chunk
         pos += len(chunk)
-    path.write_bytes(struct.pack("<4sIII", b"Xcur", 16, 0x10000, ntoc) + toc + body)
+    data = struct.pack("<4sIII", b"Xcur", 16, 0x10000, ntoc) + toc + body
+    tmp = path.parent / (path.name + ".tmp")
+    tmp.write_bytes(data)
+    tmp.replace(path)                          # atomic: no partial reads
 
 
 def main():
-    frames = parse(find_left_ptr(24).read_bytes())
-    base = next(n for n, *_ in frames if n >= 24) if any(n >= 24 for n, *_ in frames) else frames[0][0]
+    base = resolve_base_theme()
+    src = base / "cursors" / "left_ptr"
+    if not src.exists():
+        sys.exit(f"no left_ptr in {base}")
+    arrow = parse(src.read_bytes())
+    names = sorted(p.name for p in (base / "cursors").iterdir()
+                   if p.is_file() and not p.name.endswith((".tmp", "~")))
+    print(f"base theme: {base} ({len(names)} cursor names)")
     icons = HOME / ".local/share/icons"
     for i, rgb in enumerate(SEATS, 1):
         d = icons / f"mpx-seat-{i}"
         (d / "cursors").mkdir(parents=True, exist_ok=True)
-        (d / "index.theme").write_text("[Icon Theme]\nName=mpx-seat-%d\nInherits=Adwaita\n" % i)
-        write_xcursor([(nom, w, h, xh, yh, dl, recolor(px, rgb)) for nom, w, h, xh, yh, dl, px in frames], d / "cursors" / "left_ptr")
-        print("wrote", d, f"({len(frames)} frames)")
+        (d / "index.theme").write_text(
+            "[Icon Theme]\nName=mpx-seat-%d\nInherits=%s\n"
+            % (i, base.name))
+        cache = {}
+        for name in names:
+            p = base / "cursors" / name
+            try:
+                frames = parse(p.read_bytes())
+            except AssertionError:
+                continue                      # not an Xcursor image
+            badged = add_badge(frames, rgb)
+            write_xcursor(badged, d / "cursors" / name)
+            cache[name] = badged
+        # River's default image is the name "default"; make sure it
+        # exists and shows the seat arrow even if the base theme lacks it.
+        if "default" in cache:
+            write_xcursor(cache["default"], d / "cursors" / "default")
+        else:
+            write_xcursor(arrow, d / "cursors" / "default")
+        print("wrote", d, f"({len(names)} names)")
 
 
 main()

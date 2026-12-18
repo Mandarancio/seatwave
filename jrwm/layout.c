@@ -317,6 +317,9 @@ extern void manage_seat_focus(struct Seat *seat) {
 		char theme[32];
 		snprintf(theme, sizeof theme, "mpx-seat-%d", seat->index + 1);
 		river_seat_v1_set_xcursor_theme(seat->obj, theme, 24);
+		// The theme ships a badge-coloured file for every pointer-shaped
+		// cursor name, so whichever name the compositor looks up
+		// ("default", "left_ptr", ...) resolves to the seat badge arrow.
 		seat->cursor_set = true;
 	}
 	// Change focus, if necessary
@@ -405,7 +408,11 @@ extern void render_space(struct Space *space) {
 }
 
 extern void render_seat_focus(struct Seat *seat) {
-	struct Window *window = seat_window(seat);
+	// Only draw a border for seats that have *explicitly* focused a window.
+	// Using seat_window() here would fall back to space->focused, causing a
+	// seat that never clicked to paint its colour on whatever the space has
+	// focused — the "stuck green border" bug.
+	struct Window *window = seat->focused_window;
 	if (window == NULL || seat->ls_focused)
 		return;
 
@@ -414,18 +421,13 @@ extern void render_seat_focus(struct Seat *seat) {
 	uint32_t *color = (seat->index >= 0 && seat->index < seat_color_count)
 		? seat_colors[seat->index] : focused_color;
 
-	// Show a neutral (white) border only when another seat has *explicitly*
-	// focused this same window. Comparing seat_window() is not enough: it
-	// falls back to space->focused when a seat's per-seat focus is stale, so
-	// two seats could otherwise appear to share focus just because one seat
-	// never clicked anything.
-	if (seat->focused_window != NULL) {
-		struct Seat *other;
-		wl_list_for_each(other, &wm.seats, link)
-			if (other != seat && !other->ls_focused &&
-					other->focused_window == window)
-				color = shared_focus_color;
-	}
+	// Show a neutral (white) border only when another seat has also
+	// *explicitly* focused this same window.
+	struct Seat *other;
+	wl_list_for_each(other, &wm.seats, link)
+		if (other != seat && !other->ls_focused &&
+				other->focused_window == window)
+			color = shared_focus_color;
 
 	if (window->floating) {
 		render_border(window, 0, color);
