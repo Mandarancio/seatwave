@@ -1,5 +1,6 @@
 #!/bin/sh
-# River session: window manager, seat assignment, bar.
+# River session: window manager, seat assignment, bar, wallpaper,
+# notifications, lock/idle.
 # Tinyrwm keybindings: Super+Space terminal, Super+d launcher, Super+q close,
 # Super+n cycle focus, Super+Left-drag move, Super+Right-drag resize,
 # Super+Escape log out.
@@ -8,3 +9,17 @@
 ~/.local/bin/river-seat-config > ~/.cache/river-seat-config.log 2>&1 &
 ~/.local/bin/river-outputs > ~/.cache/river-outputs.log 2>&1 &
 waybar &
+
+# Wallpaper: fill every output with the same image.
+swaybg -o '*' -m fill \
+	-i /usr/share/wallpapers/Patak/contents/images/5120x2880.png &
+
+# Notifications (mako reads ~/.config/mako/config).
+mako &
+
+# Idle/lock: lock after 10 min idle and before sleep. swaylock themes
+# itself from ~/.config/swaylock/config (clock, user, seat colours).
+# (No output power control: river has no sway-IPC equivalent.)
+swayidle -w \
+	timeout 600 'swaylock -f' \
+	before-sleep 'swaylock -f' &
