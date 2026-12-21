@@ -15,8 +15,9 @@
 static struct wl_display *display;
 static struct wl_shm *shm;
 static struct zwlr_screencopy_manager_v1 *manager;
-static struct wl_output *target;
-static char target_name[64] = "";
+static struct wl_output *outputs[16];
+static char out_names[16][64];
+static int n_outputs = 0;
 
 static struct zwlr_screencopy_frame_v1 *frame;
 static unsigned fw, fh, fstride, ffmt;
@@ -51,6 +52,7 @@ static const struct zwlr_screencopy_frame_v1_listener frame_listener = {
 	.buffer_done = frame_buffer_done,
 };
 
+// Per-output name, stored by index passed as listener data.
 static void output_geometry(void *data, struct wl_output *o,
 		int32_t x, int32_t y, int32_t phys_w, int32_t phys_h,
 		int32_t subpixel, const char *make, const char *model,
@@ -60,11 +62,14 @@ static void output_mode(void *data, struct wl_output *o,
 static void output_done(void *data, struct wl_output *o) {}
 static void output_scale(void *data, struct wl_output *o, int32_t factor) {}
 static void output_name(void *data, struct wl_output *o, const char *name) {
-	snprintf(target_name, sizeof(target_name), "%s", name);
+	int idx = (int)(intptr_t)data;
+	if (idx >= 0 && idx < 16)
+		snprintf(out_names[idx], 64, "%s", name);
 }
+static void output_description(void *data, struct wl_output *o, const char *d) {}
 static const struct wl_output_listener output_listener = {
 	.geometry = output_geometry, .mode = output_mode, .done = output_done,
-	.scale = output_scale, .name = output_name,
+	.scale = output_scale, .name = output_name, .description = output_description,
 };
 
 static void registry_global(void *data, struct wl_registry *reg,
@@ -75,11 +80,11 @@ static void registry_global(void *data, struct wl_registry *reg,
 	} else if (strcmp(interface, wl_shm_interface.name) == 0) {
 		shm = wl_registry_bind(reg, name, &wl_shm_interface, 1);
 	} else if (strcmp(interface, wl_output_interface.name) == 0) {
-		struct wl_output *o = wl_registry_bind(reg, name, &wl_output_interface, 1);
-		if (!target) {
-			target = o;
-			wl_output_add_listener(o, &output_listener, NULL);
-		}
+		if (n_outputs >= 16) return;
+		struct wl_output *o = wl_registry_bind(reg, name, &wl_output_interface, 4);
+		outputs[n_outputs] = o;
+		wl_output_add_listener(o, &output_listener, (void *)(intptr_t)n_outputs);
+		n_outputs++;
 	}
 }
 
@@ -89,7 +94,8 @@ static const struct wl_registry_listener registry_listener = {
 };
 
 int main(int argc, char **argv) {
-	if (argc > 1) snprintf(target_name, sizeof(target_name), "%s", argv[1]);
+	char target_name[64] = "";
+	if (argc > 1) snprintf(target_name, sizeof target_name, "%s", argv[1]);
 	const char *outpath = (argc > 2) ? argv[2] : NULL;
 
 	display = wl_display_connect(NULL);
@@ -101,6 +107,16 @@ int main(int argc, char **argv) {
 	// second roundtrip so output_name arrives
 	wl_display_roundtrip(display);
 
+	// Select the target: match by name if requested, else first output.
+	struct wl_output *target = NULL;
+	if (target_name[0]) {
+		for (int i = 0; i < n_outputs; i++)
+			if (strcmp(out_names[i], target_name) == 0) { target = outputs[i]; break; }
+		if (!target) { fprintf(stderr, "output '%s' not found\n", target_name); return 1; }
+	} else if (n_outputs > 0) {
+		target = outputs[0];
+	}
+	if (!target) { fprintf(stderr, "no outputs\n"); return 1; }
 	frame = zwlr_screencopy_manager_v1_capture_output(manager, 1, target);
 	if (!frame) { fprintf(stderr, "capture failed\n"); return 1; }
 	zwlr_screencopy_frame_v1_add_listener(frame, &frame_listener, NULL);

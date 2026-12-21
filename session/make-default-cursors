@@ -1,0 +1,105 @@
+#!/home/tcrb15/.local/share/mpx-wayland/venv/bin/python
+"""Generate a fully transparent cursor theme: mpx-default.
+
+The default seat owns no physical pointer, but wlroots still renders
+one with the system theme -- that "ghost arrow". This theme ships
+every cursor shape of the base theme with alpha zeroed out (hotspots
+and pixel geometry preserved), so the default-seat cursor becomes
+invisible while wlroots keeps finding valid images.
+
+Mirrors make-seat-cursors' Xcursor handling: row-for-row pixel copy,
+atomic temp+rename writes.
+"""
+import configparser, struct, sys
+from pathlib import Path
+
+HOME = Path.home()
+
+
+def theme_dirs():
+    return [HOME / ".icons", HOME / ".local/share/icons", Path("/usr/share/icons")]
+
+
+def resolve_base_theme():
+    cfg = configparser.ConfigParser(strict=False, interpolation=None)
+    cfg.read(HOME / ".config/kcminputrc")
+    theme = cfg.get("Mouse", "cursorTheme", fallback="").strip() or "Adwaita"
+    dirs = theme_dirs()
+
+    def inherits(name):
+        idx = configparser.ConfigParser(strict=False, interpolation=None)
+        for d in dirs:
+            if idx.read(d / name / "index.theme"):
+                break
+        return [s.strip() for s in idx.get("Icon Theme", "Inherits", fallback="").split(",") if s.strip()]
+
+    for name in [theme] + inherits(theme) + ["Adwaita"]:
+        for d in dirs:
+            if (d / name / "cursors").is_dir():
+                return d / name
+    sys.exit("no cursor theme found")
+
+
+def parse(data):
+    assert data[:4] == b"Xcur", "not an Xcursor file"
+    ntoc = struct.unpack_from("<I", data, 12)[0]
+    frames = []
+    for i in range(ntoc):
+        t, nominal, pos = struct.unpack_from("<III", data, 16 + 12 * i)
+        if t != 0xFFFD0002:
+            continue
+        w, h, xhot, yhot, delay = struct.unpack_from("<IIIII", data, pos + 16)
+        off = pos + 36
+        frames.append((nominal, w, h, xhot, yhot, delay, data[off:off + w * h * 4]))
+    return frames
+
+
+def transparent(frames):
+    """Zero the alpha channel of every pixel; geometry untouched."""
+    out = []
+    for nominal, w, h, xhot, yhot, delay, px in frames:
+        buf = bytearray(px)
+        for i in range(0, len(buf), 4):
+            buf[i + 3] = 0
+        out.append((nominal, w, h, xhot, yhot, delay, bytes(buf)))
+    return out
+
+
+def write_xcursor(frames, path):
+    ntoc = len(frames)
+    pos = 16 + 12 * ntoc
+    toc, body = b"", b""
+    for nominal, w, h, xhot, yhot, delay, px in frames:
+        chunk = struct.pack("<IIII", 36, 0xFFFD0002, nominal, 1)
+        chunk += struct.pack("<IIIII", w, h, xhot, yhot, delay) + px
+        toc += struct.pack("<III", 0xFFFD0002, nominal, pos)
+        body += chunk
+        pos += len(chunk)
+    data = struct.pack("<4sIII", b"Xcur", 16, 0x10000, ntoc) + toc + body
+    tmp = path.parent / (path.name + ".tmp")
+    tmp.write_bytes(data)
+    tmp.replace(path)
+
+
+def main():
+    base = resolve_base_theme()
+    names = sorted(p.name for p in (base / "cursors").iterdir()
+                   if p.is_file() and not p.name.endswith((".tmp", "~")))
+    print(f"base theme: {base} ({len(names)} cursor names)")
+    d = HOME / ".local/share/icons" / "mpx-default"
+    (d / "cursors").mkdir(parents=True, exist_ok=True)
+    (d / "index.theme").write_text(
+        "[Icon Theme]\nName=mpx-default\nInherits=%s\n" % base.name)
+    n = 0
+    for name in names:
+        p = base / "cursors" / name
+        try:
+            frames = parse(p.read_bytes())
+        except AssertionError:
+            continue
+        write_xcursor(transparent(frames), d / "cursors" / name)
+        n += 1
+    print("wrote", d, f"({n} transparent names)")
+
+
+main()

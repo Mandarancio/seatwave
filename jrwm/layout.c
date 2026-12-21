@@ -316,14 +316,20 @@ void seat_focus_window(struct Seat *seat, struct Window *window) {
 }
 
 extern void manage_seat_focus(struct Seat *seat) {
-	// Give every seat its own cursor theme so the pointers can be told apart
-	if (seat->index >= 0 && !seat->cursor_set) {
+	// Give every seat its own cursor theme so the pointers can be told apart.
+	// Physical seats get a badge theme (mpx-seat-N); the default seat has no
+	// pointer of its own, but wlroots still renders one with the system
+	// theme -- that "ghost arrow" is hidden with a fully transparent theme.
+	if (!seat->cursor_set) {
 		char theme[32];
-		snprintf(theme, sizeof theme, "mpx-seat-%d", seat->index + 1);
+		if (seat->index >= 0)
+			snprintf(theme, sizeof theme, "mpx-seat-%d", seat->index + 1);
+		else
+			snprintf(theme, sizeof theme, "mpx-default");
 		river_seat_v1_set_xcursor_theme(seat->obj, theme, 24);
-		// The theme ships a badge-coloured file for every pointer-shaped
+		// The theme ships a file for every pointer-shaped
 		// cursor name, so whichever name the compositor looks up
-		// ("default", "left_ptr", ...) resolves to the seat badge arrow.
+		// ("default", "left_ptr", ...) resolves correctly.
 		seat->cursor_set = true;
 	}
 
