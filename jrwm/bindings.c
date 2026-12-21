@@ -201,6 +201,21 @@ extern void binding_toggle_monocle(struct Seat *seat, union Arg arg) {
 		space->layout = default_layout;
 }
 
+extern void binding_toggle_floating(struct Seat *seat, union Arg arg) {
+	struct Window *window = seat_window(seat);
+	if (window == NULL)
+		return;
+	if (window->floating) {
+		// Float -> tile: hand the window back to the space layout.
+		window->floating = false;
+		window->layout.width = window->layout.height = -1;
+	} else {
+		// Tile -> float: place it centred on its output.
+		window->floating = true;
+		float_window(window);
+	}
+}
+
 extern void binding_change_split_ratio(struct Seat *seat, union Arg arg) {
 	change_split_ratio(seat->focused, arg.f);
 }

@@ -27,6 +27,10 @@ int static_spaces = 9;
 // The default layout for a newly-created Space
 void (*default_layout)(struct Space *, struct Rect) = tiled_layout;
 
+// New windows are floating (stacking) by default. Set to false to tile
+// windows like a classic tiling WM. Per-window toggle: binding_toggle_floating.
+bool default_floating = true;
+
 
 // "Aesthetics", insofar as they exist: Colors and borders
 
@@ -82,6 +86,7 @@ struct Binddef binds[] = {
 	{super,       XKB_KEY_m, binding_toggle_monocle,         {0}},
 	{super|shift, XKB_KEY_f, binding_toggle_fullscreen,      {0}},
 	{super|shift, XKB_KEY_m, binding_toggle_fake_fullscreen, {0}},
+	{super,       XKB_KEY_space, binding_toggle_floating,   {0}},
 
 	// Bindings for window movement
 	{super,       XKB_KEY_j, binding_focus_next, {0}},

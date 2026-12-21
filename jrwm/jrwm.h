@@ -75,6 +75,7 @@ struct Window {
 	bool fullscreen; // The window is fullscreen
 	bool fake_fullscreen; // The window acts as if fullscreen
 	bool floating; // The window is floating
+	bool float_requested;     // New floating window awaiting its dimensions
 
 	// Deferred tasks for the manage sequence
 	bool set_capabilities;  // window_v1.set_capabilities
@@ -206,6 +207,7 @@ extern void binding_close(struct Seat *, union Arg);
 extern void binding_toggle_fake_fullscreen(struct Seat *, union Arg);
 extern void binding_toggle_fullscreen(struct Seat *, union Arg);
 extern void binding_toggle_monocle(struct Seat *, union Arg);
+extern void binding_toggle_floating(struct Seat *, union Arg);
 
 extern void binding_change_split_ratio(struct Seat *, union Arg);
 extern void binding_change_main_depth(struct Seat *, union Arg);
@@ -250,6 +252,7 @@ extern void manage_pointer_bindings(struct Seat *);
 
 extern int static_spaces;
 extern void (*default_layout)(struct Space *, struct Rect);
+extern bool default_floating;  // New windows are floating by default (config)
 
 extern uint32_t border_color[4];
 extern uint32_t focused_color[4];

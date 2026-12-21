@@ -218,6 +218,12 @@ static void window_handle_dimensions(void *data, struct river_window_v1 *obj, in
 		window->layout.y += (window->layout.height - height)/2;
 	window->layout.width = width;
 	window->layout.height = height;
+	// A newly-created floating window has no valid layout until its first
+	// dimensions event; place it now so it appears centred on its output.
+	if (window->float_requested) {
+		float_window(window);
+		window->float_requested = false;
+	}
 }
 
 static void window_handle_maximize_requested(void *data, struct river_window_v1 *obj) {
@@ -385,7 +391,6 @@ static void pointer_binding_handle_pressed(void *data, struct river_pointer_bind
 		window = seat_window(seat);
 	if (window == NULL)
 		return;
-
 	uint32_t edges = 0;
 	if (obj == seat->resize_binding) {
 		// Resize only when the pointer grabs a border/corner; otherwise
@@ -511,6 +516,15 @@ static void wm_handle_window(void *data, struct river_window_manager_v1 *obj, st
 
 	place_window(window);
 	river_window_v1_add_listener(window->obj, &river_window_listener, window);
+
+	// New windows are floating (stacking) by default. The initial size is
+	// unknown until the dimensions event arrives; float_window() then
+	// centres the window on its output.
+	if (default_floating) {
+		window->floating = true;
+		window->float_requested = true;
+	}
+
 	wl_list_insert(&wm.windows, &window->link);
 }
 
