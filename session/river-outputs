@@ -4,7 +4,7 @@
 Uses wlr-output-management (advertised by River). The layout is read from
 ~/.config/river/outputs.json:
 
-    {"DP-8": [0, 0], "DP-9": [1920, 0], "DP-7": [0, 1080], "DP-10": [1920, 1080]}
+    {"DP-3": [0, 0], "DP-4": [1920, 0], "DP-5": [0, 1080], "DP-6": [1920, 1080]}
 
 Outputs not listed keep their mode and are lined up after the listed ones.
 The layout is re-applied whenever an output is plugged in or removed.
@@ -33,6 +33,24 @@ class Head:
         self.x, self.y = 0, 0
         self.modes = []
         self.current = None
+        self.current_w = 0
+        self.current_h = 0
+
+
+class Mode:
+    """Wraps a zwlr_output_mode_v1 proxy to capture its size."""
+
+    def __init__(self, proxy):
+        self.proxy = proxy
+        self.width = 0
+        self.height = 0
+        self.preferred = False
+        proxy.dispatcher["size"] = self._on_mode_size
+        proxy.dispatcher["preferred"] = lambda p: setattr(self, "preferred", True)
+
+    def _on_mode_size(self, proxy, width, height):
+        self.width = width
+        self.height = height
 
 
 class OutputTool:
@@ -47,7 +65,6 @@ class OutputTool:
     # --- desired position -------------------------------------------------
     def desired(self):
         pos = {}
-        next_x = max((x for x, _ in self.layout.values()), default=0)
         # line unlisted outputs up after the listed block
         for head in self.heads.values():
             if head.name in self.layout:
@@ -57,7 +74,7 @@ class OutputTool:
         for head in self.heads.values():
             if head.name not in self.layout:
                 pos[id(head.proxy)] = (x, row_y)
-                x += head.current.width if head.current else 0
+                x += head.current_w if head.current else 0
         return pos
 
     def needs_apply(self):
@@ -78,17 +95,40 @@ class OutputTool:
         h = Head(head)
         self.heads[id(head)] = h
         head.dispatcher["name"] = lambda p, n, h=h: setattr(h, "name", n)
-        head.dispatcher["enabled"] = lambda p, e, h=h: setattr(h, "enabled", bool(e))
-        head.dispatcher["position"] = lambda p, x, y, h=h: setattr(h, "x", x) or setattr(h, "y", y)
+        head.dispatcher["enabled"] = lambda p, e, h=h: setattr(h, "enabled", int(e) != 0)
+        head.dispatcher["position"] = lambda p, x, y, h=h: self.on_position(h, x, y)
         head.dispatcher["mode"] = self.on_mode
-        head.dispatcher["current_mode"] = lambda p, m, h=h: setattr(h, "current", m)
-        head.dispatcher["finished"] = lambda p, h=h: (self.heads.pop(id(p), None), p.release())
+        head.dispatcher["finished"] = self.on_head_finished
         self.dirty = True
+
+    def on_head_finished(self, head):
+        self.heads.pop(id(head), None)
+        head.release()
+
+    def on_position(self, head, x, y):
+        head.x = x
+        head.y = y
 
     def on_mode(self, head, mode):
         h = self.heads.get(id(head))
         if h is not None:
-            h.modes.append(mode)
+            h.modes.append(Mode(mode))
+
+    def on_current_mode(self, head, mode):
+        if head is None:
+            return
+        # on_mode() already wrapped this proxy and captured its size when the
+        # compositor sent the mode's size event. Reuse it by C pointer identity.
+        for m in head.modes:
+            if m.proxy._ptr == mode._ptr:
+                head.current = m
+                head.current_w = m.width
+                head.current_h = m.height
+                return
+        wrapped = Mode(mode)
+        head.current = wrapped
+        head.current_w = wrapped.width
+        head.current_h = wrapped.height
 
     def on_done(self, manager, serial):
         self.last_serial = serial
@@ -96,15 +136,16 @@ class OutputTool:
             self.apply()
 
     def apply(self):
+        pos = self.desired()
         config = self.manager.create_configuration(self.last_serial)
         config.dispatcher["succeeded"] = lambda c: self.finish("applied")
         config.dispatcher["failed"] = lambda c: self.finish("failed")
         config.dispatcher["cancelled"] = lambda c: self.finish("cancelled")
-        pos = self.desired()
         for key, head in self.heads.items():
             ch = config.enable_head(head.proxy)
             if head.current is not None:
-                ch.set_mode(head.current)
+                m = head.current
+                ch.set_mode(m.proxy)
             x, y = pos.get(key, (head.x, head.y))
             ch.set_position(x, y)
         self.pending = config
