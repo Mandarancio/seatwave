@@ -18,6 +18,7 @@
 #define JRWM_H
 
 #include <stdbool.h>
+#include <linux/input-event-codes.h>
 
 #include <river-layer-shell-v1.h>
 #include <river-window-management-v1.h>
@@ -114,6 +115,14 @@ struct Seat {
 	uint32_t op_edges;         // RIVER_WINDOW_V1_EDGES_* for resize, else 0
 	bool op_pending;           // op_start_pointer request deferred to manage
 	bool op_started;           // op_start_pointer has been sent
+
+	// Mod+drag pointer bindings (river_pointer_binding_v1). A binding press
+	// starts an interactive move/resize on the window under the pointer.
+	struct river_pointer_binding_v1 *move_binding;   // super + BTN_LEFT
+	struct river_pointer_binding_v1 *resize_binding; // super + BTN_RIGHT
+	bool pb_enable_pending;       // enable deferred to the manage sequence
+
+	int32_t pointer_x, pointer_y; // Last pointer position (global coords)
 };
 
 
@@ -230,6 +239,11 @@ extern void manage_xkb_bindings(struct Seat *);
 extern void remove_xkb_bindings(struct Seat *);
 extern void lock_xkb_bindings(struct Seat *);
 extern void unlock_xkb_bindings(struct Seat *);
+
+// Mod+drag pointer bindings (river_pointer_binding_v1)
+extern void init_pointer_bindings(struct Seat *);
+extern void destroy_pointer_bindings(struct Seat *);
+extern void manage_pointer_bindings(struct Seat *);
 
 
 // config.c

@@ -290,6 +290,7 @@ static void seat_handle_removed(void *data, struct river_seat_v1 *obj) {
 	struct Seat *seat = data;
 
 	remove_xkb_bindings(seat);
+	destroy_pointer_bindings(seat);
 	river_layer_shell_seat_v1_destroy(seat->ls);
 	river_seat_v1_destroy(seat->obj);
 	wl_list_remove(&seat->link);
@@ -309,9 +310,11 @@ static void seat_handle_pointer_enter(void *data, struct river_seat_v1 *obj, str
 }
 
 static void seat_handle_pointer_position(void *data, struct river_seat_v1 *obj, int32_t x, int32_t y) {
+	struct Seat *seat = data;
+	seat->pointer_x = x;
+	seat->pointer_y = y;
 	if (!focus_follows_pointer)
 		return;
-	struct Seat *seat = data;
 	seat->moved = true;
 
 	struct Output *o, *output = NULL;
@@ -349,6 +352,95 @@ const struct river_seat_v1_listener river_seat_listener = {
 	.op_release = seat_handle_op_release,
 	.pointer_position = seat_handle_pointer_position,
 };
+
+// --- Mod+drag pointer bindings (river_pointer_binding_v1) ---
+//
+// A pointer binding press starts an interactive move/resize on the window
+// under the pointer. The binding is triggered by holding the modifier while
+// pressing the button; while the binding is active the compositor suppresses
+// normal pointer delivery to the window, so the WM fully controls the
+// interaction via the river_seat_v1 op API (op_start_pointer/op_delta/op_end).
+
+// Compute the resize edges for a window given the pointer position. Returns
+// a RIVER_WINDOW_V1_EDGES_* bitmask; 0 if the pointer is not near a border.
+static uint32_t resize_edges_for(struct Seat *seat, struct Window *window) {
+	struct Rect r = window->layout;
+	int32_t x = seat->pointer_x, y = seat->pointer_y;
+	uint32_t edges = 0;
+	// Border tolerance in pixels for grabbing an edge/corner.
+	const int32_t tol = 6;
+	if (x <= r.x + tol) edges |= RIVER_WINDOW_V1_EDGES_LEFT;
+	if (x >= r.x + r.width - tol) edges |= RIVER_WINDOW_V1_EDGES_RIGHT;
+	if (y <= r.y + tol) edges |= RIVER_WINDOW_V1_EDGES_TOP;
+	if (y >= r.y + r.height - tol) edges |= RIVER_WINDOW_V1_EDGES_BOTTOM;
+	return edges;
+}
+
+static void pointer_binding_handle_pressed(void *data, struct river_pointer_binding_v1 *obj) {
+	struct Seat *seat = data;
+	// The window under the pointer is the target. seat->entered is tracked on
+	// pointer_enter (focus_follows_pointer); fall back to the focused window.
+	struct Window *window = seat->entered;
+	if (window == NULL)
+		window = seat_window(seat);
+	if (window == NULL)
+		return;
+
+	uint32_t edges = 0;
+	if (obj == seat->resize_binding) {
+		// Resize only when the pointer grabs a border/corner; otherwise
+		// (edges == 0) river would treat it as a move, which is not what
+		// a right-button resize should do.
+		edges = resize_edges_for(seat, window);
+		if (edges == 0)
+			return;
+	}
+	start_pointer_op(seat, window, edges);
+}
+static void pointer_binding_handle_released(void *data, struct river_pointer_binding_v1 *obj) {
+	// The op_end request is issued from the manage sequence (manage_seat_focus)
+	// once op_release has been seen; nothing to do here.
+}
+
+static const struct river_pointer_binding_v1_listener pointer_binding_listener = {
+	.pressed = pointer_binding_handle_pressed,
+	.released = pointer_binding_handle_released,
+};
+
+// Create the move/resize pointer bindings for a seat. enable is a
+// manage-sequence request, so it is deferred: set pb_enable_pending and let
+// manage_pointer_bindings issue it during the next manage sequence.
+extern void init_pointer_bindings(struct Seat *seat) {
+	// super (mod4) + left button = move; super + right button = resize.
+	seat->move_binding = river_seat_v1_get_pointer_binding(
+			seat->obj, BTN_LEFT, RIVER_SEAT_V1_MODIFIERS_MOD4);
+	seat->resize_binding = river_seat_v1_get_pointer_binding(
+			seat->obj, BTN_RIGHT, RIVER_SEAT_V1_MODIFIERS_MOD4);
+	river_pointer_binding_v1_add_listener(seat->move_binding, &pointer_binding_listener, seat);
+	river_pointer_binding_v1_add_listener(seat->resize_binding, &pointer_binding_listener, seat);
+	seat->pb_enable_pending = true;
+}
+
+// Enable the pointer bindings once, during a manage sequence. Called from
+// wm_handle_manage_start for each seat.
+extern void manage_pointer_bindings(struct Seat *seat) {
+	if (!seat->pb_enable_pending)
+		return;
+	river_pointer_binding_v1_enable(seat->move_binding);
+	river_pointer_binding_v1_enable(seat->resize_binding);
+	seat->pb_enable_pending = false;
+}
+
+extern void destroy_pointer_bindings(struct Seat *seat) {
+	if (seat->move_binding != NULL) {
+		river_pointer_binding_v1_destroy(seat->move_binding);
+		seat->move_binding = NULL;
+	}
+	if (seat->resize_binding != NULL) {
+		river_pointer_binding_v1_destroy(seat->resize_binding);
+		seat->resize_binding = NULL;
+	}
+}
 
 static void ls_seat_handle_focus_exclusive(void *data, struct river_layer_shell_seat_v1 *ls_seat) {
 	struct Seat *seat = data;
@@ -391,6 +483,7 @@ static void wm_handle_seat(void *data, struct river_window_manager_v1 *obj, stru
 
 	wl_list_init(&seat->xkb_bindings);
 	init_xkb_bindings(seat);
+	init_pointer_bindings(seat);
 
 	// River emits seats in creation order: "default" first, then named seats.
 	// The default seat gets index -1 (no per-seat color/cursor theme); the
@@ -433,6 +526,7 @@ static void wm_handle_manage_start(void *data, struct river_window_manager_v1 *o
 	struct Seat *seat;
 	wl_list_for_each(seat, &wm.seats, link) {
 		manage_xkb_bindings(seat);
+		manage_pointer_bindings(seat);
 		manage_seat_focus(seat);
 	}
 	river_window_manager_v1_manage_finish(window_manager_v1);
