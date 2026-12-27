@@ -1,5 +1,5 @@
 #!/bin/sh
-# Install with river/install.sh.
+# Install with ./install.sh.
 base=$(dirname "$(readlink -f "$0")")
 export PATH="$base:$HOME/.local/bin:$PATH"
 cache=${XDG_CACHE_HOME:-$HOME/.cache}

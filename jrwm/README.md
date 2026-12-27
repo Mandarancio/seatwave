@@ -1,5 +1,9 @@
 # JrWM - A Junior Window Manager
 
+> This directory contains the MPX fork. See the [desktop guide](../README.md)
+> for its dependencies, default config-mpx.c bindings and session installer.
+> The original JrWM documentation follows.
+
 _(Alternatively, jpco's river window manager)_
 
 JrWM is a dynamic tiling window manager written for [the river Wayland
@@ -19,7 +23,7 @@ indicate focus, but for anything else, additional programs such as waybar must
 be used.  For the sake of these programs, JrWM supports the
 `river-layer-shell-v1` protocol.
 
-![Screenshot of JrWM](/doc/jrwm.png)
+![Screenshot of JrWM](doc/jrwm.png)
 
 _A screenshot of JrWM featuring waybar, foot, vim,
 [es](https://github.com/wryun/es-shell), the

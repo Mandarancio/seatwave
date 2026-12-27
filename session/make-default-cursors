@@ -1,4 +1,4 @@
-#!/home/tcrb15/.local/share/mpx-wayland/venv/bin/python
+#!/usr/bin/env python3
 """Generate a fully transparent cursor theme: mpx-default.
 
 The default seat owns no physical pointer, but wlroots still renders

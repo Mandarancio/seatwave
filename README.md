@@ -1,6 +1,7 @@
 # MPX River desktop
 
-This local jrwm fork provides a stacking desktop with independent keyboard focus
+MPX River is a window manager and desktop shell for the River compositor.
+It provides a stacking desktop with independent keyboard focus
 for up to six named mouse and keyboard pairs. Everyone shares the same applications,
 files, workspace layout and session lock. Use it with trusted participants.
 
@@ -69,7 +70,7 @@ The desktop was tested with River 0.5.2. River 0.3.x cannot run this WM.
   nm-connection-editor, pavucontrol and pactl. The optional Super+Return and
   Super+D shortcuts use Ghostty and Fuzzel.
 
-From the repository root, run `./river/install.sh` as your normal user. This
+From the repository root, run `./install.sh` as your normal user. This
 builds and tests jrwm, installs the session under `~/.local/lib/mpx-river/`,
 generates cursor themes and adds `~/.local/bin/mpx-river`. It preserves your
 existing River init and seat mapping. Re-run after changing the build or cursor theme.
@@ -144,18 +145,31 @@ until release. New windows use the last interacting seat as a placement hint.
 
 ## Development and verification
 
-- `make -C river/jrwm check` builds the WM and tests geometry, focus, dragging, app categories and search ranking.
-- `cargo test --locked --manifest-path river/river-seat-config/Cargo.toml` tests device mapping.
+Run `make` to build both native components or `make check` to run the C, Rust
+and Python tests. Run `make install` as your normal user to install the full
+desktop. The River compositor is a separate runtime dependency.
+
+- `make -C jrwm check` builds the WM and tests geometry, focus, dragging, app categories and search ranking.
+- `cargo test --locked --manifest-path river-seat-config/Cargo.toml` tests device mapping.
 - For a live check, snap two terminals to opposite halves and type into each
   from its own keyboard. Select one terminal with both pointers, verify both
   badges, then minimize it and restore it from the taskbar.
 - `jrwm/desktop.c` draws decorations and shell surfaces. `layout.c` manages focus
   and grabs. `geometry.c` computes logical screen rectangles. The default build
   uses `config-mpx.c`. See `jrwm/CONTRIBUTING.md` before contributing upstream.
-- `python3 river/session/test_launch.py` checks D-Bus fallback and duplicate launch prevention.
-- `python3 river/session/test_cursors.py` checks badge placement, cursor pixels,
+- `python3 session/test_launch.py` checks D-Bus fallback and duplicate launch prevention.
+- `python3 session/test_cursors.py` checks badge placement, cursor pixels,
   hotspots and animation timing.
-- `python3 river/session/test_displays.py` checks scaled and rotated layouts,
+- `python3 session/test_displays.py` checks scaled and rotated layouts,
   compatibility with older profiles, validation and the display dry run.
-- `python3 river/session/test_appearance.py` checks preference merging, widget order,
+- `python3 session/test_appearance.py` checks preference merging, widget order,
   per-display layouts, hidden panels, notification controls and missing applications.
+
+## Project origins
+
+This repository preserves the River-specific history from the
+`wayland-multipointer` project. The window manager is a fork of JrWM.
+The [seat configurator](river-seat-config/README.md) is derived from
+river-seat-configurator. See [LICENSE](LICENSE), [JrWM licensing](jrwm/LICENSE)
+and the [component license texts](river-seat-config/LICENSES/) for details.
+Keep the copyright and license notices in the Wayland protocol files.
