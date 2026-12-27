@@ -64,9 +64,11 @@ struct Space {
 	void *layout_state;     // May be null, even if layout is not
 };
 
-struct Taskbar {
-	int height;
-	bool top, apps, tasks, desktop, compact, reverse;
+struct Panel {
+	struct Surface *surface;
+	struct json_object *config;
+	int y, height, page;
+	bool top, compact;
 };
 
 // An Output is like an actual physical display.
@@ -78,9 +80,10 @@ struct Output {
 	struct Rect real, available, windowed;
 	struct wl_output *display;
 	char *connector;
-	struct Taskbar bar;
-	struct Surface *panel, *menu, *unzoom;
-	int page, app_page;
+	struct Panel *panels;
+	int panel_count, menu_panel, menu_x;
+	struct Surface *menu, *unzoom, *tip;
+	int app_page;
 	int category, selection, columns, page_size;
 	char query[128];
 	struct Seat *menu_seat;
@@ -211,6 +214,8 @@ bool desktop_ready(void);
 bool desktop_focus_menu(struct Seat *);
 int panel_watch(void);
 void panel_read(void);
+struct json_object *panel_status(void);
+void desktop_resize_panels(struct Output *, int);
 void panel_layout(struct Output *);
 void panel_output(struct Output *, struct wl_registry *, uint32_t);
 void desktop_seat(struct Seat *, uint32_t);

@@ -194,12 +194,19 @@ class Panel(Page):
         bars.append(dict(left=["pins"], center=[], right=["custom/settings"],
                          height=42, position="top", clock12=False))
         self.changed()
-        self.select_panel(len(bars))
+        self.select_panel(len(bars)-1)
+
+    def move_panel(self, delta):
+        bars = self.layout["bars"]
+        target = self.index + delta
+        bars.insert(target, bars.pop(self.index))
+        self.changed()
+        self.select_panel(target)
 
     def remove_panel(self):
-        self.layout["bars"].pop(self.index-1)
+        self.layout["bars"].pop(self.index)
         self.changed()
-        self.select_panel(self.index-1)
+        self.select_panel(max(0, self.index-1))
 
     def refresh(self):
         clear(self.editor)
@@ -211,38 +218,37 @@ class Panel(Page):
         elif self.status.get_label().startswith("Using shared defaults"):
             self.status.set_label("")
         bars = self.layout["bars"]
-        self.item = p = bars[self.index-1] if self.index else self.layout["taskbar"]
-        titles = ["Taskbar", *[f"Widget panel {i+1}" for i in range(len(bars))]]
+        self.item = p = bars[self.index]
+        titles = [f"Panel {i+1}" for i in range(len(bars))]
         controls = line(options(titles, self.index, self.select_panel), text(""),
                         action("+  Add panel", self.add_panel))
-        if self.index:
+        if len(bars) > 1:
+            for delta, label, icon in ((-1, "Move earlier", "go-up-symbolic"),
+                                       (1, "Move later", "go-down-symbolic")):
+                button = action(label, lambda d=delta: self.move_panel(d), icon)
+                button.set_sensitive(0 <= self.index + delta < len(bars))
+                controls.append(button)
             controls.append(action("Remove panel", self.remove_panel, "user-trash-symbolic"))
         self.editor.append(controls)
-        sizes = [36, 42 if self.index else 44, 52]
+        sizes = [36, 42, 44, 52]
         enabled = Gtk.Switch(active=p.get("enabled", True), valign=Gtk.Align.CENTER)
         enabled.connect("notify::active", lambda w, _: self.change("enabled", w.get_active()))
         placement = line(text("Visible"), enabled,
                          options(["Top", "Bottom"], int(p["position"] == "bottom"),
                                  lambda i: self.change("position", ["top", "bottom"][i])),
-                         options(["Compact", "Standard", "Large"], sizes.index(p["height"]),
+                         options([f"{size} px" for size in sizes], sizes.index(p["height"]),
                                  lambda i: self.change("height", sizes[i])))
-        if self.index:
-            placement.append(options(["24 hour", "12 hour"], int(p["clock12"]),
-                                     lambda i: self.change("clock12", bool(i))))
+        placement.append(options(["24 hour", "12 hour"], int(p.get("clock12", False)),
+                                 lambda i: self.change("clock12", bool(i))))
         self.editor.append(placement)
+        compact = Gtk.Switch(active=p.get("compact", False), valign=Gtk.Align.CENTER)
+        compact.connect("notify::active", lambda w, _: self.change("compact", w.get_active()))
+        self.editor.append(line(text("Icons only for running windows"), compact))
         self.rows = Gtk.ListBox(selection_mode=Gtk.SelectionMode.NONE)
         self.editor.append(Gtk.ScrolledWindow(child=self.rows, vexpand=True))
-        if self.index:
-            self.positions = {key: side for side in style.SIDES for key in p[side]}
-            self.order = list(dict.fromkeys([*self.positions, *style.WIDGETS]))
-            self.populate()
-        else:
-            for key, title in (("apps", "Applications menu"), ("tasks", "Running windows"),
-                               ("desktop", "Show desktop button"), ("compact", "Icons only for windows"),
-                               ("reverse", "Applications menu on the right")):
-                toggle = Gtk.Switch(active=p[key], valign=Gtk.Align.CENTER)
-                toggle.connect("notify::active", lambda w, _, k=key: self.change(k, w.get_active()))
-                self.rows.append(line(text(title), toggle))
+        self.positions = {key: side for side in style.SIDES for key in p[side] if key in style.WIDGETS}
+        self.order = list(dict.fromkeys([*self.positions, *style.WIDGETS]))
+        self.populate()
 
     def populate(self):
         clear(self.rows)
@@ -270,10 +276,6 @@ class Panel(Page):
 
     def apply(self):
         for name, layout in self.layouts.items():
-            task = layout["taskbar"]
-            if task["enabled"] and not any(task[k] for k in ("apps", "tasks", "desktop")):
-                self.status.set_label(f"{name} · Select a taskbar item or hide the taskbar.")
-                return
             for bar in layout["bars"]:
                 if bar.get("enabled", True) and not any(bar[s] for s in style.SIDES):
                     self.status.set_label(f"{name} · Add a widget or remove the empty panel.")

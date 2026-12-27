@@ -2,6 +2,7 @@
 #define _GNU_SOURCE
 #include <gio/gdesktopappinfo.h>
 #include <gtk/gtk.h>
+#include <json-c/json.h>
 #include <pango/pangocairo.h>
 #include <sys/mman.h>
 #include <unistd.h>
@@ -19,6 +20,8 @@ enum Action {
 	MINIMIZE,
 	ZOOM,
 	CLOSE,
+	SETTINGS,
+	STATUS,
 	APPS,
 	PREV,
 	NEXT,
@@ -56,6 +59,9 @@ struct Surface {
 	char *caption;
 	bool maximized, csd;
 	int shadow;
+	bool panel;
+	int index;
+	json_object *status, *items[128];
 	struct Button buttons[128];
 };
 
@@ -75,8 +81,28 @@ static void drop(struct Surface **slot) {
 		river_decoration_v1_destroy(s->decoration);
 	wl_surface_destroy(s->wl);
 	free(s->caption);
+	json_object_put(s->status);
 	free(s);
 	*slot = NULL;
+}
+
+void desktop_resize_panels(struct Output *o, int count) {
+	if (count == o->panel_count)
+		return;
+	for (int i = count; i < o->panel_count; i++) {
+		drop(&o->panels[i].surface);
+		json_object_put(o->panels[i].config);
+	}
+	o->panels = g_renew(struct Panel, o->panels, count);
+	for (int i = o->panel_count; i < count; i++)
+		o->panels[i] = (struct Panel){0};
+	o->panel_count = count;
+}
+
+static void invalidate_window(struct Surface *s, struct Window *w) {
+	for (int j = 0; s && j < s->count; j++)
+		if (s->buttons[j].window == w)
+			s->buttons[j] = (struct Button){0};
 }
 
 void desktop_remove_window(struct Window *w) {
@@ -89,19 +115,17 @@ void desktop_remove_window(struct Window *w) {
 			o->menu_open = false;
 		}
 		// Invalidate only controls referencing this window before the next render.
-		struct Surface *surfaces[] = {o->unzoom, o->panel, o->menu};
-		for (size_t i = 0; i < G_N_ELEMENTS(surfaces); i++) {
-			struct Surface *s = surfaces[i];
-			for (int j = 0; s && j < s->count; j++)
-				if (s->buttons[j].window == w)
-					s->buttons[j] = (struct Button){0};
-		}
+		invalidate_window(o->unzoom, w);
+		invalidate_window(o->menu, w);
+		for (int i = 0; i < o->panel_count; i++)
+			invalidate_window(o->panels[i].surface, w);
 	}
 }
 
 void desktop_remove_output(struct Output *o) {
 	drop(&o->unzoom);
-	drop(&o->panel);
+	drop(&o->tip);
+	desktop_resize_panels(o, 0);
 	drop(&o->menu);
 }
 
@@ -237,7 +261,8 @@ static unsigned seat_rgb(struct Seat *s) {
 static struct Output *seat_menu(struct Seat *seat) {
 	struct Output *o;
 	wl_list_for_each(o, &wm.outputs, link)
-		if (o->menu_open && !o->menu_window && o->menu_seat == seat && o->panel &&
+		if (o->menu_open && !o->menu_window && o->menu_seat == seat &&
+		    o->menu_panel < o->panel_count && o->panels[o->menu_panel].surface &&
 		    !(o->active->focused && o->active->focused->fullscreen))
 			return o;
 	return NULL;
@@ -277,7 +302,7 @@ static void app_icon(cairo_t *cr, int x, int y, const char *id, GAppInfo *app, i
 	GdkPixbuf *pixels = g_hash_table_lookup(cache, key);
 	if (!pixels) {
 		g_autoptr(GDesktopAppInfo) desktop = NULL;
-		if (!app && !strchr(id, '/') && !g_str_has_prefix(id, "applications-")) {
+		if (!app && !g_str_has_prefix(id, "rgba:") && !strchr(id, '/') && !g_str_has_prefix(id, "applications-")) {
 			g_autofree char *file = g_strconcat(id, ".desktop", NULL);
 			desktop = g_desktop_app_info_new(file);
 			app = G_APP_INFO(desktop);
@@ -285,8 +310,21 @@ static void app_icon(cairo_t *cr, int x, int y, const char *id, GAppInfo *app, i
 		GIcon *icon = app ? g_app_info_get_icon(app) : NULL;
 		g_autoptr(GtkIconInfo) info = icon ? gtk_icon_theme_lookup_by_gicon(
 		    theme, icon, size, GTK_ICON_LOOKUP_FORCE_SIZE) : NULL;
-		pixels = info ? gtk_icon_info_load_icon(info, NULL) :
-		    gtk_icon_theme_load_icon(theme, id, size, GTK_ICON_LOOKUP_FORCE_SIZE, NULL);
+		if (g_str_has_prefix(id, "rgba:")) {
+			gsize len;
+			g_autofree guchar *data = g_base64_decode(id+5, &len);
+			if (len == 22*22*4) {
+				g_autoptr(GdkPixbuf) raw = gdk_pixbuf_new_from_data(
+				    data, GDK_COLORSPACE_RGB, true, 8, 22, 22, 22*4, NULL, NULL);
+				pixels = gdk_pixbuf_scale_simple(raw, size, size, GDK_INTERP_BILINEAR);
+			}
+		} else if (g_path_is_absolute(id)) {
+			pixels = gdk_pixbuf_new_from_file_at_scale(id, size, size, true, NULL);
+		} else if (info) {
+			pixels = gtk_icon_info_load_icon(info, NULL);
+		} else {
+			pixels = gtk_icon_theme_load_icon(theme, id, size, GTK_ICON_LOOKUP_FORCE_SIZE, NULL);
+		}
 		if (!pixels)
 			pixels = gtk_icon_theme_load_icon(theme, "application-x-executable", size,
 							  GTK_ICON_LOOKUP_FORCE_SIZE, NULL);
@@ -315,7 +353,7 @@ static void button(struct Surface *s, cairo_t *cr, int x, int y, int width, cons
 		return;
 	struct Rect hit = {x, y, width, 32};
 	// Include the screen edge and the padding around the painted taskbar.
-	if (s->output && s == s->output->panel) {
+	if (s->panel) {
 		hit.y = 0;
 		hit.height = s->height;
 		if (x == 6) {
@@ -329,7 +367,7 @@ static void button(struct Surface *s, cairo_t *cr, int x, int y, int width, cons
 	bool hot = hovered(s, s->buttons[s->count - 1].rect);
 	box(cr, x + 2, y + 1, width - 4, 30, 9, hot ? 0x405579 : bg);
 	int left = x + 9;
-	if (action == TASK && s->output->bar.compact) {
+	if (action == TASK && width >= 32 && s->output->panels[s->index].compact) {
 		app_icon(cr, left, y+5, w->app_id, NULL, 22);
 		badges(cr, w, left+26, y+16, x+width-2);
 		return;
@@ -596,8 +634,8 @@ static void render_launcher(struct Output *o, struct Surface *s, struct Rect b) 
 	if (o->selection < first || o->selection >= MIN(total, first+o->page_size))
 		o->selection = first;
 
-	river_node_v1_set_position(s->node, b.x + (o->bar.reverse ? b.width-width : 0),
-	                           o->bar.top ? b.y : b.y + b.height - height);
+	river_node_v1_set_position(s->node, b.x + CLAMP(o->menu_x-width/2, 0, b.width-width),
+	                           o->panel_count && o->panels[o->menu_panel].top ? b.y : b.y + b.height - height);
 	river_node_v1_place_top(s->node);
 	cairo_t *cr = begin(s, width, height, 0x151d2e);
 	cairo_set_operator(cr, CAIRO_OPERATOR_CLEAR);
@@ -723,8 +761,8 @@ static void render_menu(struct Output *o) {
 		return;
 	}
 	int width = MIN(480, b.width), height = 248;
-	river_node_v1_set_position(s->node, b.x + (o->bar.reverse ? b.width-width : 0),
-	                           o->bar.top ? b.y : b.y + b.height - height);
+	river_node_v1_set_position(s->node, b.x + CLAMP(o->menu_x-width/2, 0, b.width-width),
+	                           o->panel_count && o->panels[o->menu_panel].top ? b.y : b.y + b.height - height);
 	river_node_v1_place_top(s->node);
 	cairo_t *cr = begin(s, width, height, 0x141b2a);
 	label(cr, title(w), 14, 20, width - 66, 0xe5f0ff, false);
@@ -746,78 +784,205 @@ static void render_menu(struct Output *o) {
 	commit(s, cr);
 }
 
-static void render_panel(struct Output *o) {
-	struct Rect b = o->windowed;
-	struct Taskbar bar = o->bar;
-	if (b.width < 1 || !bar.height) {
-		drop(&o->panel);
-		if (b.width > 0 && o->menu_open && o->menu_window)
-			render_menu(o);
-		else
-			drop(&o->menu);
+static int task_count(struct Output *o) {
+	int n = 0;
+	struct Window *w;
+	wl_list_for_each(w, &wm.windows, link)
+		if (w->space == o->active)
+			n++;
+	return n;
+}
+
+static void render_tasks(struct Output *o, struct Panel *bar, cairo_t *cr, int left, int y,
+                         int space, int n) {
+	struct Surface *s = bar->surface;
+	struct Window *w;
+	int cell = bar->compact ? 64 : 136;
+	int slots = CLAMP(space / cell, 1, 100);
+	if (n > slots && space >= 100) {
+		button(s, cr, left, y, 32, "‹", PREV, NULL, 0, 0x20293c);
+		button(s, cr, left+space-32, y, 32, "›", NEXT, NULL, 0, 0x20293c);
+		left += 32;
+		space -= 64;
+		slots = CLAMP(space / cell, 1, 100);
+	}
+	int width = MIN(bar->compact ? 64 : 216, space / MAX(1, MIN(slots, n)));
+	bar->page = CLAMP(bar->page, 0, MAX(0, n-1) / slots);
+	int i = -slots * bar->page;
+	wl_list_for_each_reverse(w, &wm.windows, link) {
+		if (w->space != o->active)
+			continue;
+		if (i >= 0 && i < slots && width > 20)
+			button(s, cr, left + i * width, y, width, title(w), TASK, w, 0,
+			       w->minimized ? 0x141b2a : w == o->active->focused ? 0x284570 : 0x20293c);
+		i++;
+	}
+}
+
+static const char *field(json_object *obj, const char *key) {
+	return json_object_get_string(json_object_object_get(obj, key));
+}
+
+struct Widget {
+	enum Action action;
+	int width, side;
+	const char *text;
+	json_object *item;
+};
+
+static void render_panel(struct Output *o, int index) {
+	struct Panel *bar = &o->panels[index];
+	int width = o->windowed.width;
+	if (width < 1 || !bar->height) {
+		drop(&bar->surface);
 		return;
 	}
-	struct Surface *s = surface(&o->panel, NULL, o);
-	river_node_v1_set_position(s->node, b.x, bar.top ? b.y-bar.height : b.y+b.height);
+	struct Surface *s = surface(&bar->surface, NULL, o);
+	s->panel = true;
+	s->index = index;
+	json_object_put(s->status);
+	s->status = json_object_get(panel_status());
+	river_node_v1_set_position(s->node, o->windowed.x, bar->y);
 	river_node_v1_place_top(s->node);
-	cairo_t *cr = begin(s, b.width, bar.height, 0x0f1522);
-	int y = (bar.height - 32) / 2;
-	int left = 6, right = b.width - 6;
-	if (bar.apps) {
-		button(s, cr, bar.reverse ? right-84 : left, y, 84, "▦  Apps", APPS, NULL, 0, 0x3169bb);
-		if (bar.reverse)
-			right -= 88;
-		else
-			left += 88;
-	}
-	if (bar.desktop) {
-		int desktop = 0;
-		struct Space *space;
-		wl_list_for_each(space, &wm.spaces, link) {
-			desktop++;
-			if (o->active == space)
-				break;
-		}
-		char number[24];
-		snprintf(number, sizeof number, "▣  %d", desktop);
-		button(s, cr, bar.reverse ? left : right-58, y, 58, number, DESKTOP, NULL, 0, 0x20293c);
-		if (bar.reverse)
-			left += 62;
-		else
-			right -= 62;
-	}
-	if (bar.tasks) {
-		int n = 0;
-		struct Window *w;
-		wl_list_for_each(w, &wm.windows, link)
-			if (w->space == o->active)
-				n++;
-		int cell = bar.compact ? 64 : 136;
-		int slots = CLAMP((right-left) / cell, 1, 100);
-		if (n > slots) {
-			button(s, cr, left, y, 34, "‹", PREV, NULL, 0, 0x20293c);
-			button(s, cr, right-34, y, 34, "›", NEXT, NULL, 0, 0x20293c);
-			left += 34;
-			right -= 34;
-			slots = CLAMP((right-left) / cell, 1, 100);
-		}
-		int width = MIN(bar.compact ? 64 : 216, (right-left) / MAX(1, MIN(slots, n)));
-		o->page = CLAMP(o->page, 0, MAX(0, n - 1) / slots);
-		int i = -slots * o->page;
-		wl_list_for_each_reverse(w, &wm.windows, link) {
-			if (w->space != o->active)
+	cairo_t *cr = begin(s, width, bar->height, 0x0f1522);
+	int y = (bar->height - 32) / 2;
+	const char *sides[] = {"left", "center", "right"};
+	struct Widget widgets[128];
+	int count = 0, fixed = 0, task_side = -1;
+	int sizes[3] = {0};
+	for (int side = 0; side < 3; side++) {
+		json_object *keys = json_object_object_get(bar->config, sides[side]);
+		if (!json_object_is_type(keys, json_type_array))
+			continue;
+		for (size_t j = 0; j < json_object_array_length(keys) && count < 128; j++) {
+			const char *key = json_object_get_string(json_object_array_get_idx(keys, j));
+			if (!key)
 				continue;
-			if (i >= 0 && i < slots && width > 20)
-				button(s, cr, left + i * width, y, width, title(w), TASK, w, 0,
-				       w->minimized ? 0x141b2a : w == o->active->focused ? 0x284570 : 0x20293c);
-			i++;
+			if (!strcmp(key, "tasks")) {
+				if (task_side < 0) {
+					task_side = side;
+					widgets[count++] = (struct Widget){TASK, 0, side};
+				}
+			} else if (!strcmp(key, "apps")) {
+				widgets[count++] = (struct Widget){APPS, 84, side, "▦  Apps"};
+			} else if (!strcmp(key, "desktop")) {
+				widgets[count++] = (struct Widget){DESKTOP, 58, side};
+			} else if (!strcmp(key, "custom/settings")) {
+				widgets[count++] = (struct Widget){SETTINGS, 38, side, ""};
+			} else if (!strcmp(key, "custom/lock")) {
+				widgets[count++] = (struct Widget){LOCK, 38, side, ""};
+			} else {
+				if (!strcmp(key, "clock") && json_object_get_boolean(
+				    json_object_object_get(bar->config, "clock12")))
+					key = "clock12";
+				json_object *items = json_object_object_get(s->status, key);
+				if (!json_object_is_type(items, json_type_array))
+					continue;
+				for (size_t k = 0; k < json_object_array_length(items) && count < 128; k++) {
+					json_object *item = json_object_array_get_idx(items, k);
+					int size = json_object_get_int(json_object_object_get(item, "width"));
+					widgets[count++] = (struct Widget){STATUS, CLAMP(size, 36, 200),
+					                                   side, field(item, "text"), item};
+				}
+			}
+		}
+	}
+	// Keep the centre group centred while space permits. Running windows
+	// fill the remaining room in their own section.
+	for (int i = 0; i < count; i++)
+		fixed += widgets[i].width;
+	int room = MAX(0, width-12);
+	int budget = MAX(0, room - (task_side < 0 ? 0 : MIN(120, room/4)));
+	for (int i = 0; i < count; i++) {
+		struct Widget *w = &widgets[i];
+		if (fixed > budget)
+			w->width = w->width * budget / fixed;
+		sizes[w->side] += w->width;
+	}
+	int extra = room - sizes[0] - sizes[1] - sizes[2];
+	int n = task_side >= 0 ? task_count(o) : 0;
+	int tasks = MIN(extra, n * (bar->compact ? 64 : 216));
+	if (task_side >= 0) {
+		if (sizes[1] && task_side != 1)
+			tasks = CLAMP((room-sizes[1])/2 - sizes[task_side], MIN(120, tasks), tasks);
+		sizes[task_side] += tasks;
+	}
+	int x[] = {6, 6 + CLAMP((room-sizes[1])/2, sizes[0], room-sizes[2]-sizes[1]),
+	           width-6-sizes[2]};
+	for (int i = 0; i < count; i++) {
+		struct Widget w = widgets[i];
+		int pos = x[w.side];
+		if (w.action == TASK) {
+			render_tasks(o, bar, cr, pos, y, tasks, n);
+			x[w.side] += tasks;
+			continue;
+		}
+		x[w.side] += w.width;
+		if (w.width < 12 || s->count >= G_N_ELEMENTS(s->buttons))
+			continue;
+		char number[24];
+		if (w.action == DESKTOP) {
+			int desktop = 0;
+			struct Space *space;
+			wl_list_for_each(space, &wm.spaces, link) {
+				desktop++;
+				if (o->active == space)
+					break;
+			}
+			snprintf(number, sizeof number, "▣  %d", desktop);
+			w.text = number;
+		}
+		button(s, cr, pos, y, w.width, w.text, w.action, NULL, 0,
+		       w.action == APPS ? 0x3169bb : 0x20293c);
+		s->items[s->count-1] = w.item;
+		const char *icon = field(w.item, "icon");
+		if (icon) {
+			int size = MIN(22, w.width-4);
+			app_icon(cr, pos+(w.width-size)/2, y+(32-size)/2, icon, NULL, size);
 		}
 	}
 	commit(s, cr);
-	if (o->menu_open)
-		render_menu(o);
-	else
-		drop(&o->menu);
+}
+
+static void render_tip(struct Output *o) {
+	for (int i = 0; i < o->panel_count && !o->menu_open; i++) {
+		struct Surface *s = o->panels[i].surface;
+		for (int j = 0; s && j < s->count; j++) {
+			struct Button b = s->buttons[j];
+			if (b.action != STATUS || !hovered(s, b.rect))
+				continue;
+			const char *text = field(s->items[j], "tip");
+			if (!text || !*text)
+				continue;
+			struct Surface *tip = surface(&o->tip, NULL, NULL);
+			g_autoptr(PangoContext) context = pango_font_map_create_context(pango_cairo_font_map_get_default());
+			g_autoptr(PangoLayout) layout = pango_layout_new(context);
+			g_autoptr(PangoFontDescription) font = pango_font_description_from_string(
+			    strchr(text, '\n') ? "Monospace 14px" : "Sans 13px");
+			pango_layout_set_font_description(layout, font);
+			pango_layout_set_text(layout, text, -1);
+			pango_layout_set_width(layout, MAX(1, MIN(320, s->width-24))*PANGO_SCALE);
+			pango_layout_set_wrap(layout, PANGO_WRAP_WORD_CHAR);
+			pango_layout_set_height(layout, -10);
+			pango_layout_set_ellipsize(layout, PANGO_ELLIPSIZE_END);
+			int width, height;
+			pango_layout_get_pixel_size(layout, &width, &height);
+			width = MIN(s->width, width+24);
+			height += 16;
+			struct Rect r = o->windowed;
+			river_node_v1_set_position(tip->node,
+			    r.x + CLAMP(b.rect.x+(b.rect.width-width)/2, 0, r.width-width),
+			    o->panels[i].top ? r.y+4 : r.y+r.height-height-4);
+			river_node_v1_place_top(tip->node);
+			cairo_t *cr = begin(tip, width, height, 0x20293c);
+			cairo_move_to(cr, 12, 8);
+			color(cr, 0xf2f6ff);
+			pango_cairo_show_layout(cr, layout);
+			commit(tip, cr);
+			return;
+		}
+	}
+	drop(&o->tip);
 }
 
 void desktop_render(void) {
@@ -826,7 +991,9 @@ void desktop_render(void) {
 		if (o->active->focused && o->active->focused->fullscreen) {
 			o->menu_open = false;
 			drop(&o->menu);
-			drop(&o->panel);
+			drop(&o->tip);
+			for (int i = 0; i < o->panel_count; i++)
+				drop(&o->panels[i].surface);
 			struct Surface *s = surface(&o->unzoom, NULL, o);
 			river_node_v1_set_position(s->node, o->real.x + o->real.width / 2 - 54,
 						   o->real.y);
@@ -838,7 +1005,13 @@ void desktop_render(void) {
 			continue;
 		}
 		drop(&o->unzoom);
-		render_panel(o);
+		for (int i = 0; i < o->panel_count; i++)
+			render_panel(o, i);
+		render_tip(o);
+		if (o->menu_open && o->windowed.width > 0)
+			render_menu(o);
+		else
+			drop(&o->menu);
 	}
 	struct Seat *seat;
 	wl_list_for_each(seat, &wm.seats, link) {
@@ -946,10 +1119,10 @@ static void click(struct Seat *seat, struct Output *o, struct Button b, bool rig
 		show_desktop(o);
 		break;
 	case PREV:
-		o->page--;
+		o->panels[seat->hover->index].page--;
 		break;
 	case NEXT:
-		o->page++;
+		o->panels[seat->hover->index].page++;
 		break;
 	case PAGE:
 		o->app_page += b.value;
@@ -961,6 +1134,9 @@ static void click(struct Seat *seat, struct Output *o, struct Button b, bool rig
 	case SEND:
 		seat_focus_window(seat, w);
 		binding_move_to_space(seat, (union Arg){.i = b.value});
+		break;
+	case SETTINGS:
+		binding_spawn(seat, (union Arg){.v = (char *[]){"mpx-settings", right ? "--panel" : NULL, NULL}});
 		break;
 	case LOCK:
 		binding_spawn(seat, (union Arg){.v = (char *[]){"mpx-lock", NULL}});
@@ -1027,6 +1203,19 @@ static void leave(void *data, struct wl_pointer *p, uint32_t serial, struct wl_s
 	seat->hover = NULL;
 }
 
+static void status_click(struct Seat *seat, json_object *item, const char *event) {
+	json_object *args = json_object_object_get(item, event);
+	if (!json_object_is_type(args, json_type_array))
+		return;
+	size_t n = json_object_array_length(args);
+	if (!n || n > 32)
+		return;
+	char *argv[33] = {0};
+	for (size_t i = 0; i < n; i++)
+		argv[i] = (char *)json_object_get_string(json_object_array_get_idx(args, i));
+	binding_spawn(seat, (union Arg){.v = argv});
+}
+
 static void pressed(void *data, struct wl_pointer *p, uint32_t serial, uint32_t time, uint32_t code,
 		    uint32_t state) {
 	struct Seat *seat = data;
@@ -1039,7 +1228,13 @@ static void pressed(void *data, struct wl_pointer *p, uint32_t serial, uint32_t 
 		struct Button b = s->buttons[i];
 		struct Rect r = b.rect;
 		if (x >= r.x && x < r.x + r.width && y >= r.y && y < r.y + r.height) {
-			if (code == BTN_LEFT || b.action == TASK)
+			if (s->panel && ((b.action == APPS && code == BTN_LEFT) || b.action == TASK)) {
+				s->output->menu_panel = s->index;
+				s->output->menu_x = x;
+			}
+			if (b.action == STATUS)
+				status_click(seat, s->items[i], code == BTN_RIGHT ? "right" : "click");
+			else if (code == BTN_LEFT || b.action == TASK || b.action == SETTINGS)
 				click(seat, s->output, b, code == BTN_RIGHT);
 			return;
 		}
@@ -1084,8 +1279,11 @@ static void axis(void *data, struct wl_pointer *p, uint32_t time, uint32_t axis,
 	if (!s || !s->output || !v)
 		return;
 	struct Output *o = s->output;
-	if (s == o->panel)
-		o->page += v > 0 ? 1 : -1;
+	int i = hover_index(seat);
+	if (s->panel && i >= 0 && s->buttons[i].action == STATUS)
+		status_click(seat, s->items[i], v > 0 ? "down" : "up");
+	else if (s->panel)
+		o->panels[s->index].page += v > 0 ? 1 : -1;
 	else if (!o->menu_window)
 		o->app_page += v > 0 ? 1 : -1;
 	river_window_manager_v1_manage_dirty(window_manager_v1);
@@ -1099,7 +1297,7 @@ bool desktop_focus_menu(struct Seat *seat) {
 	if (!o)
 		return false;
 	// The panel already exists when opening the menu in a manage sequence.
-	river_seat_v1_focus_shell_surface(seat->obj, o->panel->shell);
+	river_seat_v1_focus_shell_surface(seat->obj, o->panels[o->menu_panel].surface->shell);
 	return true;
 }
 

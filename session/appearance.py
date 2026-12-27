@@ -1,11 +1,10 @@
-"""Shared desktop preferences and Waybar configuration."""
+"""Shared desktop preferences and panel layouts."""
 from copy import deepcopy
 import json
 import os
 from pathlib import Path
-import shlex
 
-from gi.repository import Gio, GLib, Gtk, Gdk
+from gi.repository import Gio
 from displays import CONFIG, save_file
 
 try:
@@ -16,15 +15,24 @@ except ImportError:
 BASE = Path(__file__).resolve().parent
 PREFS = CONFIG / "desktop.json"
 WIDGETS = {
+    "apps": "Applications menu", "tasks": "Running windows", "desktop": "Show desktop",
     "pins": "Pinned apps", "clock": "Date and time", "tray": "System tray",
     "network": "Network", "pulseaudio": "Volume", "battery": "Battery",
     "custom/notifications": "Notifications", "custom/lock": "Lock",
     "custom/settings": "Settings",
 }
-DEFAULTS = {
+LEGACY_BAR = {
     "left": ["pins", "custom/settings"], "center": ["clock"],
     "right": ["tray", "network", "pulseaudio", "battery", "custom/notifications", "custom/lock"],
     "height": 42, "position": "top", "clock12": False,
+}
+DEFAULT_BAR = {
+    "left": ["apps", "pins", "tasks"], "center": ["clock"],
+    "right": ["tray", "network", "pulseaudio", "battery", "custom/notifications",
+              "custom/settings", "custom/lock", "desktop"],
+    "height": 44, "position": "bottom", "clock12": False, "compact": False,
+}
+DEFAULTS = {
     "icons": True, "wallpaper": os.getenv("MPX_WALLPAPER", ""), "fit": "cover",
     "accent": "Ocean", "shortcuts": [],
 }
@@ -56,6 +64,9 @@ def read():
 
 def update(**changes):
     prefs = read()
+    if "panel_profiles" in changes:
+        for key in LEGACY_BAR:
+            prefs.pop(key, None)
     prefs.update(changes)
     save_file(PREFS, json.dumps(prefs, indent=2) + "\n")
 
@@ -64,48 +75,35 @@ def icon(app):
     return app.get_icon() or Gio.ThemedIcon.new("application-x-executable")
 
 
-def panel(prefs):
-    config = json.loads((BASE / "waybar.jsonc").read_text())
-    config.update(position=prefs["position"], height=prefs["height"])
-    if prefs["clock12"]:
-        config["clock"]["format"] = "{:%a, %b %d   %I:%M %p}"
-    for side in SIDES:
-        items = []
-        for key in prefs[side]:
-            if key == "pins":
-                for i, app_id in enumerate(prefs["pins"]):
-                    app = app_info(app_id)
-                    if not app:
-                        continue
-                    size = prefs["height"] - 16
-                    theme = Gtk.IconTheme.get_for_display(Gdk.Display.get_default())
-                    paintable = theme.lookup_by_gicon(icon(app), size, 1, Gtk.TextDirection.NONE,
-                                                      Gtk.IconLookupFlags.FORCE_REGULAR)
-                    file = paintable.get_file()
-                    module = f"image#pin{i}"
-                    if file and file.get_path():
-                        config[module] = {"path": file.get_path(), "size": size}
-                    else:
-                        module = f"custom/pin{i}"
-                        config[module] = {"format": GLib.markup_escape_text(app.get_display_name())}
-                    config[module]["on-click"] = "mpx-launch " + shlex.quote(app.get_filename())
-                    config[module]["on-click-right"] = "mpx-settings --panel"
-                    items.append(module)
-            elif key in WIDGETS:
-                items.append(key)
-        config["modules-" + side] = items
-    return config
-
-
-TASKBAR = {"position": "bottom", "height": 44, "enabled": True, "apps": True,
-           "tasks": True, "desktop": True, "compact": False, "reverse": False}
-BAR_KEYS = (*SIDES, "height", "position", "clock12")
-
-
 def profiles(prefs):
-    """Import the original single Waybar layout until the first panel edit."""
-    defaults = {"taskbar": TASKBAR, "bars": [{key: prefs[key] for key in BAR_KEYS}]}
-    return deepcopy({"*": defaults, **prefs.get("panel_profiles", {})})
+    """Preserve customized layouts, folding untouched legacy defaults into one bar."""
+    layouts = deepcopy(prefs.get("panel_profiles", {}))
+    if "*" not in layouts:
+        original = {key: prefs.get(key, value) for key, value in LEGACY_BAR.items()}
+        layouts["*"] = {"taskbar": {}, "bars": [deepcopy(original)]}
+    for layout in layouts.values():
+        if not layout.get("bars") and "taskbar" not in layout:
+            layout["bars"] = [dict(deepcopy(DEFAULT_BAR), enabled=False)]
+        task = layout.pop("taskbar", None)
+        if task is None:
+            continue
+        left = ["apps"] if task.get("apps", True) else []
+        right = ["desktop"] if task.get("desktop", True) else []
+        if task.get("reverse"):
+            left, right = right, left
+        bar = dict(left=left, center=[], right=right, clock12=False,
+                   position=task.get("position", "bottom"), height=task.get("height", 44),
+                   enabled=task.get("enabled", True), compact=task.get("compact", False))
+        if task.get("tasks", True):
+            left.append("tasks")
+        bars = layout["bars"]
+        if (bar == dict(left=["apps", "tasks"], center=[], right=["desktop"], clock12=False,
+                        position="bottom", height=44, enabled=True, compact=False)
+                and len(bars) == 1 and dict(LEGACY_BAR, enabled=True) == {"enabled": True, **bars[0]}):
+            layout["bars"] = [deepcopy(DEFAULT_BAR)]
+        else:
+            bars.append(bar)
+    return layouts
 
 
 def profile(layouts, connector):
@@ -114,19 +112,7 @@ def profile(layouts, connector):
 
 def margins(layout):
     edges = {"top": 0, "bottom": 0}
-    for item in [layout["taskbar"], *layout["bars"]]:
+    for item in layout["bars"]:
         if item.get("enabled", True):
             edges[item["position"]] += item["height"]
     return edges["top"], edges["bottom"]
-
-
-def panels(prefs, connectors):
-    layouts = profiles(prefs)
-    result = []
-    for connector in connectors:
-        for i, bar in enumerate(profile(layouts, connector)["bars"]):
-            if bar.get("enabled", True):
-                config = panel(dict(prefs, **bar))
-                config.update(output=connector, name=f"widgets-{i}")
-                result.append(config)
-    return result

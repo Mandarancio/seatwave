@@ -1,4 +1,5 @@
 """Desktop settings persistence and panel generation without a live compositor."""
+import base64
 from copy import deepcopy
 from pathlib import Path
 import tempfile
@@ -9,6 +10,7 @@ import gi
 gi.require_version("Gtk", "4.0")
 gi.require_version("Gdk", "4.0")
 import appearance
+import panel_status
 
 
 class TestAppearance(unittest.TestCase):
@@ -28,47 +30,64 @@ class TestAppearance(unittest.TestCase):
         self.assertEqual(saved["position"], "bottom")
         self.assertEqual(saved["shortcuts"], ["foot.desktop"])
 
-    def test_widget_order_and_hidden_items(self):
-        appearance.update(pins=[], left=["clock", "custom/settings"], center=[],
-                          right=["custom/notifications", "network"], clock12=True)
-        config = appearance.panel(appearance.read())
-        self.assertEqual(config["modules-left"], ["clock", "custom/settings"])
-        self.assertEqual(config["modules-center"], [])
-        self.assertEqual(config["modules-right"], ["custom/notifications", "network"])
-        self.assertIn("%p", config["clock"]["format"])
-        self.assertIn("swaync-client", config["custom/notifications"]["on-click"])
+    def test_default_bottom_panel_has_all_widgets(self):
+        for prefs in (appearance.read(), appearance.LEGACY_BAR):
+            layout = appearance.profiles(prefs)["*"]
+            self.assertEqual(len(layout["bars"]), 1)
+            self.assertEqual(appearance.margins(layout), (0, 44))
+            widgets = [key for side in appearance.SIDES for key in layout["bars"][0][side]]
+            self.assertCountEqual(widgets, appearance.WIDGETS.keys())
 
     def test_legacy_layout_and_display_overrides(self):
         appearance.update(pins=[], position="bottom", height=36)
-        prefs = appearance.read()
-        layouts = appearance.profiles(prefs)
+        layouts = appearance.profiles(appearance.read())
         self.assertEqual(appearance.margins(layouts["*"]), (0, 80))
         external = layouts["DP-1"] = deepcopy(layouts["*"])
-        external["taskbar"].update(position="top", height=52)
-        external["bars"].append(dict(left=[], center=["clock"], right=[],
+        external["bars"][1].update(position="top", height=52, compact=True)
+        external["bars"].append(dict(left=["tasks"], center=["clock"], right=["apps"],
                                      position="top", height=42, clock12=True))
         appearance.update(panel_profiles=layouts)
-        saved = appearance.read()
-        bars = appearance.panels(saved, ["DP-1", "HDMI-A-1"])
-        self.assertEqual([b["output"] for b in bars], ["DP-1", "DP-1", "HDMI-A-1"])
-        self.assertIn("%p", bars[1]["clock"]["format"])
-        self.assertEqual(appearance.margins(appearance.profiles(saved)["DP-1"]), (94, 36))
-        self.assertEqual(appearance.margins(appearance.profile(layouts, "HDMI-A-1")), (0, 80))
-        self.assertEqual(appearance.panels(saved, ["HDMI-A-1"]), bars[2:])
+        saved = appearance.profiles(appearance.read())
+        self.assertEqual(saved, layouts)
+        self.assertEqual(appearance.margins(saved["DP-1"]), (94, 36))
+        self.assertEqual(appearance.margins(appearance.profile(saved, "HDMI-A-1")), (0, 80))
+
+    def test_legacy_taskbar_converts_to_regular_panel(self):
+        legacy = {"taskbar": dict(reverse=True, enabled=False, compact=True, tasks=False),
+                  "bars": [dict(appearance.LEGACY_BAR, left=["clock"], center=[])]}
+        prefs = {"panel_profiles": {"*": legacy}}
+        layout = appearance.profiles(prefs)["*"]
+        self.assertIn("taskbar", legacy)
+        self.assertNotIn("taskbar", layout)
+        widgets, task = layout["bars"]
+        self.assertEqual(widgets["left"], ["clock"])
+        self.assertEqual(task["left"], ["desktop"])
+        self.assertEqual(task["right"], ["apps"])
+        self.assertTrue(task["compact"])
+        self.assertEqual(appearance.margins(layout), (42, 0))
 
     def test_hidden_panels_reserve_no_space(self):
-        prefs = appearance.read()
-        layouts = appearance.profiles(prefs)
-        layouts["*"]["taskbar"]["enabled"] = False
-        layouts["*"]["bars"][0]["enabled"] = False
-        self.assertEqual(appearance.margins(layouts["*"]), (0, 0))
-        prefs["panel_profiles"] = layouts
-        self.assertEqual(appearance.panels(prefs, ["eDP-1"]), [])
+        layout = appearance.profiles(appearance.read())["*"]
+        layout["bars"][0]["enabled"] = False
+        self.assertEqual(appearance.margins(layout), (0, 0))
+
+    def test_pixmap_tray_icon(self):
+        self.assertEqual(panel_status.tray_icon([(2, 2, [0])]), "application-x-executable")
+        icon = panel_status.tray_icon([(1, 1, [255, 0, 0, 255])])
+        self.assertEqual(base64.b64decode(icon.removeprefix("rgba:")), bytes([0, 0, 255, 255])*22*22)
 
     def test_removed_app_does_not_break_panel(self):
-        appearance.update(pins=["missing-mpx-test-app.desktop"])
-        config = appearance.panel(appearance.read())
-        self.assertEqual(config["modules-left"], ["custom/settings"])
+        self.assertEqual(list(panel_status.pins(["missing-mpx-test-app.desktop"])), [])
+
+    @patch.object(panel_status, "command", side_effect=["Volume: 80%", "Mute: no", "2", "true"])
+    def test_status_actions(self, command):
+        status = panel_status.sample({"pulseaudio", "custom/notifications"})
+        volume, = status["pulseaudio"]
+        self.assertIn("80%", volume["text"])
+        self.assertEqual(volume["up"][-1], "+5%")
+        bell, = status["custom/notifications"]
+        self.assertEqual(bell["tip"], "Do Not Disturb")
+        self.assertEqual(bell["right"], ["swaync-client", "-d"])
 
 
 if __name__ == "__main__":

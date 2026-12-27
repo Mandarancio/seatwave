@@ -1,10 +1,7 @@
 #!/usr/bin/env python3
 """MPX desktop surfaces and live panel preferences."""
-import json
 from pathlib import Path
-import signal
 import subprocess
-import tempfile
 
 # Layer-shell must interpose Wayland symbols before GTK is loaded.
 import ctypes
@@ -17,6 +14,7 @@ gi.require_version("Gdk", "4.0")
 from gi.repository import Gtk4LayerShell as Layer, Gtk, Gdk, Gio, GLib, Pango
 import appearance as style
 from wallpaper import background
+from panel_status import Panels
 
 
 def launch(*args):
@@ -60,10 +58,7 @@ class Desktop:
         self.windows = []
         self.buttons = []
         self.pending = None
-        self.bar = None
-        self.last_panel = None
-        self.directory = tempfile.TemporaryDirectory(prefix="mpx-panel-")
-        self.config = Path(self.directory.name) / "panel.json"
+        self.panels = Panels()
         self.monitors = Gdk.Display.get_default().get_monitors()
         self.monitors.connect("items-changed", self.queue)
         path = GLib.get_user_special_dir(GLib.UserDirectory.DIRECTORY_DESKTOP)
@@ -102,18 +97,7 @@ class Desktop:
         self.pending = None
         prefs = style.read()
         layouts = style.profiles(prefs)
-        panel = style.panels(prefs, [m.get_connector() for m in self.monitors])
-        if panel != self.last_panel:
-            self.config.write_text(json.dumps(panel))
-            if not panel:
-                if self.bar and self.bar.poll() is None:
-                    self.bar.terminate()
-                self.bar = None
-            elif self.bar and self.bar.poll() is None:
-                self.bar.send_signal(signal.SIGUSR2)
-            else:
-                self.bar = subprocess.Popen(["waybar", "-c", self.config, "-s", style.BASE / "waybar.css"])
-            self.last_panel = panel
+        self.panels.configure(layouts, prefs["pins"])
         old, self.windows = self.windows, []
         for monitor in self.monitors:
             window = Gtk.ApplicationWindow(application=self.app)
@@ -146,16 +130,10 @@ class Desktop:
             window.destroy()
         return False
 
-    def close(self):
-        if self.bar and self.bar.poll() is None:
-            self.bar.terminate()
-        self.directory.cleanup()
-
 
 def start(app):
     app.hold()
-    desktop = Desktop(app)
-    app.connect("shutdown", lambda *_: desktop.close())
+    Desktop(app)
 
 
 app = Gtk.Application(application_id="org.mpx.Desktop", flags=Gio.ApplicationFlags.NON_UNIQUE)

@@ -2,7 +2,9 @@
 
 > This directory contains the MPX fork. See the [desktop guide](../README.md)
 > for its dependencies, default config-mpx.c bindings and session installer.
-> The original JrWM documentation follows.
+> MPX draws its own [configurable panels](../README.md#configure-panels).
+> Run `mpx-desktop` alongside JrWM for saved layouts and live widgets.
+> The original JrWM documentation and screenshot below describe upstream.
 
 _(Alternatively, jpco's river window manager)_
 

@@ -5,9 +5,9 @@ It provides a stacking desktop with independent keyboard focus
 for up to six named mouse and keyboard pairs. Everyone shares the same applications,
 files, workspace layout and session lock. Use it with trusted participants.
 
-[Arch Linux](#arch-linux) · [Fedora](#fedora) · [Build and launch](#build-and-launch) · [X11 apps](#run-x11-apps) · [Seats](#pair-devices) · [Displays](#arrange-displays)
+[Arch Linux](#arch-linux) · [Fedora](#fedora) · [Build and launch](#build-and-launch) · [X11 apps](#run-x11-apps) · [Panels](#configure-panels) · [Seats](#pair-devices) · [Displays](#arrange-displays)
 
-![Seat 1 focused on GTK4 Settings and seat 2 focused on a terminal, tiled side by side.](two-seats.png)
+![Seats 1 and 2 focused on Settings and Foot side by side, with matching badges on the shared bottom panel](two-seats.png)
 
 ## Install and start
 
@@ -41,7 +41,7 @@ and omit `river` from the package command.
 sudo pacman -Syu --needed base-devel git rust pkgconf wayland libxkbcommon \
   json-c gtk3 glib2 cairo pango river dbus python python-gobject python-cairo \
   gtk4 gtk4-layer-shell adwaita-cursors papirus-icon-theme ttf-nerd-fonts-symbols \
-  waybar swaync swayidle swaylock wlr-randr libnotify xdg-utils thunar gvfs \
+  swaync swayidle swaylock wlr-randr libnotify xdg-utils thunar gvfs \
   nm-connection-editor pavucontrol libpulse foot
 ```
 
@@ -64,7 +64,7 @@ dnf --refresh info river
 sudo dnf install git gcc make pkgconf-pkg-config rust cargo wayland-devel \
   libxkbcommon-devel json-c-devel gtk3-devel glib2-devel cairo-devel pango-devel \
   river dbus-daemon python3 python3-gobject python3-cairo gtk4 gtk4-layer-shell \
-  adwaita-cursor-theme papirus-icon-theme cascadia-code-nf-fonts waybar \
+  adwaita-cursor-theme papirus-icon-theme cascadia-code-nf-fonts \
   SwayNotificationCenter swayidle swaylock wlr-randr libnotify xdg-utils \
   Thunar gvfs nm-connection-editor pavucontrol pulseaudio-utils foot
 ```
@@ -107,7 +107,7 @@ sudo dnf install git gcc make pkgconf-pkg-config rust cargo wayland-devel \
    compositor, check its version and launch with
    `RIVER_BIN=/path/to/river ~/.local/bin/mpx-river`.
 
-4. Look for an **Apps** button and a gear icon. Open **Apps → Foot** and
+4. On the bottom panel, click **Apps** to open Foot. Click the gear for
    **Settings → Seats**. Pair your devices, then log out and start MPX
    again to apply the assignments. **Apps → Log out → End session?**
    ends the shared session for everyone.
@@ -179,6 +179,8 @@ from any custom preview wrapper and restart the session.
 | --- | --- |
 | Missing desktop or unsupported protocol | Check the selected compositor with `"${RIVER_BIN:-river}" -version` and read the startup output on the console. Use the MPX launcher. |
 | Missing GTK or Cairo imports | Run `python3 -c 'import gi, cairo'` with the distribution Python. Check the install commands for PyGObject, GTK 4.12+ and gtk4-layer-shell. |
+| Hidden panels or missing gear | Right-click empty desktop space, open **Panels**, select the display and turn on **Visible**. Choose **Apply panels**. |
+| Extra bars after upgrading | Check the selected display and **Shared defaults** in [Panels](#configure-panels). Customized layouts retain their bars. Remove any extra bar with the trash button and apply. |
 | Missing panel glyphs | Install the Nerd Font package for your distribution and restart the session. |
 | No display controls | Run `wlr-randr --json` inside MPX. The display editor needs JSON output. |
 | Missing notifications | Run only one notification daemon. MPX starts `swaync` itself. |
@@ -196,38 +198,80 @@ whose keyboard controls it. Click the field with another pointer to take over.
 
 ## Personalize the desktop
 
-Click the gear on the status panel or right-click empty desktop space.
-All seats share the desktop. Each display can have its own panels.
+Click the gear on the bottom panel or right-click empty desktop space.
+All seats share the desktop. Open **Wallpaper** to choose a colour preset
+or a local image. **Fill screen** crops the image, **Fit image** keeps the
+whole picture visible and **Stretch** fills the screen without cropping.
+Toggle desktop icons here, then click **Apply wallpaper**.
 
-![MPX desktop with the wallpaper settings open](desktop.png)
+![Wallpaper settings with the Iris preset selected and the single bottom panel](desktop.png)
 
-- **Wallpaper** offers three colour presets and a local image picker. Choose
-  Fill screen to crop, Fit image to keep the whole picture or Stretch to cover
-  the screen without cropping. Toggle desktop icons and click **Apply wallpaper**.
-- **Panels** lets you edit shared defaults or select a display by connector.
-  Click **Apply panels** to save changes across all displays. **Use defaults**
-  removes the selected display’s override when you apply.
-- **Shortcuts** lets you search installed applications, pin them to the panel
-  or desktop and reorder pinned apps. Click **Save shortcuts**. Home, Trash,
-  Settings and the contents of the XDG Desktop folder appear automatically.
-- Click the bell to open notification history, dismiss alerts and
-  manage Do Not Disturb. Right-click the widget to toggle Do Not Disturb.
-  Hover over the clock for a calendar. Right-click the gear to edit panels.
+Open **Shortcuts** and search for an application. Check **Panel** to pin it
+or **Desktop** to add a shortcut. Use the arrows to reorder pinned apps,
+then click **Save shortcuts**. Every **Pinned apps** widget uses this list.
+Home, Trash, Settings and files in the XDG Desktop folder appear automatically
+when desktop icons are visible.
 
-![Panel settings with a display-specific taskbar](panels.png)
+![Shortcuts settings with three pinned apps and Firefox also on the desktop](shortcuts.png)
 
-Choose **Taskbar** to move it to the top or bottom, resize it, switch to
-icon-only tasks or hide individual controls. Choose **Widget panel 1** to
-customize the status panel. **+ Add panel** creates another widget panel.
-Use the section selectors and arrows to arrange widgets. Panels on the same
-edge stack, with the taskbar closest to the windows. The pinned app list
-is shared by panels that include the Pinned apps widget. Hover over status
-icons for details. Right-click the desktop to reopen Settings if all panels
-are hidden.
+Preferences live in `~/.config/river/desktop.json` or
+`$XDG_CONFIG_HOME/river/desktop.json`. Wallpaper images stay in their
+original location. If an image disappears, the desktop uses the last
+selected preset.
 
-Preferences live in `~/.config/river/desktop.json` (or under `$XDG_CONFIG_HOME`).
-Image files stay in their original location. If a wallpaper disappears, the
-desktop uses the last selected preset.
+## Configure panels
+
+Each display starts with **one bottom panel**. Right-click the gear or open
+**Settings → Panels**. Every panel offers the same widgets and controls.
+
+![Panel 1 at the bottom with applications, pinned apps and running windows on the left and the clock in the centre](panels.png)
+
+| Default position | Widgets |
+| --- | --- |
+| Left | Applications menu, Pinned apps, Running windows |
+| Centre | Date and time |
+| Right | System tray, Network, Volume, Battery, Notifications, Settings, Lock, Show desktop |
+
+The tray shows registered applications. Battery appears on devices that
+report a battery level. Hover over the clock for a calendar. Scroll over
+Volume to adjust it or right-click to mute. Click the bell for notification
+history or right-click it to toggle Do Not Disturb.
+
+### Add a second panel
+
+To keep window controls at the bottom and move status widgets to the top,
+use this layout.
+
+1. Under **Display**, choose **Shared defaults** or a specific connector.
+2. Select **Panel 1**. Keep **Applications menu** and **Running windows**
+   on the left and **Show desktop** on the right. Set the other widgets to
+   **Hidden**. Scroll down to see the full list.
+3. Click **+ Add panel**. On **Panel 2**, choose **Top**. Place **Pinned
+   apps** and **Settings** on the left, **Date and time** in the centre,
+   and the tray, network, volume, battery, notifications and lock on the right.
+4. Use the arrows beside each widget to change its order. Choose the height,
+   clock format and whether running windows show titles. Click **Apply panels**
+   to save all edited layouts and see the result immediately.
+
+![Panel 2 selected with shortcuts and status widgets at the top and window controls at the bottom](two-panels.png)
+
+You can repeat a widget on several panels. Panels on the same edge stack
+from the screen edge inward in numbered order. The arrows beside **+ Add
+panel** change that order. The trash button removes the selected panel
+when more than one exists. Turn off **Visible** to hide a panel and keep
+its layout. If every panel is hidden, right-click empty desktop space to
+reopen Settings.
+
+### Display overrides and upgrades
+
+Editing a specific display gives it its own layout. Changes to **Shared
+defaults** then affect only displays without overrides. To return a display
+to the shared layout, select its connector, click **Use defaults**, then
+**Apply panels**.
+
+JrWM draws every panel. Waybar is no longer required. On upgrade, the old
+default pair becomes a single bottom panel. Customized layouts retain their
+separate bars, and the former taskbar controls become ordinary widgets.
 
 ## Pair devices
 
@@ -237,7 +281,7 @@ default seat, marked **D**. The configurator matches exact device names.
 Identically named devices share a mapping. Unplugging a mouse leaves its
 keyboard assigned.
 
-![Seats settings showing a virtual keyboard and pointer assigned to seat 1](seats.png)
+![Seats settings with the nested X11 keyboard and pointer assigned to seat 1 and an offline keyboard assigned to seat 2](seats.png)
 
 For manual setup, run `~/.local/lib/mpx-river/river-seat-config --list` inside
 River. Edit `~/.config/river/seats.conf` (or use `$XDG_CONFIG_HOME/river/`).
@@ -251,8 +295,9 @@ seat-b=KB150 KB & MS
 ```
 
 The cursor badge sits beside the visible pointer. Its colour matches the
-window outline, title bar tint and taskbar badge. When seats share focus,
-the outline blends their colours and the taskbar shows each seat number.
+window outline, title bar tint and badge in **Running windows**. When seats
+share focus, the outline blends their colours and the widget shows each seat
+number.
 Applications that draw their own cursor can override the badge.
 
 Floating windows have rounded frames and click-through shadows. Snapped and
@@ -289,10 +334,10 @@ To reset a bad profile, rename that file before starting River.
 | Double-click the title or click the square | Maximize or restore. The other buttons minimize and close. |
 | Right-click a title or task | Pick a layout, restore, enter full screen, close or send to another desktop. Exit full screen at the top centre. |
 | Click Apps | Browse installed programs with the wheel or arrows. Click a number to change desktops. |
-| Click the taskbar desktop number | Hide visible windows or bring them back. |
+| Click the number in Show desktop | Hide visible windows or bring them back. |
 | Click Home, Settings, network, audio or Lock | Open the corresponding tool. Right-click audio to mute. |
 
-Each output starts with a taskbar and a status panel. The desktop visible on an output is shared.
+The desktop visible on an output is shared.
 Two seats can drag different windows at once. The first drag owns that window
 until release. New windows use the last interacting seat as a placement hint.
 
@@ -302,11 +347,16 @@ Run `make` to build both native components or `make check` to run the C, Rust
 and Python tests. Run `make install` as your normal user to install the full
 desktop. The River compositor is a separate runtime dependency.
 
-- `make -C jrwm check` builds the WM and tests geometry, focus, dragging, app categories and search ranking.
+- `make -C jrwm check` builds the WM and tests geometry, stacked panels on two outputs, seat focus, dragging, app categories and search ranking.
 - `cargo test --locked --manifest-path river-seat-config/Cargo.toml` tests device mapping.
 - For a live check, snap two terminals to opposite halves and type into each
   from its own keyboard. Select one terminal with both pointers, verify both
-  badges, then minimize it and restore it from the taskbar.
+  badges, then minimize it and restore it from **Running windows**.
+- `session/appearance.py` loads panel layouts and migrates older preferences.
+  `session/personalize.py` provides the editor. `mpx-desktop` uses
+  `session/panel_status.py` to publish layouts and live status data under
+  `$XDG_RUNTIME_DIR/mpx-panels/`. `jrwm/panels.c` watches for changes and
+  reserves space for visible panels on each output.
 - `jrwm/desktop.c` draws decorations and shell surfaces. `layout.c` manages focus
   and grabs. `geometry.c` computes logical screen rectangles. The default build
   uses `config-mpx.c`. See `jrwm/CONTRIBUTING.md` before contributing upstream.
@@ -315,8 +365,9 @@ desktop. The River compositor is a separate runtime dependency.
   hotspots and animation timing.
 - `python3 session/test_displays.py` checks scaled and rotated layouts,
   compatibility with older profiles, validation and the display dry run.
-- `python3 session/test_appearance.py` checks preference merging, widget order,
-  per-display layouts, hidden panels, notification controls and missing applications.
+- `python3 session/test_appearance.py` checks the default widgets, layout migration,
+  display overrides, hidden panels, tray icons, volume and notification actions,
+  and missing applications.
 
 ## Project origins
 

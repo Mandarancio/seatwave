@@ -7,11 +7,19 @@
 
 static json_object *preferences;
 
+// The desktop publishes one atomic snapshot per Wayland session. Keep a
+// usable launcher while it starts, including when running JrWM standalone.
+static char *panel_directory(void) {
+	const char *display = g_getenv("WAYLAND_DISPLAY");
+	g_autofree char *name = g_path_get_basename(display ? display : "default");
+	return g_build_filename(g_get_user_runtime_dir(), "mpx-panels", name, NULL);
+}
+
 int panel_watch(void) {
-	g_autofree char *dir = g_build_filename(g_get_user_config_dir(), "river", NULL);
+	g_autofree char *dir = panel_directory();
 	g_mkdir_with_parents(dir, 0700);
 	int fd = inotify_init1(IN_NONBLOCK | IN_CLOEXEC);
-	if (fd >= 0 && inotify_add_watch(fd, dir, IN_CLOSE_WRITE | IN_MOVED_TO | IN_DELETE) < 0) {
+	if (fd >= 0 && inotify_add_watch(fd, dir, IN_MOVED_TO) < 0) {
 		close(fd);
 		return -1;
 	}
@@ -19,12 +27,21 @@ int panel_watch(void) {
 }
 
 void panel_read(void) {
-	g_autofree char *path = g_build_filename(g_get_user_config_dir(), "river", "desktop.json", NULL);
+	g_autofree char *dir = panel_directory();
+	g_autofree char *path = g_build_filename(dir, "panels.json", NULL);
 	json_object *next = json_object_from_file(path);
-	if (!next && g_file_test(path, G_FILE_TEST_EXISTS))
+	if (!next && preferences)
 		return;
 	json_object_put(preferences);
-	preferences = next;
+	preferences = next ? next : json_tokener_parse(
+	    "{\"panel_profiles\":{\"*\":{\"bars\":[{"
+	    "\"left\":[\"apps\",\"pins\",\"tasks\"],\"center\":[\"clock\"],"
+	    "\"right\":[\"tray\",\"network\",\"pulseaudio\",\"battery\",\"custom/notifications\","
+	    "\"custom/settings\",\"custom/lock\",\"desktop\"]}]}}}");
+}
+
+json_object *panel_status(void) {
+	return json_object_object_get(preferences, "status");
 }
 
 static bool flag(json_object *obj, const char *name, bool fallback) {
@@ -37,26 +54,31 @@ void panel_layout(struct Output *o) {
 	json_object *profile = json_object_object_get(profiles, o->connector ? o->connector : "*");
 	if (!profile)
 		profile = json_object_object_get(profiles, "*");
-	json_object *bar = json_object_object_get(profile, "taskbar");
-	int height = json_object_get_int(json_object_object_get(bar, "height"));
-	const char *position = json_object_get_string(json_object_object_get(bar, "position"));
-	if (height != 36 && height != 52)
-		height = PANEL;
-	o->bar = (struct Taskbar){
-		.height = flag(bar, "enabled", true) ? height : 0,
-		.top = !g_strcmp0(position, "top"),
-		.apps = flag(bar, "apps", true),
-		.tasks = flag(bar, "tasks", true),
-		.desktop = flag(bar, "desktop", true),
-		.compact = flag(bar, "compact", false),
-		.reverse = flag(bar, "reverse", false),
-	};
-	if ((!o->bar.height || !o->bar.apps) && !o->menu_window)
-		o->menu_open = false;
+	json_object *bars = json_object_object_get(profile, "bars");
+	int count = json_object_is_type(bars, json_type_array) ? json_object_array_length(bars) : 0;
+	desktop_resize_panels(o, count);
 	o->windowed = o->available;
-	o->windowed.height = MAX(1, o->available.height - o->bar.height);
-	if (o->bar.top)
-		o->windowed.y += o->bar.height;
+	for (int i = 0; i < count; i++) {
+		struct Panel *p = &o->panels[i];
+		json_object *bar = json_object_array_get_idx(bars, i);
+		json_object_put(p->config);
+		p->config = json_object_get(bar);
+		p->compact = flag(bar, "compact", false);
+		p->top = !g_strcmp0(json_object_get_string(json_object_object_get(bar, "position")), "top");
+		int height = json_object_get_int(json_object_object_get(bar, "height"));
+		if (height != 36 && height != 42 && height != 52)
+			height = PANEL;
+		p->height = flag(bar, "enabled", true) && height < o->windowed.height ? height : 0;
+		o->windowed.height -= p->height;
+		p->y = o->windowed.y + (p->top ? 0 : o->windowed.height);
+		if (p->top)
+			o->windowed.y += p->height;
+	}
+	if (o->menu_panel >= count || !o->panels[o->menu_panel].height) {
+		o->menu_panel = 0;
+		if (!o->menu_window)
+			o->menu_open = false;
+	}
 }
 
 static void name(void *data, struct wl_output *obj, const char *connector) {
