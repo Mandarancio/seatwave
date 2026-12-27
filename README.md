@@ -38,7 +38,7 @@ to keep Classic, use a separate compatible River build with `RIVER_BIN` below
 and omit `river` from the package command.
 
 ```sh
-sudo pacman -Syu --needed base-devel git rust pkgconf wayland libxkbcommon \
+sudo pacman -Syu --needed base-devel git rust pkgconf wayland libxkbcommon libinput systemd-libs \
   json-c gtk3 glib2 cairo pango river dbus python python-gobject python-cairo \
   gtk4 gtk4-layer-shell adwaita-cursors papirus-icon-theme ttf-nerd-fonts-symbols \
   swaync swayidle swaylock wlr-randr libnotify xdg-utils xdg-user-dirs grim slurp wl-clipboard thunar gvfs \
@@ -62,7 +62,7 @@ and the layer-shell bindings ship with
 ```sh
 dnf --refresh info river
 sudo dnf install git gcc make pkgconf-pkg-config rust cargo wayland-devel \
-  libxkbcommon-devel json-c-devel gtk3-devel glib2-devel cairo-devel pango-devel \
+  libxkbcommon-devel libinput-devel systemd-devel json-c-devel gtk3-devel glib2-devel cairo-devel pango-devel \
   river dbus-daemon python3 python3-gobject python3-cairo gtk4 gtk4-layer-shell \
   adwaita-cursor-theme papirus-icon-theme cascadia-code-nf-fonts \
   SwayNotificationCenter swayidle swaylock wlr-randr libnotify xdg-utils xdg-user-dirs grim slurp wl-clipboard \
@@ -78,7 +78,7 @@ sudo dnf install git gcc make pkgconf-pkg-config rust cargo wayland-devel \
    ```sh
    river -version
    cargo --version
-   pkg-config --modversion wayland-client xkbcommon json-c gtk+-3.0 pangocairo gio-unix-2.0
+   pkg-config --modversion wayland-client xkbcommon json-c gtk+-3.0 pangocairo gio-unix-2.0 libinput libudev libsystemd
    ```
 
 2. Run the tests and install as your regular user. The first Cargo build
@@ -290,10 +290,29 @@ JrWM draws every panel. Waybar is no longer required. On upgrade, the old
 default pair becomes a single bottom panel. Customized layouts retain their
 separate bars, and the former taskbar controls become ordinary widgets.
 
+## Touchpad
+
+Open **Settings → Touchpad** to adjust tap-to-click, natural scrolling,
+pointer speed and typing protection. **Apply touchpad** saves the choices
+to `~/.config/river/touchpad.conf` and applies them to connected touchpads.
+The seat configurator reapplies them at login and when a touchpad connects.
+
+![Touchpad settings with swipe and pinch controls](screenshots/touchpad.png)
+
+- Swipe left with three fingers to advance a workspace, or right to go back.
+- Pinch three fingers together to show the desktop. Spread them to restore
+  the windows that gesture hid. Previously minimized windows stay minimized.
+- Set either gesture to four fingers, reverse its direction or turn it off.
+  Two-finger scrolling and zoom remain available to apps.
+
+Global gestures require read access to the touchpad device and use libinput
+on the seat assigned in **Settings → Seats**. JrWM opens only devices marked
+as touchpads and leaves gesture delivery to applications intact. River's
+touchpad settings still work when direct device access is unavailable.
+
 ## Pair devices
 
-Tap-to-click is enabled automatically on supported touchpads at login and
-when connected. Open **Settings → Seats**. Give each mouse and its keyboard the same
+Open **Settings → Seats**. Give each mouse and its keyboard the same
 number, save, then log out and back in. Unmapped devices stay on River's
 default seat, marked **D**. The configurator matches exact device names.
 Identically named devices share a mapping. Unplugging a mouse leaves its

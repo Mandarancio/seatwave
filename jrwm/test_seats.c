@@ -48,12 +48,41 @@ static void test_panels(void) {
 	g_rmdir(dir);
 }
 
+static void test_gestures(void) {
+	struct Gesture g = {.fingers = 3, .swipe = 3, .pinch = 3, .dx = -90, .dy = 10};
+	assert(gesture_action(g) == GESTURE_NEXT);
+	g.reverse_swipe = true;
+	assert(gesture_action(g) == GESTURE_PREV);
+	g.dy = 95;
+	assert(gesture_action(g) == GESTURE_NONE);
+	g.is_pinch = true;
+	g.scale = 0.7;
+	assert(gesture_action(g) == GESTURE_SHOW);
+	g.scale = 1.4;
+	assert(gesture_action(g) == GESTURE_RESTORE);
+	g.reverse_pinch = true;
+	assert(gesture_action(g) == GESTURE_SHOW);
+	g.fingers = 2;
+	assert(gesture_action(g) == GESTURE_NONE);
+	g.fingers = 4;
+	assert(gesture_action(g) == GESTURE_NONE);
+	g.pinch = 4;
+	assert(gesture_action(g) == GESTURE_SHOW);
+	g.pinch = 0;
+	assert(gesture_action(g) == GESTURE_NONE);
+}
+
 static void test_workspace_cycle(void) {
 	struct Output left = {0}, right = {0};
 	struct Space a = {.is_static = true, .output = &left};
 	struct Space b = {.is_static = true, .output = &right};
 	struct Space c = {.is_static = true};
-	struct Window window = {.space = &b};
+	struct Window window = {.space = &b}, visible = {.space = &a}, hidden = {.space = &a, .minimized = true};
+	wl_list_init(&wm.outputs);
+	wl_list_init(&wm.windows);
+	wl_list_insert(&wm.windows, &visible.link);
+	wl_list_insert(&wm.windows, &hidden.link);
+	wl_list_insert(&wm.windows, &window.link);
 	struct Seat first = {.focused = &a}, second = {.focused = &b, .focused_window = &window};
 	left.active = &a;
 	right.active = &b;
@@ -64,11 +93,21 @@ static void test_workspace_cycle(void) {
 	wl_list_insert(&b.link, &c.link);
 	wl_list_insert(&wm.seats, &first.link);
 	wl_list_insert(&wm.seats, &second.link);
-	cycle_workspace(&first, 1);
+	wm.locked = true;
+	assert(!apply_gesture(&first, GESTURE_NEXT) && left.active == &a);
+	wm.locked = false;
+	assert(apply_gesture(&first, GESTURE_SHOW));
+	assert(visible.desktop_hidden && visible.minimized && !window.minimized);
+	assert(apply_gesture(&first, GESTURE_SHOW) && visible.minimized);
+	assert(apply_gesture(&first, GESTURE_RESTORE) && !visible.minimized && hidden.minimized);
+	assert(second.focused_window == &window);
+	assert(apply_gesture(&first, GESTURE_NEXT));
 	assert(left.active == &c && first.focused == &c);
 	assert(right.active == &b && second.focused_window == &window);
-	cycle_workspace(&first, -1);
+	assert(apply_gesture(&first, GESTURE_PREV));
 	assert(left.active == &a && first.focused == &a);
+	wm.last_seat = NULL;
+	wl_list_init(&wm.windows);
 	wl_list_init(&wm.spaces);
 	wl_list_init(&wm.seats);
 }
@@ -232,6 +271,7 @@ static void test_keyconfig(void) {
 int main(void) {
 	test_keyconfig();
 	test_panels();
+	test_gestures();
 	test_workspace_cycle();
 	test_dynamic_tiles();
 	test_corner_tiles();

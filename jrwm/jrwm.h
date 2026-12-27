@@ -274,6 +274,19 @@ extern void render_space(struct Space *);
 
 
 
+// gestures.c
+struct Gesture {
+	int fingers, swipe, pinch;
+	bool reverse_swipe, reverse_pinch, is_pinch;
+	double dx, dy, scale;
+};
+enum GestureAction { GESTURE_NONE, GESTURE_NEXT, GESTURE_PREV, GESTURE_SHOW, GESTURE_RESTORE };
+enum GestureAction gesture_action(struct Gesture);
+bool apply_gesture(struct Seat *, enum GestureAction);
+void set_desktop_visible(struct Output *, bool);
+int init_gestures(void);
+void dispatch_gestures(void);
+
 // keyconfig.c
 void print_defaults(void);
 bool read_keyconfig(const char *path, bool apply);

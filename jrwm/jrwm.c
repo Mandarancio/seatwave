@@ -716,6 +716,7 @@ int main(int argc, char **argv) {
 		{.fd = wl_display_get_fd(display)},
 		{.fd = panel_watch(), .events = POLLIN},
 		{.fd = watch_keyconfig(), .events = POLLIN},
+		{.fd = init_gestures(), .events = POLLIN},
 	};
 	panel_read();
 	while (true) {
@@ -732,6 +733,8 @@ int main(int argc, char **argv) {
 				continue;
 			return 1;
 		}
+		if (fds[3].revents & POLLIN)
+			dispatch_gestures();
 		if (fds[2].revents & POLLIN)
 			reload_keyconfig(fds[2].fd);
 		if (fds[1].revents & POLLIN) {

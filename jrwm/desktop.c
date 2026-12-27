@@ -1047,18 +1047,23 @@ void desktop_render(void) {
 	}
 }
 
-static void show_desktop(struct Output *o) {
+static bool has_visible_windows(struct Output *o) {
 	struct Window *w;
-	bool restore = true;
+
 	wl_list_for_each(w, &wm.windows, link)
 		if (w->space == o->active && !w->minimized)
-			restore = false;
+			return true;
+	return false;
+}
+
+void set_desktop_visible(struct Output *o, bool visible) {
+	struct Window *w;
 	wl_list_for_each(w, &wm.windows, link) {
 		if (w->space != o->active)
 			continue;
-		if (restore && w->desktop_hidden) {
+		if (!visible && w->desktop_hidden) {
 			w->minimized = w->desktop_hidden = false;
-		} else if (!restore && !w->minimized) {
+		} else if (visible && !w->minimized) {
 			w->desktop_hidden = true;
 			minimize_window(w);
 		}
@@ -1126,7 +1131,7 @@ static void click(struct Seat *seat, struct Output *o, struct Button b, bool rig
 		}
 		break;
 	case DESKTOP:
-		show_desktop(o);
+		set_desktop_visible(o, has_visible_windows(o));
 		break;
 	case PREV:
 		o->panels[seat->hover->index].page--;

@@ -12,6 +12,7 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Gdk", "4.0")
 from gi.repository import Gio, Gtk, GLib, Gdk
 import personalize
+import touchpad
 from appearance import BASE
 
 CONFIG = displays.CONFIG / "seats.conf"
@@ -407,6 +408,7 @@ def open_settings(app):
         ("panel", "Panels", "view-list-symbolic", personalize.Panel),
         ("shortcuts", "Shortcuts", "view-grid-symbolic", personalize.Launchers),
         ("seats", "Seats", "input-mouse-symbolic", seat_settings),
+        ("touchpad", "Touchpad", "input-touchpad-symbolic", touchpad.page),
         ("displays", "Displays", "video-display-symbolic", lambda: monitors),
         ("config", "Edit config", "document-edit-symbolic", config_editor),
     ]

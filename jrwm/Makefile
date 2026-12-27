@@ -15,7 +15,7 @@ LDFLAGS	?= -flto
 LDFLAGS	+= -lwayland-client -lxkbcommon
 
 CONFIG = config-mpx.c
-CFILES	= jrwm.c layout.c geometry.c panels.c catalog.c desktop.c bindings.c keyconfig.c $(CONFIG) $(PROTOC)
+CFILES	= jrwm.c layout.c geometry.c panels.c catalog.c desktop.c bindings.c gestures.c keyconfig.c $(CONFIG) $(PROTOC)
 OFILES	= $(CFILES:.c=.o)
 HFILES	= jrwm.h catalog.h $(PROTOH)
 PROTODIR = ./protocol
@@ -31,14 +31,14 @@ PROTOH	= $(PROTOS:.xml=.h)
 # Manual targets that you would actually want to call.
 
 jrwm	: $(OFILES)
-	$(CC) -o jrwm $(CFLAGS) $(OFILES) $(LDFLAGS) $(shell pkg-config --libs pangocairo gio-unix-2.0 gtk+-3.0 json-c)
+	$(CC) -o jrwm $(CFLAGS) $(OFILES) $(LDFLAGS) $(shell pkg-config --libs pangocairo gio-unix-2.0 gtk+-3.0 json-c libinput libudev libsystemd)
 $(OFILES)	: $(HFILES)
 
 test_wm.o: jrwm.c $(HFILES)
 	$(CC) $(CFLAGS) -Dmain=jrwm_main -c jrwm.c -o $@
 
 test_seats: test_seats.o test_wm.o $(filter-out jrwm.o,$(OFILES))
-	$(CC) -o $@ $^ $(LDFLAGS) $(shell pkg-config --libs pangocairo gio-unix-2.0 gtk+-3.0 json-c)
+	$(CC) -o $@ $^ $(LDFLAGS) $(shell pkg-config --libs pangocairo gio-unix-2.0 gtk+-3.0 json-c libinput libudev libsystemd)
 
 test_catalog: test_catalog.o catalog.o
 	$(CC) -o $@ $^ $(shell pkg-config --libs gio-unix-2.0)
@@ -70,7 +70,7 @@ install	: jrwm
 .SUFFIXES: .xml .c .h
 
 .c.o:
-	$(CC) -c $< -o $@ $(CFLAGS) $(shell pkg-config --cflags pangocairo gio-unix-2.0 gtk+-3.0 json-c)
+	$(CC) -c $< -o $@ $(CFLAGS) $(shell pkg-config --cflags pangocairo gio-unix-2.0 gtk+-3.0 json-c libinput libudev libsystemd)
 
 .xml.c	:
 	wayland-scanner private-code $< $@

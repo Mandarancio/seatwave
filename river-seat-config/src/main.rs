@@ -10,7 +10,9 @@ use crate::river::{
     river_input_device_v1::{self, RiverInputDeviceV1, Type},
     river_input_manager_v1::{self, RiverInputManagerV1},
     river_libinput_config_v1::{self, RiverLibinputConfigV1},
-    river_libinput_device_v1::{self, RiverLibinputDeviceV1, TapState},
+    river_libinput_device_v1::{
+        self, DwtState, NaturalScrollState, RiverLibinputDeviceV1, TapState,
+    },
     river_libinput_result_v1::{self, RiverLibinputResultV1},
 };
 
@@ -46,6 +48,8 @@ struct State {
     devices: Vec<Device>,
     config: HashMap<String, String>,
     list: bool,
+    tap_only: bool,
+    touchpads: usize,
     libinput_global: Option<u32>,
 }
 
@@ -99,13 +103,84 @@ impl Dispatch<RiverLibinputConfigV1, ()> for State {
     ]);
 }
 
+#[derive(Debug, PartialEq)]
+struct Touchpad {
+    tap: bool,
+    natural: bool,
+    dwt: bool,
+    speed: i32,
+}
+
+impl Touchpad {
+    fn parse(text: &str) -> Self {
+        let mut prefs = Self {
+            tap: true,
+            natural: false,
+            dwt: true,
+            speed: 0,
+        };
+        for (key, value) in text.lines().filter_map(|line| line.split_once('=')) {
+            match key.trim() {
+                "tap" => prefs.tap = value.trim().parse().unwrap_or(true),
+                "natural-scroll" => prefs.natural = value.trim().parse().unwrap_or(false),
+                "disable-while-typing" => prefs.dwt = value.trim().parse().unwrap_or(true),
+                "speed" => prefs.speed = value.trim().parse::<i32>().unwrap_or(0).clamp(-100, 100),
+                _ => {}
+            }
+        }
+        prefs
+    }
+
+    fn load() -> Self {
+        let dir = std::env::var("XDG_CONFIG_HOME")
+            .unwrap_or_else(|_| format!("{}/.config", std::env::var("HOME").unwrap()));
+        let path = std::path::Path::new(&dir).join("river/touchpad.conf");
+        Self::parse(&std::fs::read_to_string(path).unwrap_or_default())
+    }
+
+    fn apply(&self, obj: &RiverLibinputDeviceV1, qh: &QueueHandle<State>) {
+        obj.set_tap(
+            if self.tap {
+                TapState::Enabled
+            } else {
+                TapState::Disabled
+            },
+            qh,
+            (),
+        );
+        obj.set_natural_scroll(
+            if self.natural {
+                NaturalScrollState::Enabled
+            } else {
+                NaturalScrollState::Disabled
+            },
+            qh,
+            (),
+        );
+        obj.set_dwt(
+            if self.dwt {
+                DwtState::Enabled
+            } else {
+                DwtState::Disabled
+            },
+            qh,
+            (),
+        );
+        obj.set_accel_speed(
+            (f64::from(self.speed) / 100.0).to_ne_bytes().to_vec(),
+            qh,
+            (),
+        );
+    }
+}
+
 fn tap_supported(event: &river_libinput_device_v1::Event) -> bool {
     matches!(event, river_libinput_device_v1::Event::TapSupport { finger_count } if *finger_count > 0)
 }
 
 impl Dispatch<RiverLibinputDeviceV1, ()> for State {
     fn event(
-        _: &mut Self,
+        state: &mut Self,
         obj: &RiverLibinputDeviceV1,
         event: river_libinput_device_v1::Event,
         _: &(),
@@ -114,7 +189,13 @@ impl Dispatch<RiverLibinputDeviceV1, ()> for State {
     ) {
         match event {
             event if tap_supported(&event) => {
-                obj.set_tap(TapState::Enabled, qh, ());
+                state.touchpads += 1;
+                if state.tap_only {
+                    obj.set_tap(TapState::Enabled, qh, ());
+                } else {
+                    // Read on arrival so a hotplug uses the latest saved settings.
+                    Touchpad::load().apply(obj, qh);
+                }
             }
             river_libinput_device_v1::Event::Removed => obj.destroy(),
             _ => {}
@@ -131,7 +212,9 @@ impl Dispatch<RiverLibinputResultV1, ()> for State {
         _: &Connection,
         _: &QueueHandle<Self>,
     ) {
-        eprintln!("tap-to-click: {event:?}");
+        if !matches!(event, river_libinput_result_v1::Event::Success) {
+            eprintln!("touchpad: {event:?}");
+        }
     }
 }
 
@@ -229,8 +312,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let mode = std::env::args().nth(1);
     state.list = mode.as_deref() == Some("--list");
-    let tap_only = mode.as_deref() == Some("--tap-only");
-    if !state.list && !tap_only {
+    state.tap_only = mode.as_deref() == Some("--tap-only");
+    let apply_once = state.tap_only || mode.as_deref() == Some("--touchpad");
+    if !state.list && !apply_once {
         let config = std::env::var("XDG_CONFIG_HOME")
             .unwrap_or_else(|_| format!("{}/.config", std::env::var("HOME").unwrap()));
         let path = std::path::Path::new(&config).join("river/seats.conf");
@@ -272,8 +356,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             .create_seat(seat.clone());
     }
     event_queue.roundtrip(&mut state)?;
-    if tap_only {
+    if apply_once {
         event_queue.roundtrip(&mut state)?;
+        println!("{}", state.touchpads);
         return Ok(());
     }
     if state.list {
@@ -287,6 +372,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn touchpad_options() {
+        let defaults = Touchpad::parse("");
+        assert!(defaults.tap && defaults.dwt && !defaults.natural);
+        let prefs = Touchpad::parse(
+            "[Touchpad]\ntap=false\nnatural-scroll=true\ndisable-while-typing=false\nspeed=-125\nswipe=3",
+        );
+        assert!(!prefs.tap && !prefs.dwt && prefs.natural);
+        assert_eq!(prefs.speed, -100);
+    }
+
     #[test]
     fn enable_only_supported_taps() {
         use river_libinput_device_v1::Event;

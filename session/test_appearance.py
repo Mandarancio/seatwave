@@ -14,6 +14,7 @@ import appearance
 import panel_status
 import notifications
 import wallpaper
+import touchpad
 
 
 class TestAppearance(unittest.TestCase):
@@ -121,6 +122,16 @@ class TestAppearance(unittest.TestCase):
             low, = panel_status.batteries(supplies)
             self.assertIn("10%", low["text"])
             self.assertNotIn("Plugged", low["tip"])
+
+    def test_touchpad_settings(self):
+        with patch.object(touchpad, "PATH", appearance.PREFS.with_name("touchpad.conf")):
+            prefs = touchpad.read()
+            self.assertTrue(prefs["tap"])
+            self.assertEqual(prefs["swipe"], 3)
+            prefs.update({"natural-scroll": True, "speed": -25, "pinch": 4, "swipe": 0})
+            touchpad.write(prefs)
+            self.assertEqual(touchpad.read(), prefs)
+            self.assertIn("natural-scroll=true", touchpad.PATH.read_text())
 
     def test_calendar_choice(self):
         path = appearance.PREFS.with_name("custom.desktop")
