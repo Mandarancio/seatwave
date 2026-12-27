@@ -100,7 +100,8 @@ class Desktop:
         prefs = style.read()
         layouts = style.profiles(prefs)
         self.notifications.configure(layouts, [m.get_connector() for m in self.monitors])
-        self.panels.configure(layouts, prefs["pins"], prefs["calendar_app"])
+        Gtk.Settings.get_default().set_property("gtk-enable-animations", prefs["animations"])
+        self.panels.configure(layouts, prefs["pins"], prefs["calendar_app"], prefs["animations"])
         lock_style = (prefs["accent"], prefs["wallpaper"], prefs["fit"])
         if lock_style != getattr(self, "lock_style", None):
             try:

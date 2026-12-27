@@ -1,0 +1,54 @@
+window {
+    background-color: #101623;
+    background-size: cover;
+    background-position: center;
+    color: #eef4ff;
+    font: 14px "Inter", "Noto Sans", sans-serif;
+}
+#window-box {
+    background-color: rgba(22, 28, 42, 0.96);
+    border: 1px solid #35435e;
+    border-radius: 22px;
+    box-shadow: 0 18px 54px rgba(0, 0, 0, 0.32);
+    padding: 32px 36px;
+}
+#clock-label {
+    color: #b6c3db;
+    font-size: 15px;
+    font-weight: 500;
+}
+#date-label {
+    font-size: 30px;
+    font-weight: bold;
+    margin: 8px 0 16px;
+}
+#input-label {
+    color: #e5eeff;
+    font-weight: 600;
+    margin-right: 10px;
+}
+#input-field {
+    color: #eef4ff;
+    caret-color: #eef4ff;
+    font-size: 17px;
+    background: #101623;
+    border: 2px solid #42506a;
+    border-radius: 10px;
+    padding: 7px 12px;
+    box-shadow: none;
+}
+#input-field:focus { border-color: #629ef3; }
+#input-field image { color: #b6c3db; }
+#unlock-button {
+    background: #3169bb;
+    border: none;
+    border-radius: 9px;
+    color: white;
+    padding: 8px 30px;
+    font-weight: bold;
+    margin-top: 8px;
+    text-shadow: none;
+    box-shadow: none;
+}
+#unlock-button:hover { background: #3574d4; }
+#warning-label, #error-label { color: #ff9cb8; margin-right: 8px; }

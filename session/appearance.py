@@ -34,7 +34,7 @@ DEFAULT_BAR = {
     "height": 44, "position": "bottom", "clock12": False, "compact": False,
 }
 DEFAULTS = {
-    "icons": True, "wallpaper": os.getenv("MPX_WALLPAPER", ""), "fit": "cover",
+    "icons": True, "animations": True, "wallpaper": os.getenv("MPX_WALLPAPER", ""), "fit": "cover",
     "accent": "Ocean", "shortcuts": [], "calendar_app": "",
 }
 PALETTES = {

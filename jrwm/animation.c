@@ -5,6 +5,13 @@
 // All transitions in one River render sequence share the same clock.
 // Only schedule another manage sequence while something is still moving.
 static int64_t frame_time, deadline;
+static bool enabled = true;
+
+void animation_enable(bool value) {
+	enabled = value;
+	if (!enabled)
+		deadline = 0;
+}
 
 void animation_frame(void) {
 	frame_time = g_get_monotonic_time();
@@ -25,7 +32,7 @@ double animation_step(int64_t *start) {
 		return 0;
 	if (*start < 0)
 		*start = g_get_monotonic_time();
-	double remaining = wm.locked ? 0 : animation_remaining(frame_time - *start);
+	double remaining = !enabled || wm.locked ? 0 : animation_remaining(frame_time - *start);
 	if (remaining > 0)
 		deadline = MAX(frame_time, *start) + 16667;
 	else

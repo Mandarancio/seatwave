@@ -22,11 +22,14 @@ static void test_panels(void) {
 	assert(!strcmp(json_object_get_string(json_object_array_get_idx(left, 1)), "workspace"));
 	assert(output.panel_count == 1 && output.panels[0].y == 720-PANEL);
 	assert(output.windowed.y == 40 && output.windowed.height == 680-PANEL);
-	const char *json = "{\"panel_profiles\":{\"*\":{\"bars\":[{\"enabled\":false}]},"
+	const char *json = "{\"animations\":false,\"panel_profiles\":{\"*\":{\"bars\":[{\"enabled\":false}]},"
 	                   "\"DP-1\":{\"bars\":[{\"position\":\"top\",\"height\":52,\"compact\":true},"
 	                   "{\"height\":42},{\"height\":36},{\"position\":\"top\"}]}}}";
 	assert(g_file_set_contents(path, json, -1, NULL));
 	panel_read();
+	animation_frame();
+	int64_t start = -1;
+	assert(animation_step(&start) == 0 && !start && animation_timeout() == -1);
 	panel_layout(&output);
 	panel_layout(&output);
 	panel_layout(&second);
@@ -41,6 +44,9 @@ static void test_panels(void) {
 	panel_read();
 	panel_layout(&output);
 	assert(!output.menu_open && !output.panel_count && output.windowed.height == 680);
+	start = -1;
+	animation_frame();
+	assert(animation_step(&start) == 1);
 	desktop_remove_output(&second);
 	g_remove(path);
 	g_rmdir(config);

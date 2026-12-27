@@ -87,9 +87,23 @@ class Wallpaper(Page):
         self.append(line(self.filename, action("Choose image…", self.choose), fit))
         toggle = Gtk.Switch(active=self.prefs["icons"], valign=Gtk.Align.CENTER)
         toggle.connect("notify::active", lambda w, _: self.prefs.update(icons=w.get_active()))
-        self.append(line(text("Show desktop icons"), toggle))
+        motion = Gtk.Switch(active=self.prefs["animations"], valign=Gtk.Align.CENTER)
+        motion.connect("state-set", self.set_motion)
+        self.append(line(text("Show desktop icons"), toggle, text("Desktop animations"), motion))
         self.footer("Apply wallpaper", lambda: self.save("wallpaper", "fit", "accent", "icons"))
         self.refresh()
+
+    def set_motion(self, switch, enabled):
+        try:
+            style.update(animations=enabled)
+        except OSError as exc:
+            self.status.set_label(str(exc))
+            switch.set_active(self.prefs["animations"])
+            return True
+        self.prefs["animations"] = enabled
+        Gtk.Settings.get_default().set_property("gtk-enable-animations", enabled)
+        self.status.set_label("Animations enabled" if enabled else "Animations disabled")
+        return False
 
     def change_fit(self, mode):
         self.prefs["fit"] = mode

@@ -38,6 +38,8 @@ void panel_read(void) {
 	    "\"left\":[\"apps\",\"workspace\",\"pins\",\"tasks\"],\"center\":[],"
 	    "\"right\":[\"tray\",\"network\",\"pulseaudio\",\"battery\",\"custom/notifications\","
 	    "\"custom/settings\",\"custom/lock\",\"desktop\",\"clock\"]}]}}}");
+	json_object *motion = json_object_object_get(preferences, "animations");
+	animation_enable(!motion || json_object_get_boolean(motion));
 }
 
 json_object *panel_status(void) {

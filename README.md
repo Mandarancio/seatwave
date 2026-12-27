@@ -41,7 +41,7 @@ and omit `river` from the package command.
 sudo pacman -Syu --needed base-devel git rust pkgconf wayland libxkbcommon libinput systemd-libs \
   json-c gtk3 glib2 cairo pango river dbus python python-gobject python-cairo \
   gtk4 gtk4-layer-shell adwaita-cursors papirus-icon-theme ttf-nerd-fonts-symbols \
-  swaync swayidle swaylock wlr-randr libnotify xdg-utils xdg-user-dirs grim slurp wl-clipboard thunar gvfs \
+  swaync swayidle gtklock swaylock wlr-randr libnotify xdg-utils xdg-user-dirs grim slurp wl-clipboard thunar gvfs \
   nm-connection-editor pavucontrol libpulse foot
 ```
 
@@ -199,12 +199,14 @@ whose keyboard controls it. Click the field with another pointer to take over.
 ## Personalize the desktop
 
 Click the gear on the bottom panel or right-click empty desktop space.
-All seats share the desktop. Open **Wallpaper** to choose a colour preset
+All seats share the desktop. Open **Appearance** to choose a colour preset
 or a local image. **Fill screen** crops the image, **Fit image** keeps the
 whole picture visible and **Stretch** fills the screen without cropping.
-Toggle desktop icons here, then click **Apply wallpaper**.
+Use **Apply wallpaper** to save wallpaper and desktop icon changes.
+The **Desktop animations** switch applies immediately and remembers your
+choice across sessions.
 
-![Wallpaper settings with the Iris preset selected and the single bottom panel](screenshots/desktop.png)
+![Appearance settings with desktop icons and desktop animations enabled](screenshots/desktop.png)
 
 Open **Shortcuts** and search for an application. Check **Panel** to pin it
 or **Desktop** to add a shortcut. Use the arrows to reorder pinned apps,
@@ -363,12 +365,15 @@ To reset a bad profile, rename that file before starting River.
 
 ## Lock screen
 
-Click the padlock or leave the session idle for ten minutes. Swaylock uses
-a dimmed copy of the wallpaper you selected in Settings and the panel colors.
-The effects build adds a clock and date. Type your password and press Enter
-to unlock the shared session.
+Click the padlock or leave the session idle for ten minutes. GTKlock shows
+the signed-in username above a masked password field on a dimmed copy of
+your wallpaper. Enter your password and press **Enter** or click **Unlock**
+to return to the shared session.
 
-![Lock screen with the Ocean wallpaper and centered clock](screenshots/lock.png)
+Install `gtklock` for this layout. If GTKlock is unavailable, the desktop
+falls back to Swaylock with its circular input indicator.
+
+![Lock screen with a sample username, password field and Unlock button](screenshots/lock.png)
 
 ## Edit config
 
@@ -433,6 +438,7 @@ argument selects the clipboard seat, for example `mpx-screenshot full seat-a`.
 
 [Watch the workspace, launcher and restore transitions in slow motion](screenshots/transitions.webp)
 
+Turn transitions on or off in **Settings → Appearance → Desktop animations**.
 Workspace changes slide in from the direction of travel. Opening or restoring
 a window lifts it into place, and the Apps menu, window menu and snap preview
 fade in. These transitions finish in 160 ms. Starting a drag gives the pointer

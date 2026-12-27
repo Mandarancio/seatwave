@@ -253,6 +253,7 @@ class Panels:
         display = Path(os.getenv("WAYLAND_DISPLAY", "default")).name
         self.path = Path(GLib.get_user_runtime_dir()) / "mpx-panels" / display / "panels.json"
         self.last = None
+        self.animations = True
         self.status = {"custom/notifications": [bell(0, False)]}
         self.busy = False
         self.count = 0
@@ -293,7 +294,8 @@ class Panels:
         self.status["custom/notifications"] = [bell(self.count, self.dnd)]
         self.publish()
 
-    def configure(self, layouts, ids, calendar_app=""):
+    def configure(self, layouts, ids, calendar_app="", animations=True):
+        self.animations = animations
         self.calendar = calendar_command(calendar_app)
         self.layouts = layouts
         self.keys = {key for layout in layouts.values() for bar in layout["bars"]
@@ -330,7 +332,7 @@ class Panels:
         self.publish()
 
     def publish(self):
-        data = json.dumps(dict(panel_profiles=self.layouts, status=self.status))
+        data = json.dumps(dict(panel_profiles=self.layouts, status=self.status, animations=self.animations))
         if self.last != data:
             save_file(self.path, data)
             self.last = data

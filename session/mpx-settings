@@ -13,7 +13,7 @@ gi.require_version("Gdk", "4.0")
 from gi.repository import Gio, Gtk, GLib, Gdk
 import personalize
 import touchpad
-from appearance import BASE
+from appearance import BASE, read
 
 CONFIG = displays.CONFIG / "seats.conf"
 SEATS = ["default"] + [f"seat-{letter}" for letter in "abcdef"]
@@ -380,6 +380,7 @@ def open_settings(app):
     window.set_default_size(842, 558)
     window.add_css_class("mpx")
     settings = Gtk.Settings.get_default()
+    settings.set_property("gtk-enable-animations", read()["animations"])
     if settings.find_property("gtk-interface-color-scheme"):
         settings.set_property("gtk-interface-color-scheme", Gtk.InterfaceColorScheme.DARK)
     else:
@@ -404,7 +405,7 @@ def open_settings(app):
     content.append(stack)
     monitors = DisplaySettings()
     sections = [
-        ("desktop", "Wallpaper", "preferences-desktop-wallpaper-symbolic", personalize.Wallpaper),
+        ("desktop", "Appearance", "preferences-desktop-wallpaper-symbolic", personalize.Wallpaper),
         ("panel", "Panels", "view-list-symbolic", personalize.Panel),
         ("shortcuts", "Shortcuts", "view-grid-symbolic", personalize.Launchers),
         ("seats", "Seats", "input-mouse-symbolic", seat_settings),

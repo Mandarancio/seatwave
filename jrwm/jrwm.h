@@ -281,6 +281,7 @@ extern void render_space(struct Space *);
 
 
 // animation.c. Negative timestamps start a transition on its first visible frame.
+void animation_enable(bool enabled);
 void animation_frame(void);
 double animation_remaining(int64_t elapsed_us);
 double animation_step(int64_t *start);

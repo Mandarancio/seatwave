@@ -1,5 +1,6 @@
 """Desktop settings persistence and panel generation without a live compositor."""
 import base64
+import json
 from copy import deepcopy
 from datetime import datetime
 from pathlib import Path
@@ -132,6 +133,20 @@ class TestAppearance(unittest.TestCase):
             touchpad.write(prefs)
             self.assertEqual(touchpad.read(), prefs)
             self.assertIn("natural-scroll=true", touchpad.PATH.read_text())
+
+    def test_animation_preference(self):
+        self.assertTrue(appearance.read()["animations"])
+        appearance.update(animations=False)
+        appearance.update(icons=False)
+        prefs = appearance.read()
+        panels = panel_status.Panels.__new__(panel_status.Panels)
+        panels.path = appearance.PREFS.with_name("panels.json")
+        panels.status = {}
+        panels.last = None
+        with patch.object(panels, "tick"), patch.object(panel_status, "calendar_command"):
+            panels.configure(appearance.profiles(prefs), [], animations=prefs["animations"])
+        panels.publish()
+        self.assertFalse(json.loads(panels.path.read_text())["animations"])
 
     def test_calendar_choice(self):
         path = appearance.PREFS.with_name("custom.desktop")
