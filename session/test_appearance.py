@@ -35,7 +35,9 @@ class TestAppearance(unittest.TestCase):
             layout = appearance.profiles(prefs)["*"]
             self.assertEqual(len(layout["bars"]), 1)
             self.assertEqual(appearance.margins(layout), (0, 44))
-            widgets = [key for side in appearance.SIDES for key in layout["bars"][0][side]]
+            bar = layout["bars"][0]
+            self.assertEqual(bar["right"][-1], "clock")
+            widgets = [key for side in appearance.SIDES for key in bar[side]]
             self.assertCountEqual(widgets, appearance.WIDGETS.keys())
 
     def test_legacy_layout_and_display_overrides(self):

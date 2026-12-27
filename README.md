@@ -224,13 +224,12 @@ selected preset.
 Each display starts with **one bottom panel**. Right-click the gear or open
 **Settings → Panels**. Every panel offers the same widgets and controls.
 
-![Panel 1 at the bottom with applications, pinned apps and running windows on the left and the clock in the centre](panels.png)
+![Panel 1 at the bottom with applications, pinned apps and running windows on the left and the clock at the far right](panels.png)
 
 | Default position | Widgets |
 | --- | --- |
 | Left | Applications menu, Pinned apps, Running windows |
-| Centre | Date and time |
-| Right | System tray, Network, Volume, Battery, Notifications, Settings, Lock, Show desktop |
+| Right | System tray, Network, Volume, Battery, Notifications, Settings, Lock, Show desktop, Date and time |
 
 The tray shows registered applications. Battery appears on devices that
 report a battery level. Hover over the clock for a calendar. Scroll over

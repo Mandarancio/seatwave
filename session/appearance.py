@@ -27,9 +27,9 @@ LEGACY_BAR = {
     "height": 42, "position": "top", "clock12": False,
 }
 DEFAULT_BAR = {
-    "left": ["apps", "pins", "tasks"], "center": ["clock"],
+    "left": ["apps", "pins", "tasks"], "center": [],
     "right": ["tray", "network", "pulseaudio", "battery", "custom/notifications",
-              "custom/settings", "custom/lock", "desktop"],
+              "custom/settings", "custom/lock", "desktop", "clock"],
     "height": 44, "position": "bottom", "clock12": False, "compact": False,
 }
 DEFAULTS = {

@@ -35,9 +35,9 @@ void panel_read(void) {
 	json_object_put(preferences);
 	preferences = next ? next : json_tokener_parse(
 	    "{\"panel_profiles\":{\"*\":{\"bars\":[{"
-	    "\"left\":[\"apps\",\"pins\",\"tasks\"],\"center\":[\"clock\"],"
+	    "\"left\":[\"apps\",\"pins\",\"tasks\"],\"center\":[],"
 	    "\"right\":[\"tray\",\"network\",\"pulseaudio\",\"battery\",\"custom/notifications\","
-	    "\"custom/settings\",\"custom/lock\",\"desktop\"]}]}}}");
+	    "\"custom/settings\",\"custom/lock\",\"desktop\",\"clock\"]}]}}}");
 }
 
 json_object *panel_status(void) {
