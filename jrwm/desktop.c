@@ -37,6 +37,7 @@ enum Action {
 	CANCEL,
 	SNAP,
 	WORKSPACE,
+	SWITCH_SPACE,
 	SEND
 };
 
@@ -865,8 +866,10 @@ static void render_panel(struct Output *o, int index) {
 				}
 			} else if (!strcmp(key, "apps")) {
 				widgets[count++] = (struct Widget){APPS, 84, side, "▦  Apps"};
+			} else if (!strcmp(key, "workspace")) {
+				widgets[count++] = (struct Widget){SWITCH_SPACE, 38, side};
 			} else if (!strcmp(key, "desktop")) {
-				widgets[count++] = (struct Widget){DESKTOP, 58, side};
+				widgets[count++] = (struct Widget){DESKTOP, 38, side, ""};
 			} else if (!strcmp(key, "custom/settings")) {
 				widgets[count++] = (struct Widget){SETTINGS, 38, side, ""};
 			} else if (!strcmp(key, "custom/lock")) {
@@ -921,7 +924,7 @@ static void render_panel(struct Output *o, int index) {
 		if (w.width < 12 || s->count >= G_N_ELEMENTS(s->buttons))
 			continue;
 		char number[24];
-		if (w.action == DESKTOP) {
+		if (w.action == SWITCH_SPACE) {
 			int desktop = 0;
 			struct Space *space;
 			wl_list_for_each(space, &wm.spaces, link) {
@@ -929,8 +932,9 @@ static void render_panel(struct Output *o, int index) {
 				if (o->active == space)
 					break;
 			}
-			snprintf(number, sizeof number, "▣  %d", desktop);
-			w.text = number;
+			snprintf(number, sizeof number, "%d", desktop);
+			button(s, cr, pos, y, w.width, number, SWITCH_SPACE, NULL, 1, 0x284570);
+			continue;
 		}
 		button(s, cr, pos, y, w.width, w.text, w.action, NULL, 0,
 		       w.action == APPS ? 0x3169bb : 0x20293c);
@@ -949,9 +953,15 @@ static void render_tip(struct Output *o) {
 		struct Surface *s = o->panels[i].surface;
 		for (int j = 0; s && j < s->count; j++) {
 			struct Button b = s->buttons[j];
-			if (b.action != STATUS || !hovered(s, b.rect))
+			if (!hovered(s, b.rect))
 				continue;
-			const char *text = field(s->items[j], "tip");
+			const char *text = NULL;
+			if (b.action == STATUS)
+				text = field(s->items[j], "tip");
+			else if (b.action == DESKTOP)
+				text = "Show or restore desktop";
+			else if (b.action == SWITCH_SPACE)
+				text = "Left-click for next workspace · Right-click for previous";
 			if (!text || !*text)
 				continue;
 			struct Surface *tip = surface(&o->tip, NULL, NULL);
@@ -1128,6 +1138,9 @@ static void click(struct Seat *seat, struct Output *o, struct Button b, bool rig
 		o->app_page += b.value;
 		o->confirm_exit = false;
 		break;
+	case SWITCH_SPACE:
+		cycle_workspace(seat, right ? -1 : b.value);
+		break;
 	case WORKSPACE:
 		binding_activate_space(seat, (union Arg){.i = b.value});
 		break;
@@ -1213,6 +1226,22 @@ static void status_click(struct Seat *seat, json_object *item, const char *event
 	char *argv[33] = {0};
 	for (size_t i = 0; i < n; i++)
 		argv[i] = (char *)json_object_get_string(json_object_array_get_idx(args, i));
+	char coords[5][16];
+	if (n == 5 && !g_strcmp0(argv[0], "mpx-tray")) {
+		struct Surface *s = seat->hover;
+		struct Output *o = s->output;
+		struct Panel *bar = &o->panels[s->index];
+		int top = o->windowed.y - o->real.y;
+		int values[] = {o->windowed.x + seat->x, bar->y + seat->y,
+		                o->windowed.x + seat->x - o->real.x, top,
+		                o->real.height - top - o->windowed.height};
+		argv[n++] = o->connector ? o->connector : "";
+		for (size_t i = 0; i < G_N_ELEMENTS(values); i++) {
+			snprintf(coords[i], sizeof coords[i], "%d", values[i]);
+			argv[n++] = coords[i];
+		}
+		argv[n++] = bar->top ? "top" : "bottom";
+	}
 	binding_spawn(seat, (union Arg){.v = argv});
 }
 
@@ -1234,7 +1263,7 @@ static void pressed(void *data, struct wl_pointer *p, uint32_t serial, uint32_t 
 			}
 			if (b.action == STATUS)
 				status_click(seat, s->items[i], code == BTN_RIGHT ? "right" : "click");
-			else if (code == BTN_LEFT || b.action == TASK || b.action == SETTINGS)
+			else if (code == BTN_LEFT || b.action == TASK || b.action == SETTINGS || b.action == SWITCH_SPACE)
 				click(seat, s->output, b, code == BTN_RIGHT);
 			return;
 		}
@@ -1282,6 +1311,8 @@ static void axis(void *data, struct wl_pointer *p, uint32_t time, uint32_t axis,
 	int i = hover_index(seat);
 	if (s->panel && i >= 0 && s->buttons[i].action == STATUS)
 		status_click(seat, s->items[i], v > 0 ? "down" : "up");
+	else if (s->panel && i >= 0 && s->buttons[i].action == SWITCH_SPACE)
+		click(seat, o, (struct Button){.action = SWITCH_SPACE, .value = v > 0 ? 1 : -1}, false);
 	else if (s->panel)
 		o->panels[s->index].page += v > 0 ? 1 : -1;
 	else if (!o->menu_window)
@@ -1403,6 +1434,8 @@ static void capabilities(void *data, struct wl_seat *input, uint32_t caps) {
 
 static void named(void *data, struct wl_seat *input, const char *name) {
 	struct Seat *seat = data;
+	free(seat->name);
+	seat->name = strdup(name);
 	if (!strcmp(name, "default"))
 		return;
 	int index = !strncmp(name, "seat-", 5) && strlen(name) == 6 && name[5] >= 'a' && name[5] <= 'f'
@@ -1430,6 +1463,7 @@ void desktop_seat(struct Seat *seat, uint32_t id) {
 }
 
 void desktop_remove_seat(struct Seat *seat) {
+	free(seat->name);
 	if (wm.last_seat == seat)
 		wm.last_seat = NULL;
 	struct Output *o;

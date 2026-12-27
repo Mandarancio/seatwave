@@ -15,7 +15,8 @@ except ImportError:
 BASE = Path(__file__).resolve().parent
 PREFS = CONFIG / "desktop.json"
 WIDGETS = {
-    "apps": "Applications menu", "tasks": "Running windows", "desktop": "Show desktop",
+    "apps": "Applications menu", "workspace": "Workspace switcher",
+    "tasks": "Running windows", "desktop": "Show desktop",
     "pins": "Pinned apps", "clock": "Date and time", "tray": "System tray",
     "network": "Network", "pulseaudio": "Volume", "battery": "Battery",
     "custom/notifications": "Notifications", "custom/lock": "Lock",
@@ -27,14 +28,14 @@ LEGACY_BAR = {
     "height": 42, "position": "top", "clock12": False,
 }
 DEFAULT_BAR = {
-    "left": ["apps", "pins", "tasks"], "center": [],
+    "left": ["apps", "workspace", "pins", "tasks"], "center": [],
     "right": ["tray", "network", "pulseaudio", "battery", "custom/notifications",
               "custom/settings", "custom/lock", "desktop", "clock"],
     "height": 44, "position": "bottom", "clock12": False, "compact": False,
 }
 DEFAULTS = {
     "icons": True, "wallpaper": os.getenv("MPX_WALLPAPER", ""), "fit": "cover",
-    "accent": "Ocean", "shortcuts": [],
+    "accent": "Ocean", "shortcuts": [], "calendar_app": "",
 }
 PALETTES = {
     "Ocean": ("#091631", "#1555a5", "#53e6dc"),

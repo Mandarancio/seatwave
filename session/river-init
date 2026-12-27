@@ -4,12 +4,16 @@ base=$(dirname "$(readlink -f "$0")")
 export PATH="$base:$HOME/.local/bin:$PATH"
 cache=${XDG_CACHE_HOME:-$HOME/.cache}
 mkdir -p "$cache"
+# D-Bus activated applications (including Ghostty) need River's new sockets.
+if command -v dbus-update-activation-environment >/dev/null 2>&1; then
+    dbus-update-activation-environment --systemd WAYLAND_DISPLAY DISPLAY XDG_CURRENT_DESKTOP XDG_SESSION_TYPE ||
+        dbus-update-activation-environment WAYLAND_DISPLAY DISPLAY XDG_CURRENT_DESKTOP XDG_SESSION_TYPE
+fi
 jrwm &
 river-seat-config >"$cache/river-seat-config.log" 2>&1 &
 if command -v wlr-randr >/dev/null 2>&1; then
     river-outputs >"$cache/river-outputs.log" 2>&1 &
 fi
-swaync &
 mpx-desktop &
 # Keep the ext-session-lock client alive until the user unlocks.
 swayidle -w timeout 600 'mpx-lock' before-sleep 'mpx-lock' &

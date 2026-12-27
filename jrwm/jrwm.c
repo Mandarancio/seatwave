@@ -90,6 +90,7 @@ extern struct Space *create_space(void) {
 	struct Space *space = calloc(1, sizeof(struct Space));
 	space->layout = default_layout;
 	space->tiled_splitratio = tiled_splitratio;
+	space->bottom_split = 0.5f;
 	space->tiled_max_depth = tiled_main_size;
 	return space;
 }
@@ -605,14 +606,15 @@ static void wm_handle_unavailable(void *data, struct river_window_manager_v1 *ob
 	exit(1);
 }
 
-// Ignored WM events
 static void wm_handle_session_locked(void *data, struct river_window_manager_v1 *obj) {
+	wm.locked = true;
 	struct Seat *seat;
 	wl_list_for_each(seat, &wm.seats, link)
 		lock_xkb_bindings(seat);
 }
 
 static void wm_handle_session_unlocked(void *data, struct river_window_manager_v1 *obj) {
+	wm.locked = false;
 	struct Seat *seat;
 	wl_list_for_each(seat, &wm.seats, link)
 		unlock_xkb_bindings(seat);
@@ -677,7 +679,17 @@ static const struct wl_registry_listener registry_listener = {
 	.global_remove = handle_global_remove,
 };
 
-int main(void) {
+int main(int argc, char **argv) {
+	if (argc == 2 && !strcmp(argv[1], "--default-config")) {
+		print_defaults();
+		return 0;
+	}
+	if (argc == 3 && !strcmp(argv[1], "--check-config"))
+		return read_keyconfig(argv[2], false) ? 0 : 1;
+	if (argc != 1) {
+		fprintf(stderr, "Usage: jrwm [--default-config | --check-config FILE]\n");
+		return 1;
+	}
 	struct wl_display *display = wl_display_connect(NULL);
 	if (display == NULL) {
 		fprintf(stderr, "failed to connect to Wayland server\n");
@@ -700,7 +712,11 @@ int main(void) {
 	wm_init();
 	river_window_manager_v1_add_listener(window_manager_v1, &wm_listener, NULL);
 
-	struct pollfd fds[] = {{.fd = wl_display_get_fd(display)}, {.fd = panel_watch(), .events = POLLIN}};
+	struct pollfd fds[] = {
+		{.fd = wl_display_get_fd(display)},
+		{.fd = panel_watch(), .events = POLLIN},
+		{.fd = watch_keyconfig(), .events = POLLIN},
+	};
 	panel_read();
 	while (true) {
 		if (wl_display_dispatch_pending(display) < 0)
@@ -711,11 +727,13 @@ int main(void) {
 				return 1;
 			fds[0].events |= POLLOUT;
 		}
-		if (poll(fds, 2, -1) < 0) {
+		if (poll(fds, sizeof fds / sizeof *fds, -1) < 0) {
 			if (errno == EINTR)
 				continue;
 			return 1;
 		}
+		if (fds[2].revents & POLLIN)
+			reload_keyconfig(fds[2].fd);
 		if (fds[1].revents & POLLIN) {
 			char events[4096];
 			while (read(fds[1].fd, events, sizeof events) > 0) {}

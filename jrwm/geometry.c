@@ -22,8 +22,7 @@ enum Snap snap_at(struct Rect r, int x, int y) {
 	return FREE;
 }
 
-struct Rect snap_rect(struct Rect r, enum Snap snap, bool csd) {
-	int title = csd ? 0 : TITLE;
+struct Rect snap_bounds(struct Rect r, enum Snap snap) {
 	if (snap == LEFT_HALF || snap == TOP_LEFT || snap == BOTTOM_LEFT)
 		r.width /= 2;
 	if (snap == RIGHT_HALF || snap == TOP_RIGHT || snap == BOTTOM_RIGHT) {
@@ -36,6 +35,12 @@ struct Rect snap_rect(struct Rect r, enum Snap snap, bool csd) {
 		r.y += r.height / 2;
 		r.height -= r.height / 2;
 	}
+	return r;
+}
+
+struct Rect snap_rect(struct Rect r, enum Snap snap, bool csd) {
+	int title = csd ? 0 : TITLE;
+	r = snap_bounds(r, snap);
 	r.x += FRAME;
 	r.y += title + FRAME;
 	r.width = MAX(1, r.width - 2 * FRAME);

@@ -44,6 +44,7 @@ enum Snap { FREE, LEFT_HALF, RIGHT_HALF, MAXIMIZE, BOTTOM_HALF,
 enum { FRAME = 4, TITLE = 28, PANEL = 44 };
 struct Surface;
 enum Snap snap_at(struct Rect, int x, int y);
+struct Rect snap_bounds(struct Rect, enum Snap);
 struct Rect snap_rect(struct Rect, enum Snap, bool csd);
 struct Rect resize_rect(struct Rect, uint32_t edges, int dx, int dy);
 
@@ -57,7 +58,7 @@ struct Space {
 	struct Window *focused; // May be null
 
 	bool is_static;         // Static spaces are never removed
-	float tiled_splitratio;
+	float tiled_splitratio, bottom_split;
 	int tiled_max_depth;
 
 	void (*layout)(struct Space *space, struct Rect bounds);
@@ -103,11 +104,16 @@ struct Window {
 	struct Surface *frame[4];
 	bool csd; // Client owns the header and its controls.
 	struct Rect restore;
+	struct Rect tile; // Outer rectangle, independent of client size increments
+	double tile_weight;
+	enum Snap tile_slot; // Placement survives reflow and temporary maximization
+	int tile_group;
 	enum Snap snap;
 	bool minimized, desktop_hidden, raise;
 	bool maximized;  // The window has been inform_maximized
 	bool fullscreen; // The window is fullscreen
 	bool fake_fullscreen; // The window acts as if fullscreen
+	bool return_to_tile; // Maximized from the tiled layout
 	bool floating; // The window is floating
 	bool float_requested;     // New floating window awaiting its dimensions
 
@@ -133,6 +139,7 @@ struct Seat {
 
 	bool keyboard;
 	struct wl_seat *input;
+	char *name;  // Wayland seat name for clipboard selection
 	struct wl_pointer *pointer;
 	struct wl_keyboard *keys;
 	struct xkb_state *key_state;
@@ -156,6 +163,7 @@ struct Seat {
 	int32_t op_dx, op_dy;      // Cumulative pointer delta since op start
 	int32_t op_start_x, op_start_y;      // Window layout origin at op start
 	int32_t op_start_w, op_start_h;      // Window size at op start
+	struct Rect op_tile;
 	uint32_t op_edges;         // RIVER_WINDOW_V1_EDGES_* for resize, else 0
 	bool op_pending;           // op_start_pointer request deferred to manage
 	bool op_started;           // op_start_pointer has been sent
@@ -181,9 +189,11 @@ struct Binddef {
 	int32_t mod, key;
 	void (*dispatch)(struct Seat *, union Arg);
 	union Arg arg;
+	const char *action;
 };
 
 struct WindowManager {
+	bool locked;
 	struct Seat *last_seat;
 	struct wl_list outputs; // Output
 	struct wl_list windows; // Window
@@ -224,6 +234,7 @@ void desktop_remove_output(struct Output *);
 void desktop_remove_window(struct Window *);
 void desktop_render(void);
 void render_frame(struct Window *);
+void toggle_tile(struct Window *);
 void set_snap(struct Window *, enum Snap);
 void minimize_window(struct Window *);
 void manage_pointer_op(struct Seat *);
@@ -263,6 +274,13 @@ extern void render_space(struct Space *);
 
 
 
+// keyconfig.c
+void print_defaults(void);
+bool read_keyconfig(const char *path, bool apply);
+int watch_keyconfig(void);
+void reload_keyconfig(int fd);
+extern struct Binddef *active_binds;
+
 // bindings.c
 
 // Binding functions which may be called from Binddefs
@@ -273,11 +291,13 @@ extern void binding_close(struct Seat *, union Arg);
 extern void binding_toggle_fake_fullscreen(struct Seat *, union Arg);
 extern void binding_toggle_fullscreen(struct Seat *, union Arg);
 extern void binding_toggle_monocle(struct Seat *, union Arg);
+extern void binding_snap(struct Seat *, union Arg);
 extern void binding_toggle_floating(struct Seat *, union Arg);
 
 extern void binding_change_split_ratio(struct Seat *, union Arg);
 extern void binding_change_main_depth(struct Seat *, union Arg);
 
+extern void binding_focus_tile(struct Seat *, union Arg);
 extern void binding_focus_next(struct Seat *, union Arg);
 extern void binding_focus_prev(struct Seat *, union Arg);
 extern void binding_move_next(struct Seat *, union Arg);
@@ -286,6 +306,7 @@ extern void binding_move_prev(struct Seat *, union Arg);
 // Bindings for relative movement around spaces
 // A "busy" space is one with any windows.  An "idle" space is one which has no
 // windows and is not active on any output.
+void cycle_workspace(struct Seat *, int direction);
 extern void binding_activate_next_space(struct Seat *, union Arg);
 extern void binding_activate_prev_space(struct Seat *, union Arg);
 extern void binding_activate_next_busy_space(struct Seat *, union Arg);

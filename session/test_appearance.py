@@ -1,6 +1,7 @@
 """Desktop settings persistence and panel generation without a live compositor."""
 import base64
 from copy import deepcopy
+from datetime import datetime
 from pathlib import Path
 import tempfile
 import unittest
@@ -11,6 +12,8 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Gdk", "4.0")
 import appearance
 import panel_status
+import notifications
+import wallpaper
 
 
 class TestAppearance(unittest.TestCase):
@@ -36,6 +39,7 @@ class TestAppearance(unittest.TestCase):
             self.assertEqual(len(layout["bars"]), 1)
             self.assertEqual(appearance.margins(layout), (0, 44))
             bar = layout["bars"][0]
+            self.assertEqual(bar["left"][:2], ["apps", "workspace"])
             self.assertEqual(bar["right"][-1], "clock")
             widgets = [key for side in appearance.SIDES for key in bar[side]]
             self.assertCountEqual(widgets, appearance.WIDGETS.keys())
@@ -81,13 +85,81 @@ class TestAppearance(unittest.TestCase):
     def test_removed_app_does_not_break_panel(self):
         self.assertEqual(list(panel_status.pins(["missing-mpx-test-app.desktop"])), [])
 
-    @patch.object(panel_status, "command", side_effect=["Volume: 80%", "Mute: no", "2", "true"])
+    def test_notification_clearance(self):
+        layouts = appearance.profiles({})
+        layouts["DP-1"] = {"bars": [dict(position="top", height=52),
+                                     dict(position="bottom", height=42),
+                                     dict(position="bottom", height=52),
+                                     dict(position="top", height=52, enabled=False)]}
+        self.assertEqual(notifications.offsets(layouts, ["eDP-1"]), (10, 54))
+        margins = notifications.offsets(layouts, ["eDP-1", "DP-1"])
+        self.assertEqual(margins, (62, 104))
+        config = notifications.configuration(*margins)
+        self.assertEqual(config["control-center-margin-bottom"], 104)
+        self.assertFalse(config["layer-shell-cover-screen"])
+
+    def test_battery_charge_limit_and_peripherals(self):
+        with tempfile.TemporaryDirectory() as root:
+            supplies = Path(root)
+            for name, fields in {
+                "ACAD": {"type": "Mains", "online": "1"},
+                "BAT1": {"type": "Battery", "status": "Not charging", "capacity": "80",
+                         "charge_control_end_threshold": "80"},
+                "Mouse": {"type": "Battery", "scope": "Device", "capacity": "12"},
+            }.items():
+                (supplies / name).mkdir()
+                for key, value in fields.items():
+                    (supplies / name / key).write_text(value + "\n")
+            plugged, = panel_status.batteries(supplies)
+            self.assertIn("Charge limit 80%", plugged["tip"])
+            self.assertIn("80%", plugged["text"])
+            (supplies / "BAT1/status").write_text("Charging")
+            charging, = panel_status.batteries(supplies)
+            self.assertNotEqual(charging["text"], plugged["text"])
+            (supplies / "BAT1/status").write_text("Discharging")
+            (supplies / "BAT1/capacity").write_text("10")
+            low, = panel_status.batteries(supplies)
+            self.assertIn("10%", low["text"])
+            self.assertNotIn("Plugged", low["tip"])
+
+    def test_calendar_choice(self):
+        path = appearance.PREFS.with_name("custom.desktop")
+        path.write_text("[Desktop Entry]\nType=Application\nName=Calendar\nExec=true\n")
+        app = appearance.GioUnix.DesktopAppInfo.new_from_filename(str(path))
+        appearance.update(calendar_app=path.name)
+        chosen = appearance.read()["calendar_app"]
+        with patch.object(appearance, "app_info", return_value=app) as lookup:
+            command = panel_status.calendar_command(chosen)
+            lookup.assert_called_once_with(path.name)
+        for item, in panel_status.clocks(datetime.now(), command).values():
+            self.assertEqual(item["click"], ["mpx-launch", str(path)])
+            self.assertEqual(item["right"], ["mpx-settings", "--panel"])
+        self.assertEqual(panel_status.calendar_command("missing-mpx.desktop"), ["mpx-settings", "--panel"])
+
+    def test_lock_follows_preset(self):
+        target = appearance.PREFS.with_name("lock.png")
+        wallpaper.lock_background(dict(appearance.DEFAULTS, wallpaper="", accent="Ocean"), target)
+        ocean = target.read_bytes()
+        self.assertTrue(ocean.startswith(b"\x89PNG"))
+        wallpaper.lock_background(dict(appearance.DEFAULTS, wallpaper="", accent="Iris"), target)
+        self.assertNotEqual(ocean, target.read_bytes())
+
+    def test_compact_clock(self):
+        clocks = panel_status.clocks(datetime(2026, 12, 27, 21, 15))
+        self.assertIn("21:15", clocks["clock"][0]["text"])
+        self.assertIn("09:15", clocks["clock12"][0]["text"])
+        for item, in clocks.values():
+            self.assertLess(item["width"], 150)
+            self.assertIn("2026", item["tip"])
+
+    @patch.object(panel_status, "command", side_effect=["Volume: 80%", "Mute: no"])
     def test_status_actions(self, command):
         status = panel_status.sample({"pulseaudio", "custom/notifications"})
         volume, = status["pulseaudio"]
-        self.assertIn("80%", volume["text"])
+        self.assertIn("80%", volume["tip"])
+        self.assertEqual(volume["width"], 36)
         self.assertEqual(volume["up"][-1], "+5%")
-        bell, = status["custom/notifications"]
+        bell = panel_status.bell(2, True)
         self.assertEqual(bell["tip"], "Do Not Disturb")
         self.assertEqual(bell["right"], ["swaync-client", "-d"])
 

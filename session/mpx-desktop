@@ -13,8 +13,9 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Gdk", "4.0")
 from gi.repository import Gtk4LayerShell as Layer, Gtk, Gdk, Gio, GLib, Pango
 import appearance as style
-from wallpaper import background
+from wallpaper import background, lock_background
 from panel_status import Panels
+from notifications import Notifications
 
 
 def launch(*args):
@@ -59,6 +60,7 @@ class Desktop:
         self.buttons = []
         self.pending = None
         self.panels = Panels()
+        self.notifications = Notifications(self.panels.path.parent)
         self.monitors = Gdk.Display.get_default().get_monitors()
         self.monitors.connect("items-changed", self.queue)
         path = GLib.get_user_special_dir(GLib.UserDirectory.DIRECTORY_DESKTOP)
@@ -97,7 +99,15 @@ class Desktop:
         self.pending = None
         prefs = style.read()
         layouts = style.profiles(prefs)
-        self.panels.configure(layouts, prefs["pins"])
+        self.notifications.configure(layouts, [m.get_connector() for m in self.monitors])
+        self.panels.configure(layouts, prefs["pins"], prefs["calendar_app"])
+        lock_style = (prefs["accent"], prefs["wallpaper"], prefs["fit"])
+        if lock_style != getattr(self, "lock_style", None):
+            try:
+                lock_background(prefs, self.panels.path.with_name("lock.png"))
+                self.lock_style = lock_style
+            except (OSError, GLib.Error, ValueError, RuntimeError) as error:
+                print(f"Lock wallpaper unavailable: {error}")
         old, self.windows = self.windows, []
         for monitor in self.monitors:
             window = Gtk.ApplicationWindow(application=self.app)

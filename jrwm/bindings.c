@@ -210,20 +210,20 @@ extern void binding_toggle_monocle(struct Seat *seat, union Arg arg) {
 		space->layout = default_layout;
 }
 
-extern void binding_toggle_floating(struct Seat *seat, union Arg arg) {
-	struct Window *window = seat_window(seat);
-	if (window == NULL)
+extern void binding_snap(struct Seat *seat, union Arg arg) {
+	struct Window *w = seat_window(seat);
+	if (!w)
 		return;
-	if (window->floating) {
-		// Float -> tile: hand the window back to the space layout.
-		set_snap(window, FREE);
-		window->floating = false;
-		window->layout.width = window->layout.height = -1;
-	} else {
-		// Tile -> float: place it centred on its output.
-		window->floating = true;
-		float_window(window);
-	}
+	enum Snap target = arg.i;
+	if (target == MAXIMIZE && w->snap == MAXIMIZE)
+		target = FREE;
+	set_snap(w, target);
+}
+
+extern void binding_toggle_floating(struct Seat *seat, union Arg arg) {
+	struct Window *w = seat_window(seat);
+	if (w)
+		toggle_tile(w);
 }
 
 extern void binding_change_split_ratio(struct Seat *seat, union Arg arg) {
@@ -232,6 +232,40 @@ extern void binding_change_split_ratio(struct Seat *seat, union Arg arg) {
 
 extern void binding_change_main_depth(struct Seat *seat, union Arg arg) {
 	change_main_depth(seat->focused, arg.i);
+}
+
+// Only consider tiles facing the requested edge. Prefer the closest edge,
+// then the greatest shared span when several rows border the same window.
+void binding_focus_tile(struct Seat *seat, union Arg arg) {
+	struct Window *from = seat_window(seat), *w, *best = NULL;
+	if (!from || from->floating || from->fullscreen || from->space->layout != tiled_layout)
+		return;
+	struct Rect a = from->tile;
+	bool horizontal = arg.i == RIVER_WINDOW_V1_EDGES_LEFT || arg.i == RIVER_WINDOW_V1_EDGES_RIGHT;
+	int best_gap = 0, best_span = 0;
+	wl_list_for_each(w, &wm.windows, link) {
+		if (w == from || w->space != from->space || w->floating || w->minimized)
+			continue;
+		struct Rect b = w->tile;
+		int gap;
+		switch (arg.i) {
+		case RIVER_WINDOW_V1_EDGES_TOP:    gap = a.y - b.y - b.height; break;
+		case RIVER_WINDOW_V1_EDGES_BOTTOM: gap = b.y - a.y - a.height; break;
+		case RIVER_WINDOW_V1_EDGES_LEFT:   gap = a.x - b.x - b.width; break;
+		default:                           gap = b.x - a.x - a.width; break;
+		}
+		int span = horizontal ? MIN(a.y+a.height, b.y+b.height) - MAX(a.y, b.y)
+		                      : MIN(a.x+a.width, b.x+b.width) - MAX(a.x, b.x);
+		if (gap < 0 || span <= 0)
+			continue;
+		if (!best || gap < best_gap || (gap == best_gap && span > best_span)) {
+			best = w;
+			best_gap = gap;
+			best_span = span;
+		}
+	}
+	if (best)
+		seat_focus_window(seat, best);
 }
 
 extern void binding_focus_next(struct Seat *seat, union Arg arg) {
@@ -282,6 +316,17 @@ extern void binding_move_prev(struct Seat *seat, union Arg arg) {
 
 extern void binding_activate_space(struct Seat *seat, union Arg arg) {
 	activate_space(seat, nth_space(arg.i));
+}
+
+// A panel cycles its own output. Skip workspaces visible on other displays.
+static bool hidden_space(struct Space *space) {
+	return !active_on_output(space);
+}
+
+void cycle_workspace(struct Seat *seat, int direction) {
+	struct Space *target = direction < 0 ? prev_space(seat->focused, hidden_space)
+	                                    : next_space(seat->focused, hidden_space);
+	activate_space(seat, target);
 }
 
 extern void binding_activate_next_busy_space(struct Seat *seat, union Arg arg) {
@@ -345,6 +390,8 @@ extern void binding_move_to_next_idle_space(struct Seat *seat, union Arg arg) {
 
 static void xkb_binding_handle_pressed(void *data, struct river_xkb_binding_v1 *obj) {
 	struct XkbBinding *binding = data;
+	if (wm.locked)
+		return;
 	wm.last_seat = binding->seat;
 	binding->dispatch(binding->seat, binding->arg);
 }
@@ -362,17 +409,15 @@ static void xkb_binding_create(struct Seat *seat, uint32_t mods, xkb_keysym_t ke
 	binding->seat = seat;
 	binding->dispatch = dispatch;
 	binding->arg = arg;
-	binding->manage = BINDING_MANAGE_ENABLE;
+	binding->manage = wm.locked ? BINDING_MANAGE_NONE : BINDING_MANAGE_ENABLE;
 
 	river_xkb_binding_v1_add_listener(binding->obj, &river_xkb_binding_listener, binding);
 	wl_list_insert(&seat->xkb_bindings, &binding->link);
 }
 
 extern void init_xkb_bindings(struct Seat *seat) {
-	int i;
-	for (i = 0; binds[i].dispatch != NULL; i++)
-		xkb_binding_create(seat, binds[i].mod, binds[i].key,
-				binds[i].dispatch, binds[i].arg);
+	for (struct Binddef *b = active_binds; b->dispatch; b++)
+		xkb_binding_create(seat, b->mod, b->key, b->dispatch, b->arg);
 }
 
 extern void manage_xkb_bindings(struct Seat *seat) {

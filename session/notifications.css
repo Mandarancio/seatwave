@@ -1,0 +1,58 @@
+:root {
+    --cc-bg: #161c2a;
+    --noti-border-color: #35435e;
+    --noti-bg: 32, 41, 60;
+    --noti-bg-alpha: 1;
+    --noti-bg-darker: #101623;
+    --noti-bg-hover: #2b3a56;
+    --noti-bg-focus: #284570;
+    --noti-close-bg: #35435e;
+    --noti-close-bg-hover: #cd475e;
+    --text-color: #eef4ff;
+    --text-color-disabled: #b6c3db;
+    --bg-selected: #3574d4;
+    --notification-icon-size: 36px;
+    --notification-group-icon-size: 22px;
+    --notification-shadow: none;
+    --font-size-body: 13px;
+    --font-size-summary: 14px;
+}
+.control-center, .floating-notifications {
+    font-family: "Inter", "Noto Sans", sans-serif;
+    font-size: 13px;
+    color: #eef4ff;
+}
+.control-center {
+    background: #161c2a;
+    border: 1px solid #35435e;
+    border-radius: 16px;
+    padding: 6px;
+}
+.widget-title { margin: 6px 6px 0; }
+.widget-title > label { font-size: 21px; font-weight: 750; }
+.widget-title > button, .notification-action > button {
+    background: #2b364d;
+    color: #eef4ff;
+    padding: 6px 12px;
+    border: none;
+    border-radius: 9px;
+    box-shadow: none;
+}
+.widget-title > button:hover, .notification-action > button:hover { background: #3a4b67; }
+.widget-dnd {
+    background: #20293c;
+    padding: 10px 12px;
+    margin: 6px 12px;
+}
+.widget-dnd label { font-size: 13px; font-weight: 600; }
+.widget-dnd switch:checked { background: #3574d4; }
+.notification-row .notification-background .notification.critical { border-color: #ec7187; }
+.notification-row .notification-background .notification .notification-default-action {
+    padding: 9px;
+}
+.notification-content .time { color: #9dcaff; }
+.notification-content .body { color: #c3d0e7; }
+.notification-group:focus, .notification-row:focus {
+    background: transparent;
+    border-radius: 12px;
+}

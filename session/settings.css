@@ -26,3 +26,11 @@ window.mpx { background: #161c2a; color: #eef4ff; font-family: "Inter", "Noto Sa
 }
 .mpx headerbar windowcontrols button image { padding: 0; background: transparent; }
 .mpx headerbar windowcontrols button.close:hover { background: #cd475e; }
+.mpx textview.config-editor, .mpx textview.config-editor text {
+    background: #101623;
+    color: #e5f0ff;
+    font-family: monospace;
+    font-size: 13px;
+    caret-color: #9dcaff;
+}
+.mpx textview.config-editor text selection { background: #284570; color: white; }

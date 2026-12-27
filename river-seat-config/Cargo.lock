@@ -95,6 +95,7 @@ dependencies = [
 name = "river-multi-seat-configurator"
 version = "0.0.0"
 dependencies = [
+ "bitflags",
  "wayland-backend",
  "wayland-client",
  "wayland-scanner",

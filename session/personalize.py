@@ -150,6 +150,18 @@ class Panel(Page):
         self.append(self.display_row)
         self.editor = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10, vexpand=True)
         self.append(self.editor)
+        apps = sorted((app for app in Gio.AppInfo.get_all()
+                       if isinstance(app, style.GioUnix.DesktopAppInfo) and app.should_show() and app.get_id()),
+                      key=lambda app: app.get_display_name().casefold())
+        ids = [""] + [app.get_id() for app in apps]
+        names = ["System default"] + [app.get_display_name() for app in apps]
+        current = self.prefs["calendar_app"]
+        if current not in ids:
+            ids.append(current)
+            names.append(f"{current} (unavailable)")
+        picker = options(names, ids.index(current), lambda i: self.prefs.update(calendar_app=ids[i]))
+        picker.set_enable_search(True)
+        self.append(line(text("Calendar app for all panels"), picker))
         self.footer("Apply panels", self.apply)
         self.displays()
         self.handler = self.monitors.connect("items-changed", self.displays)
@@ -281,7 +293,7 @@ class Panel(Page):
                     self.status.set_label(f"{name} · Add a widget or remove the empty panel.")
                     return
         self.prefs["panel_profiles"] = self.layouts
-        self.save("panel_profiles")
+        self.save("panel_profiles", "calendar_app")
 
 
 class Launchers(Page):

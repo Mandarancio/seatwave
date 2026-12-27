@@ -41,7 +41,7 @@ and omit `river` from the package command.
 sudo pacman -Syu --needed base-devel git rust pkgconf wayland libxkbcommon \
   json-c gtk3 glib2 cairo pango river dbus python python-gobject python-cairo \
   gtk4 gtk4-layer-shell adwaita-cursors papirus-icon-theme ttf-nerd-fonts-symbols \
-  swaync swayidle swaylock wlr-randr libnotify xdg-utils thunar gvfs \
+  swaync swayidle swaylock wlr-randr libnotify xdg-utils xdg-user-dirs grim slurp wl-clipboard thunar gvfs \
   nm-connection-editor pavucontrol libpulse foot
 ```
 
@@ -65,7 +65,7 @@ sudo dnf install git gcc make pkgconf-pkg-config rust cargo wayland-devel \
   libxkbcommon-devel json-c-devel gtk3-devel glib2-devel cairo-devel pango-devel \
   river dbus-daemon python3 python3-gobject python3-cairo gtk4 gtk4-layer-shell \
   adwaita-cursor-theme papirus-icon-theme cascadia-code-nf-fonts \
-  SwayNotificationCenter swayidle swaylock wlr-randr libnotify xdg-utils \
+  SwayNotificationCenter swayidle swaylock wlr-randr libnotify xdg-utils xdg-user-dirs grim slurp wl-clipboard \
   Thunar gvfs nm-connection-editor pavucontrol pulseaudio-utils foot
 ```
 
@@ -224,17 +224,35 @@ selected preset.
 Each display starts with **one bottom panel**. Right-click the gear or open
 **Settings → Panels**. Every panel offers the same widgets and controls.
 
-![Panel 1 at the bottom with applications, pinned apps and running windows on the left and the clock at the far right](screenshots/panels.png)
+![Panel settings with the workspace switcher immediately after Apps and the clock at the far right](screenshots/panels.png)
 
 | Default position | Widgets |
 | --- | --- |
-| Left | Applications menu, Pinned apps, Running windows |
+| Left | Applications menu, Workspace switcher, Pinned apps, Running windows |
 | Right | System tray, Network, Volume, Battery, Notifications, Settings, Lock, Show desktop, Date and time |
 
-The tray shows registered applications. Battery appears on devices that
-report a battery level. Hover over the clock for a calendar. Scroll over
-Volume to adjust it or right-click to mute. Click the bell for notification
-history or right-click it to toggle Do Not Disturb.
+The number after **Apps** is the active workspace. Left-click for the next
+workspace, right-click for the previous one, or scroll in either direction.
+The switcher skips workspaces visible on other displays. The monitor icon
+next to the clock hides or restores windows on the current workspace.
+
+Hover over the clock to see the month. Left-click to launch your calendar.
+Right-click the clock, choose **Calendar app for all panels**, then click
+**Apply panels**. The system default uses the handler for calendar files,
+then GNOME Calendar if installed. If no app is available, clicking opens
+Panels settings.
+
+Hover over the speaker to see the current volume. Scroll over
+the speaker to adjust volume or right-click to mute. The battery widget shows
+the system battery percentage. A plug indicates external power, and a
+lightning bolt indicates charging. Hover for the charge limit when reached.
+
+Click the bell to open notification history or right-click for Do Not Disturb.
+MPX starts SwayNC with its own theme. The notification center and popups
+leave room for the tallest stack of panels on each edge across active displays.
+This leaves your personal SwayNC configuration unchanged.
+
+![Notification center with a Do Not Disturb switch and the bottom panel still visible](screenshots/notifications.png)
 
 ### Add a second panel
 
@@ -242,7 +260,7 @@ To keep window controls at the bottom and move status widgets to the top,
 use this layout.
 
 1. Under **Display**, choose **Shared defaults** or a specific connector.
-2. Select **Panel 1**. Keep **Applications menu** and **Running windows**
+2. Select **Panel 1**. Keep **Applications menu**, **Workspace switcher** and **Running windows**
    on the left and **Show desktop** on the right. Set the other widgets to
    **Hidden**. Scroll down to see the full list.
 3. Click **+ Add panel**. On **Panel 2**, choose **Top**. Place **Pinned
@@ -274,7 +292,8 @@ separate bars, and the former taskbar controls become ordinary widgets.
 
 ## Pair devices
 
-Open **Settings → Seats**. Give each mouse and its keyboard the same
+Tap-to-click is enabled automatically on supported touchpads at login and
+when connected. Open **Settings → Seats**. Give each mouse and its keyboard the same
 number, save, then log out and back in. Unmapped devices stay on River's
 default seat, marked **D**. The configurator matches exact device names.
 Identically named devices share a mapping. Unplugging a mouse leaves its
@@ -323,17 +342,86 @@ The session restores confirmed layouts from `~/.config/river/outputs.json`
 `[x, y]` entries are supported. New connectors go to the right of known ones.
 To reset a bad profile, rename that file before starting River.
 
+## Lock screen
+
+Click the padlock or leave the session idle for ten minutes. Swaylock uses
+a dimmed copy of the wallpaper you selected in Settings and the panel colors.
+The effects build adds a clock and date. Type your password and press Enter
+to unlock the shared session.
+
+![Lock screen with the Ocean wallpaper and centered clock](screenshots/lock.png)
+
+## Edit config
+
+Open **Settings → Edit config** to change shortcuts, the gap between tiles,
+whether new windows float and whether focus follows the pointer. The editor
+starts with the current bindings. The first save creates
+`~/.config/river/jrwm.conf` (or `$XDG_CONFIG_HOME/river/jrwm.conf`).
+
+![Edit config page with shortcut definitions and Save config button](screenshots/config.png)
+
+For example, replace `Meta+T = toggle-tile` with `Meta+Y = toggle-tile`,
+or add `Meta+Escape = exec mpx-lock`. Use **Save config** or **Ctrl+S**.
+JrWM reloads the file for every seat. Invalid shortcuts and duplicate key
+combinations show a line number and leave the working bindings in place.
+
+Each line defines one binding or setting. Remove a shortcut line to unbind it.
+Use XKB key names such as `Return`, `Print` or `XF86AudioMute`. The `exec`
+action accepts a program and quoted arguments without shell expansion.
+**Reload** discards unsaved edits. **Load defaults** puts the built-in
+configuration in the editor for review before saving.
+
+## Window shortcuts
+
+Meta is the Super or Windows key. Shortcuts act on the window focused by your seat.
+
+| Shortcut | Action |
+| --- | --- |
+| Meta+T | Toggle between tiled and floating. |
+| Meta+Arrow | Focus the neighboring tile in that direction. |
+| Meta+Shift+Left / Right | Tile on the left or right. |
+| Meta+Shift+Down | Tile across the bottom. |
+| Meta+M or Meta+Shift+Up | Maximize or restore. |
+| Meta+F | Enter or leave fullscreen. |
+| Meta+Shift+Q | Ask the focused window to close. |
+| Meta+Ctrl+M | Toggle monocle mode for tiled windows. |
+
+Press Meta+T on one window to fill the work area. Focus a second window
+and press Meta+Shift+Left to put it on the left and move the first to the right.
+Drag their shared border to resize both. Additional windows can stack on
+the right, where dragging a horizontal border adjusts the rows. Untiling,
+minimizing or closing a tile lets its neighbors fill the space.
+
+On an empty desktop a side or bottom snap occupies half the work area,
+and a corner snap occupies a quarter. As more tiles join, corners stack
+in the corresponding column. A bottom tile spans both columns. Drag its
+top border to resize the windows above it together.
+
+![Corner tiles on the left, a right column and a full-width bottom tile](screenshots/tiling.png)
+
+## Screenshots
+
+Press **Print Screen** to capture all displays. Use **Shift+Print Screen**
+or **Meta+Shift+S** and drag to select a region. Press **Esc** to cancel.
+
+The shortcut saves a PNG in the Screenshots folder under your configured
+Pictures directory and copies it to your seat’s clipboard. The default
+location is `~/Pictures/Screenshots`. From a terminal, run
+`mpx-screenshot full` or `mpx-screenshot region`. An optional second
+argument selects the clipboard seat, for example `mpx-screenshot full seat-a`.
+
 ## Mouse controls
 
 | Gesture | Result |
 | --- | --- |
 | Click a window or task | Raise and focus it for your seat. Restore it if minimized. |
 | Drag the title bar | Move the window, including between outputs. Drag a border or corner to resize. |
-| Drop near a side, corner, top or bottom | Snap to a half, quarter, maximized area or lower half. A tinted preview shows the destination. |
+| Drop near a side, corner, top or bottom | Join the tiled layout at a side, corner or bottom edge. Drop at the top to maximize. |
 | Double-click the title or click the square | Maximize or restore. The other buttons minimize and close. |
 | Right-click a title or task | Pick a layout, restore, enter full screen, close or send to another desktop. Exit full screen at the top centre. |
 | Click Apps | Browse installed programs with the wheel or arrows. Click a number to change desktops. |
-| Click the number in Show desktop | Hide visible windows or bring them back. |
+| Click the monitor icon in Show desktop | Hide visible windows or bring them back. |
+| Click a tray icon | Left-click activates the app or opens its menu for menu-only icons. Right-click opens the app menu. |
 | Click Home, Settings, network, audio or Lock | Open the corresponding tool. Right-click audio to mute. |
 
 The desktop visible on an output is shared.

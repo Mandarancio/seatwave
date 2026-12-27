@@ -56,7 +56,7 @@ int tiled_borderpx   = 2;
 int tiled_margin         =  4;	// Space between windows
 int tiled_output_padding =  0;	// Space around windows
 int tiled_main_size      =  1;	// Default amount of windows on "main" stack
-float tiled_splitratio   =  0.52;
+float tiled_splitratio   =  0.50;
 
 
 // Pointer behavior
@@ -70,6 +70,11 @@ bool pointer_follows_focus = false;
 static char *spawn_foot[] = {"ghostty", NULL};
 static char *spawn_rofi[] = {"fuzzel", NULL};
 
+static void screenshot(struct Seat *seat, union Arg arg) {
+	char *command[] = {"mpx-screenshot", arg.i ? "region" : "full", seat->name, NULL};
+	binding_spawn(seat, (union Arg){.v = command});
+}
+
 #define alt	RIVER_SEAT_V1_MODIFIERS_MOD1
 #define ctrl	RIVER_SEAT_V1_MODIFIERS_CTRL
 #define super	RIVER_SEAT_V1_MODIFIERS_MOD4
@@ -79,55 +84,70 @@ static char *spawn_rofi[] = {"fuzzel", NULL};
 // The key codes of the form XKB_KEY_* are declared in xkbcommon.h
 // The binding functions are declared in jrwm.h and defined in bindings.c
 struct Binddef binds[] = {
-	{super,       XKB_KEY_q, binding_close,                  {0}},
-	{super|shift, XKB_KEY_e, binding_exit,                   {0}},
-	{super,       XKB_KEY_m, binding_toggle_monocle,         {0}},
-	{super|shift, XKB_KEY_f, binding_toggle_fullscreen,      {0}},
-	{super|shift, XKB_KEY_m, binding_toggle_fake_fullscreen, {0}},
-	{super,       XKB_KEY_space, binding_toggle_floating,   {0}},
+	{super,       XKB_KEY_q, binding_close,                  {0}, "close"},
+	{super|shift, XKB_KEY_q, binding_close,                  {0}, "close"},
+	{super|shift, XKB_KEY_e, binding_exit,                   {0}, "logout"},
+	{super,       XKB_KEY_m, binding_snap,             {.i = MAXIMIZE}, "maximize"},
+	{super,       XKB_KEY_Up,    binding_focus_tile, {.i = RIVER_WINDOW_V1_EDGES_TOP}, "focus-up"},
+	{super,       XKB_KEY_Down,  binding_focus_tile, {.i = RIVER_WINDOW_V1_EDGES_BOTTOM}, "focus-down"},
+	{super,       XKB_KEY_Left,  binding_focus_tile, {.i = RIVER_WINDOW_V1_EDGES_LEFT}, "focus-left"},
+	{super,       XKB_KEY_Right, binding_focus_tile, {.i = RIVER_WINDOW_V1_EDGES_RIGHT}, "focus-right"},
+	{super|shift, XKB_KEY_Up,    binding_snap, {.i = MAXIMIZE}, "maximize"},
+	{super|shift, XKB_KEY_Down,  binding_snap, {.i = BOTTOM_HALF}, "tile-bottom"},
+	{super|shift, XKB_KEY_Left,  binding_snap, {.i = LEFT_HALF}, "tile-left"},
+	{super|shift, XKB_KEY_Right, binding_snap, {.i = RIGHT_HALF}, "tile-right"},
+	{super,       XKB_KEY_f, binding_toggle_fullscreen,      {0}, "fullscreen"},
+	{super|shift, XKB_KEY_f, binding_toggle_fullscreen,      {0}, "fullscreen"},
+	{super|ctrl,  XKB_KEY_m, binding_toggle_monocle,         {0}, "monocle"},
+	{super|shift, XKB_KEY_m, binding_toggle_fake_fullscreen, {0}, "toggle-fake-fullscreen"},
+	{super,       XKB_KEY_t, binding_toggle_floating,       {0}, "toggle-tile"},
+	{super,       XKB_KEY_space, binding_toggle_floating,   {0}, "toggle-tile"},
 
 	// Bindings for window movement
-	{super,       XKB_KEY_j, binding_focus_next, {0}},
-	{super|shift, XKB_KEY_j, binding_move_next,  {0}},
-	{super,       XKB_KEY_k, binding_focus_prev, {0}},
-	{super|shift, XKB_KEY_k, binding_move_prev,  {0}},
+	{super,       XKB_KEY_j, binding_focus_next, {0}, "focus-next"},
+	{super|shift, XKB_KEY_j, binding_move_next,  {0}, "move-next"},
+	{super,       XKB_KEY_k, binding_focus_prev, {0}, "focus-previous"},
+	{super|shift, XKB_KEY_k, binding_move_prev,  {0}, "move-previous"},
 
 	// Bindings for modifying the tiling layout behavior
-	{super|alt,   XKB_KEY_h, binding_change_split_ratio, {.f = -0.1}},
-	{super|alt,   XKB_KEY_l, binding_change_split_ratio, {.f =  0.1}},
-	{super|alt,   XKB_KEY_i, binding_change_main_depth,  {.i = +1}},
-	{super|alt,   XKB_KEY_d, binding_change_main_depth,  {.i = -1}},
+	{super|alt,   XKB_KEY_h, binding_change_split_ratio, {.f = -0.1}, "shrink-main"},
+	{super|alt,   XKB_KEY_l, binding_change_split_ratio, {.f =  0.1}, "grow-main"},
+	{super|alt,   XKB_KEY_i, binding_change_main_depth,  {.i = +1}, "more-main"},
+	{super|alt,   XKB_KEY_d, binding_change_main_depth,  {.i = -1}, "fewer-main"},
 
 	// Bindings for relative motion between spaces
-	{super,       XKB_KEY_h, binding_activate_prev_busy_space, {0}},
-	{super,       XKB_KEY_l, binding_activate_next_busy_space, {0}},
-	{super|ctrl,   XKB_KEY_h, binding_activate_prev_space,      {0}},
-	{super|ctrl,   XKB_KEY_l, binding_activate_next_space,      {0}},
-	{super,       XKB_KEY_o, binding_activate_next_idle_space, {0}},
-	{super|ctrl,  XKB_KEY_o, binding_activate_prev_idle_space, {0}},
+	{super,       XKB_KEY_h, binding_activate_prev_busy_space, {0}, "previous-used-workspace"},
+	{super,       XKB_KEY_l, binding_activate_next_busy_space, {0}, "next-used-workspace"},
+	{super|ctrl,   XKB_KEY_h, binding_activate_prev_space,      {0}, "previous-workspace"},
+	{super|ctrl,   XKB_KEY_l, binding_activate_next_space,      {0}, "next-workspace"},
+	{super,       XKB_KEY_o, binding_activate_next_idle_space, {0}, "next-empty-workspace"},
+	{super|ctrl,  XKB_KEY_o, binding_activate_prev_idle_space, {0}, "previous-empty-workspace"},
 
 	// Bindings to refer to spaces by number; best used with static_spaces = 9
-	{super,       XKB_KEY_1, binding_activate_space, {.i = 1}},
-	{super|shift, XKB_KEY_1, binding_move_to_space,  {.i = 1}},
-	{super,       XKB_KEY_2, binding_activate_space, {.i = 2}},
-	{super|shift, XKB_KEY_2, binding_move_to_space,  {.i = 2}},
-	{super,       XKB_KEY_3, binding_activate_space, {.i = 3}},
-	{super|shift, XKB_KEY_3, binding_move_to_space,  {.i = 3}},
-	{super,       XKB_KEY_4, binding_activate_space, {.i = 4}},
-	{super|shift, XKB_KEY_4, binding_move_to_space,  {.i = 4}},
-	{super,       XKB_KEY_5, binding_activate_space, {.i = 5}},
-	{super|shift, XKB_KEY_5, binding_move_to_space,  {.i = 5}},
-	{super,       XKB_KEY_6, binding_activate_space, {.i = 6}},
-	{super|shift, XKB_KEY_6, binding_move_to_space,  {.i = 6}},
-	{super,       XKB_KEY_7, binding_activate_space, {.i = 7}},
-	{super|shift, XKB_KEY_7, binding_move_to_space,  {.i = 7}},
-	{super,       XKB_KEY_8, binding_activate_space, {.i = 8}},
-	{super|shift, XKB_KEY_8, binding_move_to_space,  {.i = 8}},
-	{super,       XKB_KEY_9, binding_activate_space, {.i = 9}},
-	{super|shift, XKB_KEY_9, binding_move_to_space,  {.i = 9}},
+	{super,       XKB_KEY_1, binding_activate_space, {.i = 1}, "workspace 1"},
+	{super|shift, XKB_KEY_1, binding_move_to_space,  {.i = 1}, "move-to-workspace 1"},
+	{super,       XKB_KEY_2, binding_activate_space, {.i = 2}, "workspace 2"},
+	{super|shift, XKB_KEY_2, binding_move_to_space,  {.i = 2}, "move-to-workspace 2"},
+	{super,       XKB_KEY_3, binding_activate_space, {.i = 3}, "workspace 3"},
+	{super|shift, XKB_KEY_3, binding_move_to_space,  {.i = 3}, "move-to-workspace 3"},
+	{super,       XKB_KEY_4, binding_activate_space, {.i = 4}, "workspace 4"},
+	{super|shift, XKB_KEY_4, binding_move_to_space,  {.i = 4}, "move-to-workspace 4"},
+	{super,       XKB_KEY_5, binding_activate_space, {.i = 5}, "workspace 5"},
+	{super|shift, XKB_KEY_5, binding_move_to_space,  {.i = 5}, "move-to-workspace 5"},
+	{super,       XKB_KEY_6, binding_activate_space, {.i = 6}, "workspace 6"},
+	{super|shift, XKB_KEY_6, binding_move_to_space,  {.i = 6}, "move-to-workspace 6"},
+	{super,       XKB_KEY_7, binding_activate_space, {.i = 7}, "workspace 7"},
+	{super|shift, XKB_KEY_7, binding_move_to_space,  {.i = 7}, "move-to-workspace 7"},
+	{super,       XKB_KEY_8, binding_activate_space, {.i = 8}, "workspace 8"},
+	{super|shift, XKB_KEY_8, binding_move_to_space,  {.i = 8}, "move-to-workspace 8"},
+	{super,       XKB_KEY_9, binding_activate_space, {.i = 9}, "workspace 9"},
+	{super|shift, XKB_KEY_9, binding_move_to_space,  {.i = 9}, "move-to-workspace 9"},
 
 #define spawn_binding(mod, key, argv)	{mod, key, binding_spawn, {.v = argv}}
 
+	{none,        XKB_KEY_Print, screenshot, {0}, "screenshot"},
+	{shift,       XKB_KEY_Print, screenshot, {.i = 1}, "screenshot-region"},
+	{super|shift, XKB_KEY_s,     screenshot, {.i = 1}, "screenshot-region"},
 	spawn_binding(super, XKB_KEY_Return, spawn_foot),
 	spawn_binding(super, XKB_KEY_d,      spawn_rofi),
 

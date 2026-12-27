@@ -2,7 +2,9 @@
 
 This fork of [river-seat-configurator](https://github.com/riverwm/river-seat-configurator)
 assigns named devices to shared mouse and keyboard seats on River. Run with
-`--list` to print device names without changing assignments.
+`--list` to print device names without changing assignments or input settings. The configurator
+enables tap-to-click on supported libinput devices at startup and on hotplug.
+Run with `--tap-only` to enable tapping once without changing device assignments.
 
 See the [desktop guide](../README.md#pair-devices) for setup and configuration.
 The compiled fallback mapping comes from `../session/seats.conf`.

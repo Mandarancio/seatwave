@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """MPX River desktop, input and display settings."""
 import json
+from pathlib import Path
 import sys
 from copy import deepcopy
 import displays
@@ -292,6 +293,84 @@ class DisplaySettings(Gtk.Box):
         self.status.set_label("Layout saved for login and reconnect.")
 
 
+def config_editor():
+    path = displays.CONFIG / "jrwm.conf"
+    binary = BASE / "jrwm"
+    wm = str(binary) if binary.is_file() else "jrwm"
+    defaults = subprocess.check_output([wm, "--default-config"], text=True)
+    page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+    label = Path("~") / path.relative_to(Path.home()) if path.is_relative_to(Path.home()) else path
+    filename = personalize.text(str(label))
+    filename.set_selectable(True)
+    filename.set_ellipsize(2)
+    filename.add_css_class("hint")
+    page.append(filename)
+    editor = Gtk.TextView(monospace=True, accepts_tab=False, left_margin=12, right_margin=12,
+                          top_margin=12, bottom_margin=12)
+    editor.add_css_class("config-editor")
+    buffer = editor.get_buffer()
+    page.append(Gtk.ScrolledWindow(child=editor, vexpand=True))
+    status = personalize.text("")
+    status.set_wrap(True)
+    status.set_max_width_chars(40)
+    status.add_css_class("hint")
+    page.append(status)
+    original = None
+
+    def read():
+        return path.read_text() if path.exists() else None
+
+    def load():
+        nonlocal original
+        original = read()
+        buffer.set_text(defaults if original is None else original)
+        status.set_label("Save to create this file." if original is None else "Changes apply to all seats.")
+
+    def save():
+        nonlocal original
+        contents = buffer.get_text(*buffer.get_bounds(), True)
+        try:
+            if read() != original:
+                status.set_label("The file changed on disk. Reload before saving.")
+                return
+            check = subprocess.run([wm, "--check-config", "/dev/stdin"], input=contents,
+                                   text=True, capture_output=True)
+            if check.returncode:
+                status.set_label(check.stderr.strip() or "Invalid configuration")
+                return
+            displays.save_file(path, contents)
+            original = contents
+            status.set_label("Configuration saved")
+        except OSError as exc:
+            status.set_label(str(exc))
+
+    def reload_file():
+        try:
+            load()
+        except (OSError, ValueError) as exc:
+            status.set_label(str(exc))
+
+    buffer.connect("changed", lambda *_: status.set_label("Unsaved changes"))
+    load()
+    apply = personalize.action("Save config", save)
+    apply.add_css_class("suggested-action")
+    apply.set_tooltip_text("Save config (Ctrl+S)")
+    page.append(personalize.line(personalize.action("Reload", reload_file),
+                                 personalize.action("Load defaults", lambda: buffer.set_text(defaults)),
+                                 personalize.text(""), apply))
+    keys = Gtk.EventControllerKey()
+
+    def pressed(_, key, code, mods):
+        if key == Gdk.KEY_s and mods & Gdk.ModifierType.CONTROL_MASK:
+            save()
+            return True
+        return False
+
+    page.add_controller(keys)
+    keys.connect("key-pressed", pressed)
+    return page
+
+
 def open_settings(app):
     window = Gtk.ApplicationWindow(application=app, title="MPX Settings")
     header = Gtk.HeaderBar()
@@ -329,6 +408,7 @@ def open_settings(app):
         ("shortcuts", "Shortcuts", "view-grid-symbolic", personalize.Launchers),
         ("seats", "Seats", "input-mouse-symbolic", seat_settings),
         ("displays", "Displays", "video-display-symbolic", lambda: monitors),
+        ("config", "Edit config", "document-edit-symbolic", config_editor),
     ]
     first = None
     target = sys.argv[1].removeprefix("--") if len(sys.argv) > 1 else "desktop"

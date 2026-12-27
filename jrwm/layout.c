@@ -171,19 +171,78 @@ void minimize_window(struct Window *w) {
 	replace_window(w);
 }
 
-void set_snap(struct Window *w, enum Snap snap) {
-	if (w->snap == snap)
-		return;
-	if (w->snap == FREE) {
-		w->restore = w->layout;
-		w->float_requested = false;
-	}
+static void restore_float(struct Window *w) {
+	w->snap = FREE;
 	w->floating = true;
-	w->snap = snap;
-	if (snap == FREE) {
+	w->return_to_tile = false;
+	if (w->restore.width > 0 && w->restore.height > 0)
 		w->layout = w->restore;
-		w->float_requested = !w->layout.width;
+	else
+		float_window(w);
+	w->float_requested = w->layout.width <= 0;
+}
+
+static bool in_tiles(struct Window *w, struct Space *space) {
+	return w->space == space && !w->floating && !w->minimized;
+}
+
+static void join_tiles(struct Window *w, enum Snap side) {
+	if (w->floating && w->snap == FREE)
+		w->restore = w->layout;
+	w->floating = w->float_requested = w->return_to_tile = false;
+	w->tile_weight = 1;
+	w->snap = w->tile_slot = side;
+	if (side != FREE) {
+		// The first column is the main stack. Put a dropped window on
+		// the requested side regardless of creation or focus order.
+		wl_list_remove(&w->link);
+		bool first = side == LEFT_HALF || side == TOP_LEFT || side == TOP_RIGHT;
+		wl_list_insert(first ? &wm.windows : wm.windows.prev, &w->link);
+		w->space->layout = tiled_layout;
+		if (side == LEFT_HALF || side == RIGHT_HALF)
+			w->space->tiled_max_depth = 1;
+		int others = 0;
+		struct Window *other;
+		wl_list_for_each(other, &wm.windows, link) {
+			if (other != w && in_tiles(other, w->space))
+				others++;
+		}
+		if (others < 2)
+			w->space->tiled_splitratio = tiled_splitratio;
+		if (side == BOTTOM_HALF || !others)
+			w->space->bottom_split = 0.5f;
 	}
+}
+
+void toggle_tile(struct Window *w) {
+	w->exit_fullscreen = w->fullscreen || w->fake_fullscreen;
+	if (w->floating)
+		join_tiles(w, FREE);
+	else
+		restore_float(w);
+}
+
+void set_snap(struct Window *w, enum Snap snap) {
+	w->exit_fullscreen = w->fullscreen || w->fake_fullscreen;
+	if (snap != FREE && snap != MAXIMIZE) {
+		join_tiles(w, snap);
+		return;
+	}
+	if (snap == FREE) {
+		if (w->return_to_tile) {
+			w->floating = w->return_to_tile = false;
+			w->snap = FREE;
+		} else if (!w->floating || w->snap != FREE) {
+			restore_float(w);
+		}
+		return;
+	}
+	if (w->floating && w->snap == FREE)
+		w->restore = w->layout;
+	w->return_to_tile = snap == MAXIMIZE && (!w->floating || w->return_to_tile);
+	w->floating = true;
+	w->float_requested = false;
+	w->snap = snap;
 }
 
 // Find a Space for this Seat to focus on
@@ -196,13 +255,18 @@ extern void place_seat(struct Seat *seat) {
 
 // Monocle layout gives a single tiled window the whole bounds
 extern void monocle_layout(struct Space *space, struct Rect bounds) {
-	struct Window *window, *top = space->layout_state;
-	if (space->focused != NULL && space->focused != top && !space->focused->floating) {
-		top = space->focused;
-		space->layout_state = space->focused;
-	}
+	struct Window *window, *top = NULL;
 	wl_list_for_each(window, &wm.windows, link) {
-		if (window->space != space || window->floating || window->minimized)
+		if (!in_tiles(window, space))
+			continue;
+		if (!top || window == space->layout_state || window == space->focused)
+			top = window;
+		if (window == space->focused)
+			break;
+	}
+	space->layout_state = top;
+	wl_list_for_each(window, &wm.windows, link) {
+		if (!in_tiles(window, space))
 			continue;
 		if (window != top) {
 			// HACK: Intentionally invalidate Rect to prevent rendering
@@ -217,50 +281,172 @@ extern void monocle_layout(struct Space *space, struct Rect bounds) {
 	}
 }
 
-// Tiled layout performs tiling somewhat similar to that of dwm
-extern void tiled_layout(struct Space *space, struct Rect bounds) {
-	subtract_border(&bounds, tiled_output_padding);
-	int count = 0, w = 0, rightwidth = bounds.width, stackheight = bounds.height;
-	struct Window *window;
-	wl_list_for_each(window, &wm.windows, link) {
-		if (window->space == space && !window->floating && !window->minimized)
-			count++;
+enum TileGroup { MAIN, STACK, BOTTOM, GROUPS };
+
+// A single snap keeps its preview dimensions until a second tile joins.
+static void size_single_tile(struct Window *w, struct Rect bounds) {
+	struct Space *space = w->space;
+	struct Rect preview = snap_bounds(bounds, w->snap);
+	int x = (int)(bounds.width * space->tiled_splitratio);
+	int y = (int)(bounds.height * space->bottom_split);
+	if (preview.width != bounds.width) {
+		w->tile.x = preview.x == bounds.x ? bounds.x : bounds.x + x;
+		w->tile.width = preview.x == bounds.x ? x : bounds.width - x;
 	}
-	int max_main_depth = space->tiled_max_depth;
-	int cur_main_depth = MIN(count, max_main_depth);
-	wl_list_for_each(window, &wm.windows, link) {
-		if (window->space != space || window->floating || window->minimized)
-			continue;
-		if (window->maximized) {
-			river_window_v1_inform_unmaximized(window->obj);
-			window->maximized = false;
-		}
-		if (count == 1 || w < max_main_depth) {
-			// Left side "main" windows
-			window->layout = bounds;
-			window->layout.height = stackheight / (cur_main_depth - w);
-			if (count > max_main_depth)
-				window->layout.width *= space->tiled_splitratio;
-		} else {
-			// Right side "stacked" windows
-			window->layout.x = bounds.x + bounds.width - rightwidth;
-			window->layout.width = rightwidth;
-			window->layout.height = stackheight / (count - w);
-		}
-
-		window->layout.y = bounds.y + bounds.height - stackheight;
-		stackheight -= window->layout.height + tiled_margin;
-
-		if (w == max_main_depth - 1) { /* last window on "main" stack? */
-			rightwidth -= window->layout.width + tiled_margin;
-			stackheight = bounds.height;
-		}
-
-		window->layout = snap_rect(window->layout, MAXIMIZE, window->csd);
-		w++;
+	if (preview.height != bounds.height) {
+		w->tile.y = preview.y == bounds.y ? bounds.y : bounds.y + y;
+		w->tile.height = preview.y == bounds.y ? y : bounds.height - y;
 	}
 }
 
+static int tile_order(enum Snap slot) {
+	if (slot == TOP_LEFT || slot == TOP_RIGHT)
+		return -1;
+	if (slot == BOTTOM_LEFT || slot == BOTTOM_RIGHT)
+		return 1;
+	return 0;
+}
+
+// Corners pin rows to a column. Ordinary tiles use the remaining main
+// slots, then stack. Bottom snaps share a band below both columns.
+void tiled_layout(struct Space *space, struct Rect bounds) {
+	subtract_border(&bounds, tiled_output_padding);
+	int count = 0, corners = 0, ordinary = 0, left = 0, right = 0;
+	struct Window *w;
+	wl_list_for_each(w, &wm.windows, link) {
+		if (!in_tiles(w, space))
+			continue;
+		count++;
+		switch (w->tile_slot) {
+		case LEFT_HALF: left++; break;
+		case RIGHT_HALF: right++; break;
+		case TOP_LEFT: case BOTTOM_LEFT: corners++; break;
+		case TOP_RIGHT: case BOTTOM_RIGHT: corners++; right++; break;
+		case FREE: ordinary++; break;
+		default: break;
+		}
+	}
+	// Adding a corner splits the existing column, leaving its neighbor
+	// intact. Reserve a partner for the right column if it would be empty.
+	int depth = space->tiled_max_depth;
+	if (corners)
+		depth = MIN(depth - left, ordinary - (right == 0));
+	int rows[GROUPS] = {0};
+	double weights[GROUPS] = {0};
+	wl_list_for_each(w, &wm.windows, link) {
+		if (!in_tiles(w, space))
+			continue;
+		enum Snap slot = w->tile_slot;
+		if (slot == BOTTOM_HALF)
+			w->tile_group = BOTTOM;
+		else if (slot == TOP_LEFT || slot == BOTTOM_LEFT || (corners && slot == LEFT_HALF))
+			w->tile_group = MAIN;
+		else if (slot == TOP_RIGHT || slot == BOTTOM_RIGHT || (corners && slot == RIGHT_HALF))
+			w->tile_group = STACK;
+		else
+			w->tile_group = depth-- > 0 ? MAIN : STACK;
+		if (w->tile_weight <= 0)
+			w->tile_weight = 1;
+		rows[w->tile_group]++;
+		weights[w->tile_group] += w->tile_weight;
+	}
+
+	struct Rect column[GROUPS] = {bounds, bounds, bounds};
+	if (rows[BOTTOM] && (rows[MAIN] || rows[STACK])) {
+		int height = MAX(1, bounds.height - tiled_margin);
+		int split = (int)(height * space->bottom_split + 0.5f);
+		column[MAIN].height = column[STACK].height = split;
+		column[BOTTOM].y += split + tiled_margin;
+		column[BOTTOM].height = height - split;
+	}
+	if (rows[MAIN] && rows[STACK]) {
+		int width = MAX(1, bounds.width - tiled_margin);
+		column[MAIN].width = (int)(width * space->tiled_splitratio + 0.5f);
+		column[STACK].x += column[MAIN].width + tiled_margin;
+		column[STACK].width = width - column[MAIN].width;
+	}
+	// Preserve the corner order even when a new ordinary tile is inserted first.
+	for (int order = corners ? -1 : 0; order <= (corners ? 1 : 0); order++) {
+		wl_list_for_each(w, &wm.windows, link) {
+			if (!in_tiles(w, space) || tile_order(w->tile_slot) != order)
+				continue;
+			if (w->maximized) {
+				river_window_v1_inform_unmaximized(w->obj);
+				w->maximized = false;
+			}
+			int side = w->tile_group;
+			struct Rect *c = &column[side];
+			int pixels = MAX(1, c->height - (rows[side]-1)*tiled_margin);
+			int height = rows[side] == 1 ? pixels : (int)(pixels*w->tile_weight/weights[side] + 0.5);
+			w->tile = (struct Rect){c->x, c->y, c->width, MAX(1, height)};
+			c->y += height + tiled_margin;
+			c->height -= height + tiled_margin;
+			weights[side] -= w->tile_weight;
+			rows[side]--;
+
+			if (count > 1)
+				w->snap = FREE;
+			else if (w->snap != FREE)
+				size_single_tile(w, bounds);
+			w->layout = snap_rect(w->tile, MAXIMIZE, w->csd);
+		}
+	}
+}
+
+static void resize_tiles(struct Seat *s, struct Window *w) {
+	struct Output *o = active_on_output(w->space);
+	if (!o || w->space->layout != tiled_layout)
+		return;
+	struct Rect bounds = o->windowed;
+	subtract_border(&bounds, tiled_output_padding);
+	struct Rect start = s->op_tile;
+	bool left = s->op_edges & RIVER_WINDOW_V1_EDGES_LEFT;
+	bool right = s->op_edges & RIVER_WINDOW_V1_EDGES_RIGHT;
+	if ((left && start.x > bounds.x) ||
+	    (right && start.x + start.width < bounds.x + bounds.width)) {
+		int gap = w->snap == FREE ? tiled_margin : 0;
+		int width = bounds.width - gap;
+		int split = start.x - bounds.x + (left ? -gap : start.width) + s->op_dx;
+		int min = 144 + 2*FRAME;
+		if (width >= 2*min)
+			w->space->tiled_splitratio = (float)MAX(min, MIN(width-min, split)) / width;
+	}
+	bool top = s->op_edges & RIVER_WINDOW_V1_EDGES_TOP;
+	if (!top && !(s->op_edges & RIVER_WINDOW_V1_EDGES_BOTTOM))
+		return;
+	int min = 60 + TITLE + 2*FRAME;
+	if (w->snap != FREE) {
+		int split = start.y - bounds.y + (top ? 0 : start.height);
+		if (split > 0 && split < bounds.height && bounds.height >= 2*min)
+			w->space->bottom_split = (float)MAX(min, MIN(bounds.height-min, split+s->op_dy)) / bounds.height;
+		return;
+	}
+	struct Window *other;
+	wl_list_for_each(other, &wm.windows, link) {
+		if (other == w || !in_tiles(other, w->space))
+			continue;
+		struct Window *a = top ? other : w, *b = top ? w : other;
+		if (a->tile.y + a->tile.height + tiled_margin != b->tile.y)
+			continue;
+		if (a->tile_group != BOTTOM && b->tile_group == BOTTOM) {
+			int height = bounds.height - tiled_margin;
+			int split = start.y + (top ? -tiled_margin : start.height) + s->op_dy - bounds.y;
+			if (height >= 2*min)
+				w->space->bottom_split = (float)MAX(min, MIN(height-min, split)) / height;
+			return;
+		}
+		if (a->tile_group != b->tile_group)
+			continue;
+		int height = a->tile.height + b->tile.height;
+		if (height < 2*min)
+			return;
+		int split = start.y + (top ? -tiled_margin : start.height) + s->op_dy - a->tile.y;
+		double weight = a->tile_weight + b->tile_weight;
+		a->tile_weight = weight * MAX(min, MIN(height-min, split)) / height;
+		b->tile_weight = weight - a->tile_weight;
+		return;
+	}
+}
 
 // Manage sequence/render sequence functions
 
@@ -390,6 +576,7 @@ void start_pointer_op(struct Seat *s, struct Window *w, uint32_t edges) {
 	s->op_start_y = w->layout.y;
 	s->op_start_w = w->layout.width;
 	s->op_start_h = w->layout.height;
+	s->op_tile = w->tile;
 	s->op_edges = edges;
 	s->op_pending = true;
 	s->dragged = false;
@@ -414,8 +601,15 @@ void manage_pointer_op(struct Seat *s) {
 	}
 	int dx = s->op_dx, dy = s->op_dy;
 	if (w && (s->dragged || abs(dx) >= 3 || abs(dy) >= 3)) {
+		if (s->op_edges && !w->floating) {
+			resize_tiles(s, w);
+			s->dragged = true;
+			s->last_title = NULL;
+			goto finish;
+		}
+		bool snapped = !w->floating || w->snap != FREE;
 		w->floating = true;
-		bool snapped = w->snap != FREE;
+		w->return_to_tile = false;
 		w->snap = FREE;
 		w->float_requested = false;
 		if (!s->dragged && !s->op_edges && snapped && w->restore.width > 0) {
@@ -454,6 +648,7 @@ void manage_pointer_op(struct Seat *s) {
 			}
 		}
 	}
+finish:
 	if (s->op_release) {
 		if (s->op_started)
 			river_seat_v1_op_end(s->obj);

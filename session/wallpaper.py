@@ -48,3 +48,34 @@ def background(prefs):
     canvas = Gtk.DrawingArea()
     canvas.set_draw_func(draw, prefs["accent"])
     return canvas
+
+
+def lock_background(prefs, target):
+    """Prepare a dimmed wallpaper so locking never waits on image generation."""
+    from gi.repository import Gdk, GdkPixbuf
+
+    width, height = 1920, 1080
+    surface = cairo.ImageSurface(cairo.FORMAT_RGB24, width, height)
+    cr = cairo.Context(surface)
+    if prefs["wallpaper"] and Path(prefs["wallpaper"]).is_file():
+        mode = prefs["fit"]
+        picture = GdkPixbuf.Pixbuf.new_from_file_at_scale(
+            prefs["wallpaper"], width, height, mode != "fill")
+        w, h = picture.get_width(), picture.get_height()
+        scale = max(width / w, height / h) if mode == "cover" else 1
+        cr.save()
+        cr.translate((width - scale*w)/2, (height - scale*h)/2)
+        cr.scale(scale, scale)
+        Gdk.cairo_set_source_pixbuf(cr, picture, 0, 0)
+        cr.paint()
+        cr.restore()
+    else:
+        cr.save()
+        draw(None, cr, width, height, prefs["accent"])
+        cr.restore()
+    cr.set_source_rgba(0.06, 0.09, 0.14, 0.48)
+    cr.paint()
+    target.parent.mkdir(parents=True, exist_ok=True)
+    temporary = target.with_suffix(".tmp")
+    surface.write_to_png(str(temporary))
+    temporary.replace(target)

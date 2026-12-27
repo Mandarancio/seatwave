@@ -36,17 +36,53 @@ def pins(ids):
                        right=["mpx-settings", "--panel"])
 
 
-def batteries():
-    for path in sorted(Path("/sys/class/power_supply").glob("*")):
-        try:
-            if (path / "type").read_text().strip() != "Battery":
-                continue
-            capacity = int((path / "capacity").read_text())
-            state = (path / "status").read_text().strip()
-        except (OSError, ValueError):
+def supply_value(path, key):
+    try:
+        return (path / key).read_text().strip()
+    except OSError:
+        return ""
+
+
+def batteries(root=Path("/sys/class/power_supply")):
+    supplies = sorted(p for p in root.glob("*") if supply_value(p, "scope") != "Device")
+    plugged = any(supply_value(p, "online") == "1" for p in supplies)
+    for path in supplies:
+        if supply_value(path, "type") != "Battery" or supply_value(path, "present") == "0":
             continue
-        icon = "󰂄" if state == "Charging" else ""[min(4, capacity // 23)]
-        yield dict(text=f"{icon} {capacity}%", width=74, tip=f"{path.name} · {state}")
+        level = supply_value(path, "capacity")
+        if not level.isdigit() or int(level) > 100:
+            continue
+        capacity = int(level)
+        state = supply_value(path, "status")
+        limit = supply_value(path, "charge_control_end_threshold")
+        icon = ""[min(4, (capacity + 12) // 25)]
+        if state == "Charging":
+            icon = "󰂄"
+        elif plugged and state != "Discharging":
+            icon = ""
+            if limit.isdigit() and capacity >= int(limit) and int(limit) < 100:
+                state = f"Plugged in · Charge limit {limit}%"
+            else:
+                state = "Plugged in · " + (state or "On AC power")
+        yield dict(text=f"{icon} {capacity}%", width=68, tip=f"{path.name} · {state} · {capacity}%")
+
+
+def calendar_command(app_id):
+    app = (appearance.app_info(app_id) if app_id else
+           Gio.AppInfo.get_default_for_type("text/calendar", False))
+    if not app and not app_id:
+        app = appearance.app_info("org.gnome.Calendar.desktop")
+    if isinstance(app, appearance.GioUnix.DesktopAppInfo) and app.get_filename():
+        return ["mpx-launch", app.get_filename()]
+    return ["mpx-settings", "--panel"]
+
+
+def clocks(now, command=None):
+    tip = calendar.month(now.year, now.month).rstrip()
+    return {key: [dict(text=now.strftime("%d %b  " + fmt), width=width, tip=tip,
+                       click=command or ["mpx-settings", "--panel"],
+                       right=["mpx-settings", "--panel"])]
+            for key, fmt, width in (("clock", "%H:%M", 116), ("clock12", "%I:%M %p", 138))}
 
 
 def sample(keys):
@@ -65,19 +101,19 @@ def sample(keys):
         volume = re.search(r"\d+%", command("pactl", "get-sink-volume", sink))
         muted = command("pactl", "get-sink-mute", sink).endswith("yes")
         level = volume.group() if volume else ""
-        status["pulseaudio"] = [dict(text="󰖁" if muted else f" {level}", width=66,
-                                      tip="Muted" if muted else f"Volume · {level}" if level else "Volume unavailable",
+        tip = f"Volume · {level}" if level else "Volume unavailable"
+        status["pulseaudio"] = [dict(text="󰖁" if muted else "", width=36,
+                                      tip="Muted" if muted else tip,
                                       click=["pavucontrol"], right=["pactl", "set-sink-mute", sink, "toggle"],
                                       up=["pactl", "set-sink-volume", sink, "+5%"],
                                       down=["pactl", "set-sink-volume", sink, "-5%"])]
-    if "custom/notifications" in keys:
-        count = command("swaync-client", "-c")
-        dnd = command("swaync-client", "-D") == "true"
-        status["custom/notifications"] = [
-            dict(text="" if dnd else "" if count and count != "0" else "",
-                 tip="Do Not Disturb" if dnd else f"Notifications · {count or '0'}",
-                 click=["swaync-client", "-t"], right=["swaync-client", "-d"])]
     return status
+
+
+def bell(count, dnd):
+    return dict(text="" if dnd else "" if count else "",
+                tip="Do Not Disturb" if dnd else f"Notifications · {count}",
+                click=["swaync-client", "-t"], right=["swaync-client", "-d"])
 
 
 def connected(path):
@@ -185,7 +221,7 @@ class Tray:
             values = proxy.call_finish(result).get_child_value(0)
         except GLib.Error:
             return
-        for key in ("IconName", "IconPixmap", "Title", "Status"):
+        for key in ("IconName", "IconPixmap", "Title", "Status", "Menu", "ItemIsMenu"):
             proxy.set_cached_property(key, values.lookup_value(key, None))
         self.changed()
 
@@ -200,12 +236,16 @@ class Tray:
 
             if prop("Status") == "Passive":
                 continue
-            args = ["gdbus", "call", "--session", "--dest", proxy.get_name(), "--object-path",
-                    proxy.get_object_path(), "--method"]
+            menu = prop("Menu")
+            if menu in ("/", "/NO_DBUSMENU"):
+                menu = ""
+            args = ["mpx-tray", proxy.get_name(), proxy.get_object_path(), menu]
+            menu_only = prop("ItemIsMenu") or proxy.get_object_path().startswith("/org/ayatana/")
             yield dict(icon=prop("IconName") or tray_icon(prop("IconPixmap")),
                        tip=prop("Title") or prop("Id") or proxy.get_name(),
-                       click=[*args, ITEM + ".Activate", "0", "0"],
-                       right=[*args, ITEM + ".ContextMenu", "0", "0"])
+                       click=[*args, "menu" if menu and menu_only else "activate"],
+                       right=[*args, "menu"])
+
 
 
 class Panels:
@@ -213,15 +253,48 @@ class Panels:
         display = Path(os.getenv("WAYLAND_DISPLAY", "default")).name
         self.path = Path(GLib.get_user_runtime_dir()) / "mpx-panels" / display / "panels.json"
         self.last = None
-        self.status = {}
+        self.status = {"custom/notifications": [bell(0, False)]}
         self.busy = False
+        self.count = 0
+        self.dnd = False
         try:
             self.tray = Tray(self.tray_changed)
         except GLib.Error:
             self.tray = None
+        # Wait for our themed daemon instead of triggering D-Bus auto-start.
+        Gio.bus_watch_name(Gio.BusType.SESSION, "org.erikreider.swaync.cc",
+                           Gio.BusNameWatcherFlags.NONE, self.watch_bell, None)
         GLib.timeout_add_seconds(1, self.tick)
 
-    def configure(self, layouts, ids):
+    def watch_bell(self, bus, name, owner):
+        for signal in ("Subscribe", "SubscribeV2"):
+            bus.signal_subscribe(owner, name, signal, None, None,
+                                 Gio.DBusSignalFlags.NONE, self.bell_changed)
+        for method in ("NotificationCount", "GetDnd"):
+            bus.call(owner, "/org/erikreider/swaync/cc", name, method, None, None,
+                     Gio.DBusCallFlags.NO_AUTO_START, 1500, None, self.bell_initial, method)
+
+    def bell_initial(self, bus, result, method):
+        try:
+            value, = bus.call_finish(result).unpack()
+        except GLib.Error:
+            return
+        if method == "NotificationCount":
+            self.count = value
+        else:
+            self.dnd = value
+        self.update_bell()
+
+    def bell_changed(self, bus, sender, path, interface, signal, values):
+        self.count, self.dnd = values.unpack()[:2]
+        self.update_bell()
+
+    def update_bell(self):
+        self.status["custom/notifications"] = [bell(self.count, self.dnd)]
+        self.publish()
+
+    def configure(self, layouts, ids, calendar_app=""):
+        self.calendar = calendar_command(calendar_app)
         self.layouts = layouts
         self.keys = {key for layout in layouts.values() for bar in layout["bars"]
                      if bar.get("enabled", True) for side in appearance.SIDES for key in bar[side]}
@@ -232,10 +305,7 @@ class Panels:
     def tick(self):
         now = datetime.now()
         if "clock" in self.keys:
-            for key, fmt in (("clock", "%H:%M"), ("clock12", "%I:%M %p")):
-                self.status[key] = [dict(text=now.strftime("%a, %b %d   " + fmt), width=184,
-                                         tip=calendar.month(now.year, now.month).rstrip(),
-                                         click=["mpx-settings", "--panel"])]
+            self.status.update(clocks(now, self.calendar))
         self.publish()
         if not self.busy and GLib.get_monotonic_time() >= self.next_sample:
             self.busy = True

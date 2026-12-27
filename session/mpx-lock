@@ -1,5 +1,24 @@
 #!/bin/sh
+# Keep authentication and session locking in swaylock, including on idle.
+locker=swaylock
 if command -v swaylock-effects >/dev/null 2>&1; then
-    exec swaylock-effects -f
+    locker=swaylock-effects
 fi
-exec swaylock -f
+
+set -- -f --color 101623 --font "Noto Sans" --indicator-radius 102 --indicator-thickness 5 \
+    --inside-color 161c2af2 --ring-color 3574d4 --text-color eef4ff \
+    --line-uses-inside --separator-color 161c2a --key-hl-color 53e6dc --bs-hl-color ff9cb8 \
+    --inside-ver-color 20293c --ring-ver-color 53e6dc --text-ver-color eef4ff \
+    --inside-wrong-color 20293c --ring-wrong-color cd475e --text-wrong-color eef4ff \
+    --inside-clear-color 20293c --ring-clear-color 8793ab --text-clear-color eef4ff
+display=${WAYLAND_DISPLAY:-default}
+image="$XDG_RUNTIME_DIR/mpx-panels/${display##*/}/lock.png"
+if [ -r "$image" ]; then
+    set -- "$@" --image "$image" --scaling fill
+fi
+# Some distributions ship the effects build under the regular binary name.
+case $("$locker" --help 2>&1) in
+    *--clock*) set -- "$@" --indicator --clock --timestr '%H:%M' --datestr '%a, %d %b' ;;
+    *--indicator-idle-visible*) set -- "$@" --indicator-idle-visible ;;
+esac
+exec "$locker" "$@"

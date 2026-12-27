@@ -15,7 +15,7 @@ LDFLAGS	?= -flto
 LDFLAGS	+= -lwayland-client -lxkbcommon
 
 CONFIG = config-mpx.c
-CFILES	= jrwm.c layout.c geometry.c panels.c catalog.c desktop.c bindings.c $(CONFIG) $(PROTOC)
+CFILES	= jrwm.c layout.c geometry.c panels.c catalog.c desktop.c bindings.c keyconfig.c $(CONFIG) $(PROTOC)
 OFILES	= $(CFILES:.c=.o)
 HFILES	= jrwm.h catalog.h $(PROTOH)
 PROTODIR = ./protocol
@@ -45,6 +45,7 @@ test_catalog: test_catalog.o catalog.o
 
 check: jrwm test_geometry.o test_seats test_catalog
 	$(CC) -o test_geometry test_geometry.o geometry.o
+	./jrwm --default-config | ./jrwm --check-config /dev/stdin
 	./test_geometry
 	./test_seats
 	./test_catalog

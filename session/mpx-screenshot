@@ -1,0 +1,48 @@
+#!/bin/sh
+# Save a private PNG before handing it to the invoking seat's clipboard.
+set -eu
+umask 077
+
+notify() {
+    notify-send -a Screenshot "$1" "$2" 2>/dev/null || :
+}
+
+fail() {
+    printf '%s\n' "$1" >&2
+    notify "Screenshot failed" "$1"
+    exit 1
+}
+
+seat=${2:-}
+case ${1:-full} in
+    full) set -- ;;
+    region)
+        command -v slurp >/dev/null || fail "Install slurp to select a region."
+        geometry=$(slurp -d </dev/null) || exit 0
+        [ -n "$geometry" ] || exit 0
+        set -- -g "$geometry"
+        ;;
+    *) echo "Usage: mpx-screenshot [full|region] [seat]" >&2; exit 2 ;;
+esac
+
+pictures=$(xdg-user-dir PICTURES 2>/dev/null) || pictures=
+[ "$pictures" != "$HOME" ] || pictures=
+dir=${pictures:-"$HOME/Pictures"}/Screenshots
+mkdir -p "$dir" || fail "Cannot create $dir"
+file=$(mktemp "$dir/Screenshot-$(date +%Y-%m-%d-%H%M%S)-XXXXXX.png") ||
+    fail "Cannot create a file in $dir"
+if ! grim "$@" - >"$file" || [ ! -s "$file" ]; then
+    rm -f -- "$file"
+    fail "Could not capture the screen with grim."
+fi
+
+set -- --type image/png
+if [ -n "$seat" ]; then
+    set -- "$@" --seat "$seat"
+fi
+if wl-copy "$@" <"$file"; then
+    notify "Screenshot saved and copied" "$file"
+else
+    notify "Screenshot saved, clipboard unavailable" "$file"
+fi
+printf '%s\n' "$file"
