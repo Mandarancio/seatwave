@@ -1,0 +1,48 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include <glib.h>
+#include "jrwm.h"
+
+// All transitions in one River render sequence share the same clock.
+// Only schedule another manage sequence while something is still moving.
+static int64_t frame_time, deadline;
+
+void animation_frame(void) {
+	frame_time = g_get_monotonic_time();
+	deadline = 0;
+}
+
+double animation_remaining(int64_t elapsed_us) {
+	if (elapsed_us <= 0)
+		return 1;
+	if (elapsed_us >= 160000)
+		return 0;
+	double t = 1 - elapsed_us / 160000.0;
+	return t*t*t;
+}
+
+double animation_step(int64_t *start) {
+	if (!*start)
+		return 0;
+	if (*start < 0)
+		*start = g_get_monotonic_time();
+	double remaining = wm.locked ? 0 : animation_remaining(frame_time - *start);
+	if (remaining > 0)
+		deadline = MAX(frame_time, *start) + 16667;
+	else
+		*start = 0;
+	return remaining;
+}
+
+int animation_timeout(void) {
+	if (!deadline)
+		return -1;
+	int64_t left = deadline - g_get_monotonic_time();
+	return left > 0 ? (int)((left + 999)/1000) : 0;
+}
+
+void animation_tick(void) {
+	if (animation_timeout() == 0) {
+		deadline = 0;
+		river_window_manager_v1_manage_dirty(window_manager_v1);
+	}
+}

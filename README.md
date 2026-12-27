@@ -429,6 +429,16 @@ location is `~/Pictures/Screenshots`. From a terminal, run
 `mpx-screenshot full` or `mpx-screenshot region`. An optional second
 argument selects the clipboard seat, for example `mpx-screenshot full seat-a`.
 
+## Desktop transitions
+
+[Watch the workspace, launcher and restore transitions in slow motion](screenshots/transitions.webp)
+
+Workspace changes slide in from the direction of travel. Opening or restoring
+a window lifts it into place, and the Apps menu, window menu and snap preview
+fade in. These transitions finish in 160 ms. Starting a drag gives the pointer
+immediate control. Restoring from Show desktop also returns keyboard focus to
+each seat’s previous window when it is still available.
+
 ## Mouse controls
 
 | Gesture | Result |

@@ -83,7 +83,7 @@ static void test_workspace_cycle(void) {
 	wl_list_insert(&wm.windows, &visible.link);
 	wl_list_insert(&wm.windows, &hidden.link);
 	wl_list_insert(&wm.windows, &window.link);
-	struct Seat first = {.focused = &a}, second = {.focused = &b, .focused_window = &window};
+	struct Seat first = {.focused = &a, .focused_window = &visible}, second = {.focused = &b, .focused_window = &window};
 	left.active = &a;
 	right.active = &b;
 	wl_list_init(&wm.spaces);
@@ -100,7 +100,7 @@ static void test_workspace_cycle(void) {
 	assert(visible.desktop_hidden && visible.minimized && !window.minimized);
 	assert(apply_gesture(&first, GESTURE_SHOW) && visible.minimized);
 	assert(apply_gesture(&first, GESTURE_RESTORE) && !visible.minimized && hidden.minimized);
-	assert(second.focused_window == &window);
+	assert(first.focused_window == &visible && second.focused_window == &window);
 	assert(apply_gesture(&first, GESTURE_NEXT));
 	assert(left.active == &c && first.focused == &c);
 	assert(right.active == &b && second.focused_window == &window);
@@ -268,7 +268,21 @@ static void test_keyconfig(void) {
 	g_rmdir(dir);
 }
 
+static void test_animation(void) {
+	assert(animation_remaining(0) == 1 && animation_remaining(80000) == 0.125);
+	assert(animation_remaining(160000) == 0 && animation_remaining(200000) == 0);
+	int64_t start = -1;
+	animation_frame();
+	assert(animation_timeout() == -1);
+	assert(animation_step(&start) == 1 && animation_timeout() >= 0);
+	wm.locked = true;
+	animation_frame();
+	assert(animation_step(&start) == 0 && start == 0 && animation_timeout() == -1);
+	wm.locked = false;
+}
+
 int main(void) {
+	test_animation();
 	test_keyconfig();
 	test_panels();
 	test_gestures();

@@ -66,6 +66,14 @@ static void activate_space(struct Seat *seat, struct Space *space) {
 				other->focused_window = NULL;
 			}
 		}
+		struct Space *candidate;
+		wl_list_for_each(candidate, &wm.spaces, link) {
+			if (candidate == tmp || candidate == space) {
+				space->output->workspace_direction = candidate == tmp ? 1 : -1;
+				break;
+			}
+		}
+		space->output->workspace_start = -1;
 		space->output->active = space;
 		collect_space(tmp);
 	}

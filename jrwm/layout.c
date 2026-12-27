@@ -502,6 +502,8 @@ void seat_focus_window(struct Seat *seat, struct Window *window) {
 	if (window == NULL)
 		return;
 	wm.last_seat = seat;
+	if (window->minimized)
+		window->reveal_start = -1;
 	window->minimized = window->desktop_hidden = false;
 	window->raise = true;
 	seat->focused = window->space;
@@ -570,6 +572,9 @@ void start_pointer_op(struct Seat *s, struct Window *w, uint32_t edges) {
 		if (other->op_window == w)
 			return;
 	seat_focus_window(s, w);
+	w->reveal_start = 0;
+	if (w->space->output)
+		w->space->output->workspace_start = 0;
 	s->op_window = w;
 	s->op_dx = s->op_dy = 0;
 	s->op_start_x = w->layout.x;
@@ -729,7 +734,22 @@ extern void render_space(struct Space *space) {
 		window->raise = false;
 		render_frame(window);
 		river_window_v1_show(window->obj);
-		river_node_v1_set_position(window->node,
-				window->layout.x, window->layout.y);
+		// Move the entire node, including decorations, without changing
+		// layout geometry or sending intermediate sizes to clients.
+		int x = window->layout.x, y = window->layout.y;
+		if (window->fullscreen)
+			window->reveal_start = 0;
+		int rise = (int)(18 * animation_step(&window->reveal_start));
+		if (!window->fullscreen && (output->workspace_offset || rise)) {
+			struct Rect b = output->windowed;
+			x += output->workspace_offset;
+			y += rise;
+			river_window_v1_set_clip_box(window->obj, b.x-x, b.y-y, b.width, b.height);
+			window->transition_clipped = true;
+		} else if (window->transition_clipped) {
+			river_window_v1_set_clip_box(window->obj, 0, 0, 0, 0);
+			window->transition_clipped = false;
+		}
+		river_node_v1_set_position(window->node, x, y);
 	}
 }

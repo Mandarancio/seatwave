@@ -91,6 +91,8 @@ struct Output {
 	bool menu_open, confirm_exit;
 	struct Window *menu_window;
 
+	int64_t workspace_start;
+	int workspace_direction, workspace_offset;
 	struct Space *active;   // Non-null
 };
 
@@ -124,6 +126,9 @@ struct Window {
 	bool exit_fullscreen;   // window_v1.inform_not_fullscreen
 	bool enter_fake_fullscreen;
 
+	int64_t reveal_start;
+	bool transition_clipped;
+
 	// Information for the render sequence
 	struct Rect layout;
 
@@ -147,6 +152,7 @@ struct Seat {
 	int x, y;
 	uint32_t last_click;
 	struct Window *last_title;
+	struct Window *desktop_focus; // Focus before Show desktop
 	bool op_release, dragged;
 	bool warp;              // Warp pointer to focused window
 	bool moved;             // The pointer has moved since last manage
@@ -273,6 +279,13 @@ extern void finish_pointer_op(struct Seat *seat);
 extern void render_space(struct Space *);
 
 
+
+// animation.c. Negative timestamps start a transition on its first visible frame.
+void animation_frame(void);
+double animation_remaining(int64_t elapsed_us);
+double animation_step(int64_t *start);
+int animation_timeout(void);
+void animation_tick(void);
 
 // gestures.c
 struct Gesture {

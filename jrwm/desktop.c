@@ -61,6 +61,8 @@ struct Surface {
 	bool maximized, csd;
 	int shadow;
 	bool panel;
+	int64_t fade_start;
+	enum Snap preview_snap;
 	int index;
 	json_object *status, *items[128];
 	struct Button buttons[128];
@@ -107,6 +109,10 @@ static void invalidate_window(struct Surface *s, struct Window *w) {
 }
 
 void desktop_remove_window(struct Window *w) {
+	struct Seat *seat;
+	wl_list_for_each(seat, &wm.seats, link)
+		if (seat->desktop_focus == w)
+			seat->desktop_focus = NULL;
 	for (int i = 0; i < 4; i++)
 		drop(&w->frame[i]);
 	struct Output *o;
@@ -201,6 +207,11 @@ static cairo_t *begin(struct Surface *s, int width, int height, unsigned bg) {
 // Copy the finished frame to an anonymous file. River retains its
 // own fd after pool destruction and releases the buffer asynchronously.
 static void commit(struct Surface *s, cairo_t *cr) {
+	if (s->output && s == s->output->menu && s->fade_start) {
+		cairo_set_operator(cr, CAIRO_OPERATOR_DEST_IN);
+		cairo_set_source_rgba(cr, 0, 0, 0, 1 - 0.8*animation_step(&s->fade_start));
+		cairo_paint(cr);
+	}
 	cairo_surface_t *image = cairo_get_target(cr);
 	cairo_surface_flush(image);
 	int stride = cairo_image_surface_get_stride(image);
@@ -755,6 +766,8 @@ static void render_launcher(struct Output *o, struct Surface *s, struct Rect b) 
 
 static void render_menu(struct Output *o) {
 	struct Surface *s = surface(&o->menu, NULL, o);
+	if (!s->width)
+		s->fade_start = -1;
 	struct Rect b = o->windowed;
 	struct Window *w = o->menu_window;
 	if (!w) {
@@ -933,7 +946,9 @@ static void render_panel(struct Output *o, int index) {
 					break;
 			}
 			snprintf(number, sizeof number, "%d", desktop);
-			button(s, cr, pos, y, w.width, number, SWITCH_SPACE, NULL, 1, 0x284570);
+			int pulse = ABS(o->workspace_offset);
+			unsigned tint = 0x284570 + (pulse/2 << 16) + (pulse << 8) + pulse*2;
+			button(s, cr, pos, y, w.width, number, SWITCH_SPACE, NULL, 1, tint);
 			continue;
 		}
 		button(s, cr, pos, y, w.width, w.text, w.action, NULL, 0,
@@ -1037,11 +1052,15 @@ void desktop_render(void) {
 		struct Rect r = snap_rect(o->windowed, snap, false);
 		river_node_v1_set_position(s->node, r.x, r.y - TITLE);
 		river_node_v1_place_top(s->node);
-		if (s->width == r.width && s->height == r.height + TITLE)
+		if (s->preview_snap != snap) {
+			s->preview_snap = snap;
+			s->fade_start = -1;
+		}
+		if (!s->fade_start && s->width == r.width && s->height == r.height + TITLE)
 			continue;
 		cairo_t *cr = begin(s, r.width, r.height + TITLE, seat_rgb(seat));
 		cairo_set_operator(cr, CAIRO_OPERATOR_DEST_IN);
-		cairo_set_source_rgba(cr, 0, 0, 0, 0.27);
+		cairo_set_source_rgba(cr, 0, 0, 0, 0.27 - 0.19*animation_step(&s->fade_start));
 		cairo_paint(cr);
 		commit(s, cr);
 	}
@@ -1057,12 +1076,25 @@ static bool has_visible_windows(struct Output *o) {
 }
 
 void set_desktop_visible(struct Output *o, bool visible) {
+	struct Seat *seat;
+	wl_list_for_each(seat, &wm.seats, link) {
+		if (seat->focused != o->active)
+			continue;
+		if (visible && seat_window(seat))
+			seat->desktop_focus = seat_window(seat);
+		if (!visible && seat->desktop_focus && seat->desktop_focus->space == o->active) {
+			if (!seat_window(seat) && seat->desktop_focus->desktop_hidden)
+				seat->focused_window = o->active->focused = seat->desktop_focus;
+			seat->desktop_focus = NULL;
+		}
+	}
 	struct Window *w;
 	wl_list_for_each(w, &wm.windows, link) {
 		if (w->space != o->active)
 			continue;
 		if (!visible && w->desktop_hidden) {
 			w->minimized = w->desktop_hidden = false;
+			w->reveal_start = -1;
 		} else if (visible && !w->minimized) {
 			w->desktop_hidden = true;
 			minimize_window(w);

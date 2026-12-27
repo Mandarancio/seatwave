@@ -541,6 +541,7 @@ static void wm_handle_window(void *data, struct river_window_manager_v1 *obj, st
 	window->obj = river_window;
 	window->node = river_window_v1_get_node(window->obj);
 	window->set_capabilities = true;
+	window->reveal_start = -1;
 
 	place_window(window);
 	river_window_v1_add_listener(window->obj, &river_window_listener, window);
@@ -583,6 +584,10 @@ static void wm_handle_manage_start(void *data, struct river_window_manager_v1 *o
 }
 
 static void wm_handle_render_start(void *data, struct river_window_manager_v1 *window_manager_v1) {
+	animation_frame();
+	struct Output *o;
+	wl_list_for_each(o, &wm.outputs, link)
+		o->workspace_offset = o->workspace_direction * (int)(48 * animation_step(&o->workspace_start));
 	struct Window *window;
 	wl_list_for_each(window, &wm.windows, link)
 		river_window_v1_hide(window->obj);
@@ -728,11 +733,12 @@ int main(int argc, char **argv) {
 				return 1;
 			fds[0].events |= POLLOUT;
 		}
-		if (poll(fds, sizeof fds / sizeof *fds, -1) < 0) {
+		if (poll(fds, sizeof fds / sizeof *fds, animation_timeout()) < 0) {
 			if (errno == EINTR)
 				continue;
 			return 1;
 		}
+		animation_tick();
 		if (fds[3].revents & POLLIN)
 			dispatch_gestures();
 		if (fds[2].revents & POLLIN)

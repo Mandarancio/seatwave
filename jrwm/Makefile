@@ -15,7 +15,7 @@ LDFLAGS	?= -flto
 LDFLAGS	+= -lwayland-client -lxkbcommon
 
 CONFIG = config-mpx.c
-CFILES	= jrwm.c layout.c geometry.c panels.c catalog.c desktop.c bindings.c gestures.c keyconfig.c $(CONFIG) $(PROTOC)
+CFILES	= jrwm.c layout.c animation.c geometry.c panels.c catalog.c desktop.c bindings.c gestures.c keyconfig.c $(CONFIG) $(PROTOC)
 OFILES	= $(CFILES:.c=.o)
 HFILES	= jrwm.h catalog.h $(PROTOH)
 PROTODIR = ./protocol
