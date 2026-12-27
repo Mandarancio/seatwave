@@ -5,7 +5,184 @@ It provides a stacking desktop with independent keyboard focus
 for up to six named mouse and keyboard pairs. Everyone shares the same applications,
 files, workspace layout and session lock. Use it with trusted participants.
 
+[Arch Linux](#arch-linux) · [Fedora](#fedora) · [Build and launch](#build-and-launch) · [X11 apps](#run-x11-apps) · [Seats](#pair-devices) · [Displays](#arrange-displays)
+
 ![Seat 1 focused on GTK4 Settings and seat 2 focused on a terminal, tiled side by side.](two-seats.png)
+
+## Install and start
+
+Use **River 0.5.x** with the separate MPX window manager. River Classic
+0.3.x cannot run MPX. The compositor must expose `river_window_manager_v1`
+version 4 or later, `river_layer_shell_v1`, `river_xkb_bindings_v1` and
+`river_input_manager_v1`. The screenshots come from a nested River 0.5.2
+session on Arch Linux. The Fedora package list was checked against Fedora's
+index, but the session has not been tested on Fedora.
+
+Choose your distribution below. These instructions assume a working graphics
+stack and a normal user account. Keep your existing desktop available for
+the first test. The commands include Foot as a native Wayland terminal
+and Thunar for desktop folders. You can keep another default file manager.
+
+### Arch Linux
+
+Check which compositor owns the command if you already have River installed.
+
+```sh
+pacman -Q river river-classic
+```
+
+A missing package is expected. Arch's [river](https://archlinux.org/packages/extra/x86_64/river/)
+conflicts with [river-classic](https://archlinux.org/packages/extra/x86_64/river-classic/).
+Review Pacman's proposed changes before accepting a replacement. If you need
+to keep Classic, use a separate compatible River build with `RIVER_BIN` below
+and omit `river` from the package command.
+
+```sh
+sudo pacman -Syu --needed base-devel git rust pkgconf wayland libxkbcommon \
+  json-c gtk3 glib2 cairo pango river dbus python python-gobject python-cairo \
+  gtk4 gtk4-layer-shell adwaita-cursors papirus-icon-theme ttf-nerd-fonts-symbols \
+  waybar swaync swayidle swaylock wlr-randr libnotify xdg-utils thunar gvfs \
+  nm-connection-editor pavucontrol libpulse foot
+```
+
+If you already use rustup with a recent stable toolchain, omit `rust` to
+keep that toolchain. Continue to [Build and launch](#build-and-launch).
+
+### Fedora
+
+Use a DNF-based Fedora installation such as Fedora 44 or 45. Check the
+[River package](https://packages.fedoraproject.org/pkgs/river/river/)
+for your release. If DNF only offers an older version, update the repositories
+or omit `river` from the DNF command and select a separate 0.5.x build with
+`RIVER_BIN`. Fedora names the notification package
+[SwayNotificationCenter](https://packages.fedoraproject.org/pkgs/SwayNotificationCenter/SwayNotificationCenter/)
+and the layer-shell bindings ship with
+[gtk4-layer-shell](https://packages.fedoraproject.org/pkgs/gtk4-layer-shell/gtk4-layer-shell/).
+
+```sh
+dnf --refresh info river
+sudo dnf install git gcc make pkgconf-pkg-config rust cargo wayland-devel \
+  libxkbcommon-devel json-c-devel gtk3-devel glib2-devel cairo-devel pango-devel \
+  river dbus-daemon python3 python3-gobject python3-cairo gtk4 gtk4-layer-shell \
+  adwaita-cursor-theme papirus-icon-theme cascadia-code-nf-fonts waybar \
+  SwayNotificationCenter swayidle swaylock wlr-randr libnotify xdg-utils \
+  Thunar gvfs nm-connection-editor pavucontrol pulseaudio-utils foot
+```
+
+### Build and launch
+
+1. Open a terminal in the extracted or cloned `mpx-river` directory, beside
+   `install.sh`. Use the system Python outside a virtual environment. Check
+   the compositor and build tools.
+
+   ```sh
+   river -version
+   cargo --version
+   pkg-config --modversion wayland-client xkbcommon json-c gtk+-3.0 pangocairo gio-unix-2.0
+   ```
+
+2. Run the tests and install as your regular user. The first Cargo build
+   needs access to the dependencies in `river-seat-config/Cargo.lock`.
+
+   ```sh
+   make check
+   make install
+   ```
+
+   The installer writes `~/.local/lib/mpx-river/`, `~/.local/bin/mpx-river`
+   and six cursor themes under `~/.local/share/icons/`. It creates
+   `~/.config/river/seats.conf` only if absent and keeps your River init.
+   Re-run both commands after updating the source.
+
+3. Save your work, log out of the graphical session and switch to a text
+   console, for example with **Ctrl+Alt+F3**. Log in locally and run the
+   launcher as the same user. Starting plain `river` uses its own init.
+
+   ```sh
+   ~/.local/bin/mpx-river
+   ```
+
+   If the console has no user D-Bus session, use
+   `dbus-run-session -- ~/.local/bin/mpx-river`. To select a separate
+   compositor, check its version and launch with
+   `RIVER_BIN=/path/to/river ~/.local/bin/mpx-river`.
+
+4. Look for an **Apps** button and a gear icon. Open **Apps → Foot** and
+   **Settings → Seats**. Pair your devices, then log out and start MPX
+   again to apply the assignments. **Apps → Log out → End session?**
+   ends the shared session for everyone.
+
+The optional **Super+Return** and **Super+D** bindings launch Ghostty and
+Fuzzel. Use the Apps menu if those programs are absent.
+
+## Run X11 apps
+
+River runs legacy X11 programs through [Xwayland](https://man.archlinux.org/man/Xwayland.1).
+Install the server and XTerm for a quick test. If River is running, log out
+and restart MPX after installing the server.
+
+**Arch Linux** uses [xorg-xwayland](https://archlinux.org/packages/extra/x86_64/xorg-xwayland/).
+
+```sh
+sudo pacman -S --needed xorg-xwayland xterm
+```
+
+**Fedora** uses [xorg-x11-server-Xwayland](https://packages.fedoraproject.org/pkgs/xorg-x11-server-Xwayland/xorg-x11-server-Xwayland/).
+
+```sh
+sudo dnf install xorg-x11-server-Xwayland xterm
+```
+
+Open **Apps → Foot** inside MPX and run the following checks there. If
+you launched with a custom `RIVER_BIN`, check that same binary.
+
+```sh
+"${RIVER_BIN:-river}" -version
+command -v Xwayland
+printf 'Wayland=%s  X11=%s\n' "$WAYLAND_DISPLAY" "$DISPLAY"
+xterm
+```
+
+If your build lacks Xwayland support, installing the server alone cannot
+enable it. Select a River build with Xwayland compiled in before testing.
+
+On River 0.5.2, look for `+xwayland` in the version output and a nonempty
+`DISPLAY`. Type in XTerm to confirm keyboard input. Other X11 apps launch
+normally through **Apps** or their executable. Let River assign the display
+number. Hard-coding `:0` can send windows to another X server.
+
+![XTerm receiving keyboard input through Xwayland on River](x11.png)
+
+For an app with both backends, try one of these per-process overrides,
+replacing the example command with the installed executable. The app must
+include the relevant [GTK X11 backend](https://docs.gtk.org/gtk3/x11.html)
+or [Qt xcb plugin](https://doc.qt.io/qt-6/qpa.html).
+
+```sh
+GDK_BACKEND=x11 your-gtk-app
+QT_QPA_PLATFORM=xcb your-qt-app
+```
+
+Keep these overrides local to the application. The MPX shell needs Wayland.
+For simultaneous input, test each program with both seats. The XTerm check
+verified one keyboard. Independent focus and numbered cursors in X11 apps
+can vary. Prefer native Wayland clients for shared work.
+
+If XTerm reports **Can't open display**, confirm you ran it inside MPX and
+that the selected River build supports Xwayland. The installed launcher
+uses River's default behavior. Remove [`-no-xwayland`](https://man.archlinux.org/man/extra/river/river.1.en)
+from any custom preview wrapper and restart the session.
+
+## Troubleshooting
+
+| Symptom | Check |
+| --- | --- |
+| Missing desktop or unsupported protocol | Check the selected compositor with `"${RIVER_BIN:-river}" -version` and read the startup output on the console. Use the MPX launcher. |
+| Missing GTK or Cairo imports | Run `python3 -c 'import gi, cairo'` with the distribution Python. Check the install commands for PyGObject, GTK 4.12+ and gtk4-layer-shell. |
+| Missing panel glyphs | Install the Nerd Font package for your distribution and restart the session. |
+| No display controls | Run `wlr-randr --json` inside MPX. The display editor needs JSON output. |
+| Missing notifications | Run only one notification daemon. MPX starts `swaync` itself. |
+| Input remains on seat D | Compare exact device names with [Pair devices](#pair-devices) and check `~/.cache/river-seat-config.log`. |
 
 ## Find and open apps
 
@@ -52,34 +229,6 @@ Preferences live in `~/.config/river/desktop.json` (or under `$XDG_CONFIG_HOME`)
 Image files stay in their original location. If a wallpaper disappears, the
 desktop uses the last selected preset.
 
-## Install and start
-
-Use a River build exposing `river_window_manager_v1` version 4 or later,
-`river_layer_shell_v1`, `river_xkb_bindings_v1` and `river_input_manager_v1`.
-The desktop was tested with River 0.5.2. River 0.3.x cannot run this WM.
-
-- Build with a C compiler, Make, pkg-config, wayland-scanner, Wayland client,
-  xkbcommon, json-c, GTK 3, Cairo, Pango and GLib/GIO development files, and Rust with Cargo.
-- Install Python 3, PyGObject with Cairo support, GTK 4.12+, gtk4-layer-shell
-  with introspection bindings, an Xcursor theme such as Adwaita, Waybar with
-  image support, SwayNotificationCenter (swaync), swayidle and swaylock or
-  swaylock-effects. Use a single notification daemon. Install JetBrainsMono Nerd Font or Symbols Nerd Font for the status icons.
-  Papirus icons are recommended.
-- For display setup install wlr-randr with JSON support. For panel actions
-  install xdg-utils, a default file manager,
-  nm-connection-editor, pavucontrol and pactl. The optional Super+Return and
-  Super+D shortcuts use Ghostty and Fuzzel.
-
-From the repository root, run `./install.sh` as your normal user. This
-builds and tests jrwm, installs the session under `~/.local/lib/mpx-river/`,
-generates cursor themes and adds `~/.local/bin/mpx-river`. It preserves your
-existing River init and seat mapping. Re-run after changing the build or cursor theme.
-
-Start `~/.local/bin/mpx-river` from a TTY with a user D-Bus session. To select a
-different River build, run `RIVER_BIN=/path/to/river ~/.local/bin/mpx-river`.
-Set `MPX_WALLPAPER` for the initial image before saving preferences. To leave,
-click **Apps → Log out → End session?**. This closes the session for everyone.
-
 ## Pair devices
 
 Open **Settings → Seats**. Give each mouse and its keyboard the same
@@ -87,6 +236,8 @@ number, save, then log out and back in. Unmapped devices stay on River's
 default seat, marked **D**. The configurator matches exact device names.
 Identically named devices share a mapping. Unplugging a mouse leaves its
 keyboard assigned.
+
+![Seats settings showing a virtual keyboard and pointer assigned to seat 1](seats.png)
 
 For manual setup, run `~/.local/lib/mpx-river/river-seat-config --list` inside
 River. Edit `~/.config/river/seats.conf` (or use `$XDG_CONFIG_HOME/river/`).
@@ -115,6 +266,8 @@ Select a connector in the list or click its rectangle. Set resolution, refresh,
 rotation and scale, then drag the displays into position. **Row**, **Column** and
 **Grid** arrange them automatically. Horizontal and vertical offsets use logical
 pixels. Click **Refresh** after plugging in a monitor.
+
+![Displays settings showing two virtual outputs arranged side by side](displays.png)
 
 **Try layout** checks for overlaps, keeps at least one display active and asks
 River to test the changes. Choose **Keep and save** within 15 seconds or the
