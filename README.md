@@ -7,7 +7,7 @@ files, workspace layout and session lock. Use it with trusted participants.
 
 [Arch Linux](#arch-linux) · [Fedora](#fedora) · [Build and launch](#build-and-launch) · [X11 apps](#run-x11-apps) · [Panels](#configure-panels) · [Seats](#pair-devices) · [Displays](#arrange-displays)
 
-![Seats 1 and 2 focused on Settings and Foot side by side, with matching badges on the shared bottom panel](two-seats.png)
+![Seats 1 and 2 focused on Settings and Foot side by side, with matching badges on the shared bottom panel](screenshots/two-seats.png)
 
 ## Install and start
 
@@ -151,7 +151,7 @@ On River 0.5.2, look for `+xwayland` in the version output and a nonempty
 normally through **Apps** or their executable. Let River assign the display
 number. Hard-coding `:0` can send windows to another X server.
 
-![XTerm receiving keyboard input through Xwayland on River](x11.png)
+![XTerm receiving keyboard input through Xwayland on River](screenshots/x11.png)
 
 For an app with both backends, try one of these per-process overrides,
 replacing the example command with the installed executable. The app must
@@ -194,7 +194,7 @@ or use the arrow keys and **Enter**. **Backspace** removes a character and
 **Esc** closes the launcher. The badge in the search bar identifies the seat
 whose keyboard controls it. Click the field with another pointer to take over.
 
-![The Apps menu with Internet selected and seat 1 ready to search](launcher.png)
+![The Apps menu with Internet selected and seat 1 ready to search](screenshots/launcher.png)
 
 ## Personalize the desktop
 
@@ -204,7 +204,7 @@ or a local image. **Fill screen** crops the image, **Fit image** keeps the
 whole picture visible and **Stretch** fills the screen without cropping.
 Toggle desktop icons here, then click **Apply wallpaper**.
 
-![Wallpaper settings with the Iris preset selected and the single bottom panel](desktop.png)
+![Wallpaper settings with the Iris preset selected and the single bottom panel](screenshots/desktop.png)
 
 Open **Shortcuts** and search for an application. Check **Panel** to pin it
 or **Desktop** to add a shortcut. Use the arrows to reorder pinned apps,
@@ -212,7 +212,7 @@ then click **Save shortcuts**. Every **Pinned apps** widget uses this list.
 Home, Trash, Settings and files in the XDG Desktop folder appear automatically
 when desktop icons are visible.
 
-![Shortcuts settings with three pinned apps and Firefox also on the desktop](shortcuts.png)
+![Shortcuts settings with three pinned apps and Firefox also on the desktop](screenshots/shortcuts.png)
 
 Preferences live in `~/.config/river/desktop.json` or
 `$XDG_CONFIG_HOME/river/desktop.json`. Wallpaper images stay in their
@@ -224,7 +224,7 @@ selected preset.
 Each display starts with **one bottom panel**. Right-click the gear or open
 **Settings → Panels**. Every panel offers the same widgets and controls.
 
-![Panel 1 at the bottom with applications, pinned apps and running windows on the left and the clock at the far right](panels.png)
+![Panel 1 at the bottom with applications, pinned apps and running windows on the left and the clock at the far right](screenshots/panels.png)
 
 | Default position | Widgets |
 | --- | --- |
@@ -252,7 +252,7 @@ use this layout.
    clock format and whether running windows show titles. Click **Apply panels**
    to save all edited layouts and see the result immediately.
 
-![Panel 2 selected with shortcuts and status widgets at the top and window controls at the bottom](two-panels.png)
+![Panel 2 selected with shortcuts and status widgets at the top and window controls at the bottom](screenshots/two-panels.png)
 
 You can repeat a widget on several panels. Panels on the same edge stack
 from the screen edge inward in numbered order. The arrows beside **+ Add
@@ -280,7 +280,7 @@ default seat, marked **D**. The configurator matches exact device names.
 Identically named devices share a mapping. Unplugging a mouse leaves its
 keyboard assigned.
 
-![Seats settings with the nested X11 keyboard and pointer assigned to seat 1 and an offline keyboard assigned to seat 2](seats.png)
+![Seats settings with the nested X11 keyboard and pointer assigned to seat 1 and an offline keyboard assigned to seat 2](screenshots/seats.png)
 
 For manual setup, run `~/.local/lib/mpx-river/river-seat-config --list` inside
 River. Edit `~/.config/river/seats.conf` (or use `$XDG_CONFIG_HOME/river/`).
@@ -311,7 +311,7 @@ rotation and scale, then drag the displays into position. **Row**, **Column** an
 **Grid** arrange them automatically. Horizontal and vertical offsets use logical
 pixels. Click **Refresh** after plugging in a monitor.
 
-![Displays settings showing two virtual outputs arranged side by side](displays.png)
+![Displays settings showing two virtual outputs arranged side by side](screenshots/displays.png)
 
 **Try layout** checks for overlaps, keeps at least one display active and asks
 River to test the changes. Choose **Keep and save** within 15 seconds or the
