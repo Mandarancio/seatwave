@@ -1,29 +1,18 @@
-#!/home/tcrb15/.local/share/mpx-wayland/venv/bin/python
+#!/usr/bin/env python3
 """Generate per-seat Xcursor themes: mpx-seat-1, mpx-seat-2, ...
 
-Every cursor shape of the base theme keeps its original pixels and
-hotspot; a seat badge (white ring + seat-coloured disc) is drawn
-fully OUTSIDE the original frame at its bottom-right, on a canvas
-grown by a fixed pad in both dimensions.
-
-CRITICAL: the original pixels must be copied ROW BY ROW. A flat
-`canvas[:w*h*4] = px` copy wraps each row into the next whenever the
-canvas is wider than the original -- that row wrap was the real
-source of the diagonal "tearing" seen earlier (not frame geometry).
-Per-row copies keep the tight width*height*4 layout wlroots expects.
-
-Notes:
-- "default" is always written from the badged left_ptr, because
-  River's default cursor image is the name "default".
-- Files are written atomically (temp + rename).
+The numbered disc hugs the visible cursor silhouette. Preserve each
+frame's hotspot, original pixels and animation timing. Write atomically.
 """
 import configparser, math, struct, sys
 from pathlib import Path
 
-SEATS = ["e5484d", "46a758", "3ca4ff", "f5a325", "c084fc", "f59e0b"]
+SEATS = ["e5484d", "46a758", "3ca4ff", "f5a325", "c084fc", "20c7c7"]
 HOME = Path.home()
-BADGE_RAD = 6.0
-BADGE_OFFSET = 6.0
+BADGE_RAD = 8
+# Five rows of three bits, scaled 2x so the number remains legible at 24px.
+DIGITS = [(2, 6, 2, 2, 7), (7, 1, 7, 4, 7), (7, 1, 7, 1, 7),
+          (5, 5, 7, 1, 1), (7, 4, 7, 1, 7), (7, 4, 7, 5, 7)]
 
 
 def theme_dirs():
@@ -62,43 +51,59 @@ def parse(data):
     return frames
 
 
-def add_badge(frames, rgb):
-    """Draw a seat-colour badge on a canvas grown by a fixed pad,
-    placed fully outside the original frame at its bottom-right.
-    Original pixels are copied row by row (a flat copy would wrap
-    rows on the wider canvas -- the real tearing bug). Hotspots and
-    all cursor pixels are preserved exactly."""
+def badge_center(w, h, xhot, yhot, px):
+    """Touch the lower right silhouette without covering any nonzero alpha."""
+    rad = BADGE_RAD
+    alpha = px[3::4]
+    # The rightmost visible pixel in each row constrains the circle centre.
+    # Aim just below the hotspot, near the tail of an arrow or the middle
+    # of a vertical text cursor. Ignore transparent theme padding.
+    rows = [(y, len(alpha[y*w:(y+1)*w].rstrip(b"\0")) - 1) for y in range(h)]
+    visible = [(y, x) for y, x in rows if x >= 0]
+    bottom = visible[-1][0] if visible else yhot
+    cy = max(rad, (yhot + 2 * bottom) // 3 + rad // 2)
+    cx = max(rad, xhot + rad)
+    for y, x in visible:
+        if abs(y - cy) < rad:
+            cx = max(cx, x + math.ceil(math.sqrt(rad*rad - (y-cy)**2)))
+    return cx, cy
+
+
+def add_badge(frames, rgb, number):
+    """Extend only the rows and columns required to fit the badge."""
     r, g, b = (int(rgb[i:i + 2], 16) for i in (0, 2, 4))
     out = []
     for nominal, w, h, xhot, yhot, delay, px in frames:
-        # pad leaves the badge fully inside the canvas with a margin
         rad = BADGE_RAD
-        pad = int(math.ceil(rad * 2.0 + 4.0))
-        bw, bh = w + pad, h + pad
-        # badge centre: diagonal of the original frame corner, inside
-        # the pad region -> guaranteed clear of every cursor pixel
-        cx, cy = w + pad / 2.0, h + pad / 2.0
+        cx, cy = badge_center(w, h, xhot, yhot, px)
+        bw, bh = max(w, cx + rad + 1), max(h, cy + rad + 1)
         canvas = bytearray(bw * bh * 4)          # zero alpha
         for y in range(h):                       # row-by-row copy
             canvas[y * bw * 4:(y * bw + w) * 4] = px[y * w * 4:(y + 1) * w * 4]
-        for y in range(bh):
-            for x in range(bw):
+        for y in range(cy - rad, cy + rad + 1):
+            for x in range(cx - rad, cx + rad + 1):
                 i = (y * bw + x) * 4
                 if canvas[i + 3] > 0:
                     continue                      # never cover the cursor
                 d = math.hypot(x - cx, y - cy)
                 if d > rad:
                     continue
-                core = rad - 3.0                  # colour disc radius
+                core = rad - 1.6                  # colour disc radius
                 if d <= core:
                     cr, cg, cb, ca = r, g, b, 255
-                elif d <= rad - 1.5:
+                elif d <= rad - 0.8:
                     cr, cg, cb, ca = 255, 255, 255, 255   # white ring
                 else:
-                    ca = int(255 * max(0.0, (rad - d) / 1.5))
+                    ca = int(255 * max(0.0, (rad - d) / 0.8))
                     cr, cg, cb = 255, 255, 255
                 canvas[i:i + 4] = bytes((cb * ca // 255, cg * ca // 255,
                                          cr * ca // 255, ca))
+        for row, bits in enumerate(DIGITS[number - 1]):
+            for col in range(3):
+                if bits & (4 >> col):
+                    for dy in range(2):
+                        pos = 4 * ((int(cy)-5+2*row+dy)*bw + int(cx)-3+2*col)
+                        canvas[pos:pos+8] = bytes((28, 17, 7, 255)) * 2
         out.append((nominal, bw, bh, xhot, yhot, delay, bytes(canvas)))
     return out
 
@@ -148,7 +153,7 @@ def main():
                 frames = parse(p.read_bytes())
             except AssertionError:
                 continue                      # not an Xcursor image
-            badged = add_badge(frames, rgb)
+            badged = add_badge(frames, rgb, i)
             write_xcursor(badged, d / "cursors" / name)
             cache[name] = badged
         # River's default image is the name "default"; make sure it
@@ -156,8 +161,9 @@ def main():
         if "default" in cache:
             write_xcursor(cache["default"], d / "cursors" / "default")
         else:
-            write_xcursor(arrow, d / "cursors" / "default")
+            write_xcursor(add_badge(arrow, rgb, i), d / "cursors" / "default")
         print("wrote", d, f"({len(names)} names)")
 
 
-main()
+if __name__ == "__main__":
+    main()

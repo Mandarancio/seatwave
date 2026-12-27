@@ -14,10 +14,10 @@ CFLAGS	+= -I. -I$(PROTODIR)
 LDFLAGS	?= -flto
 LDFLAGS	+= -lwayland-client -lxkbcommon
 
-CONFIG	= config.c
-CFILES	= jrwm.c layout.c bindings.c $(CONFIG) $(PROTOC)
+CONFIG = config-mpx.c
+CFILES	= jrwm.c layout.c geometry.c panels.c catalog.c desktop.c bindings.c $(CONFIG) $(PROTOC)
 OFILES	= $(CFILES:.c=.o)
-HFILES	= jrwm.h $(PROTOH)
+HFILES	= jrwm.h catalog.h $(PROTOH)
 PROTODIR = ./protocol
 
 
@@ -31,11 +31,28 @@ PROTOH	= $(PROTOS:.xml=.h)
 # Manual targets that you would actually want to call.
 
 jrwm	: $(OFILES)
-	$(CC) -o jrwm $(CFLAGS) $(OFILES) $(LDFLAGS)
+	$(CC) -o jrwm $(CFLAGS) $(OFILES) $(LDFLAGS) $(shell pkg-config --libs pangocairo gio-unix-2.0 gtk+-3.0 json-c)
 $(OFILES)	: $(HFILES)
 
+test_wm.o: jrwm.c $(HFILES)
+	$(CC) $(CFLAGS) -Dmain=jrwm_main -c jrwm.c -o $@
+
+test_seats: test_seats.o test_wm.o $(filter-out jrwm.o,$(OFILES))
+	$(CC) -o $@ $^ $(LDFLAGS) $(shell pkg-config --libs pangocairo gio-unix-2.0 gtk+-3.0 json-c)
+
+test_catalog: test_catalog.o catalog.o
+	$(CC) -o $@ $^ $(shell pkg-config --libs gio-unix-2.0)
+
+check: jrwm test_geometry.o test_seats test_catalog
+	$(CC) -o test_geometry test_geometry.o geometry.o
+	./test_geometry
+	./test_seats
+	./test_catalog
+
+test_catalog.o test_seats.o test_geometry.o: $(HFILES)
+
 clean	:
-	rm -f jrwm $(PROTOC) $(OFILES) $(PROTOH)
+	rm -f jrwm test_catalog test_catalog.o test_wm.o test_seats test_seats.o test_geometry test_geometry.o $(PROTOC) $(OFILES) $(PROTOH)
 
 install	: jrwm
 	$(MKDIR_P) $(BINDIR)
@@ -44,7 +61,7 @@ install	: jrwm
 	cp doc/jrwm.1 $(MANDIR)/man1
 	chmod 644 $(MANDIR)/man1/jrwm.1
 
-.PHONY	: clean
+.PHONY: check clean install
 
 
 # XML file conversion.
@@ -52,7 +69,7 @@ install	: jrwm
 .SUFFIXES: .xml .c .h
 
 .c.o:
-	$(CC) -c $< -o $@ $(CFLAGS)
+	$(CC) -c $< -o $@ $(CFLAGS) $(shell pkg-config --cflags pangocairo gio-unix-2.0 gtk+-3.0 json-c)
 
 .xml.c	:
 	wayland-scanner private-code $< $@

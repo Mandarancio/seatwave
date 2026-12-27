@@ -25,10 +25,13 @@
 #include <stdio.h>
 #include <unistd.h>
 #include <sys/wait.h>
+#include <poll.h>
+#include <errno.h>
 
 #include "jrwm.h"
 
 struct WindowManager wm;
+static struct wl_registry *output_registry;
 
 struct river_window_manager_v1 *window_manager_v1;
 struct river_xkb_bindings_v1 *xkb_bindings_v1;
@@ -119,6 +122,10 @@ extern void collect_space(struct Space *space) {
 static void output_handle_removed(void *data, struct river_output_v1 *obj) {
 	struct Output *output = data;
 
+	desktop_remove_output(output);
+	if (output->display)
+		wl_output_release(output->display);
+	free(output->connector);
 	replace_output(output);
 	river_layer_shell_output_v1_destroy(output->ls);
 	river_output_v1_destroy(output->obj);
@@ -140,7 +147,9 @@ static void output_handle_dimensions(void *data, struct river_output_v1 *obj, in
 	reorder_output(output);
 }
 
-static void output_handle_wl_output(void *data, struct river_output_v1 *obj, uint32_t name) {}
+static void output_handle_wl_output(void *data, struct river_output_v1 *obj, uint32_t name) {
+	panel_output(data, output_registry, name);
+}
 
 const struct river_output_v1_listener river_output_listener = {
 	.removed = output_handle_removed,
@@ -151,10 +160,7 @@ const struct river_output_v1_listener river_output_listener = {
 
 static void ls_output_handle_non_exclusive_area(void *data, struct river_layer_shell_output_v1 *river_ls_output_v1, int32_t x, int32_t y, int32_t width, int32_t height) {
 	struct Output *output = data;
-	output->windowed.x = x;
-	output->windowed.y = y;
-	output->windowed.width = width;
-	output->windowed.height = height;
+	output->available = (struct Rect){x, y, width, height};
 }
 
 const struct river_layer_shell_output_v1_listener ls_output_listener = {
@@ -164,7 +170,11 @@ const struct river_layer_shell_output_v1_listener ls_output_listener = {
 static void window_handle_closed(void *data, struct river_window_v1 *obj) {
 	struct Window *window = data;
 
+	desktop_remove_window(window);
 	replace_window(window);
+	river_node_v1_destroy(window->node);
+	free(window->title);
+	free(window->app_id);
 	river_window_v1_destroy(window->obj);
 	wl_list_remove(&window->link);
 	free(window);
@@ -187,8 +197,8 @@ static void window_handle_parent(void *data, struct river_window_v1 *obj, struct
 	struct Window *window = data;
 	if (parent != NULL)
 		window->floating = true;
-	if (window->floating)
-		float_window(window);
+	if (window->floating && !window->layout.width)
+		window->float_requested = true;
 }
 
 static void window_handle_dimensions_hint(void *data, struct river_window_v1 *obj, int32_t min_width, int32_t min_height, int32_t max_width, int32_t max_height) {
@@ -206,12 +216,14 @@ static void window_handle_dimensions_hint(void *data, struct river_window_v1 *ob
 		max_width < 600 && max_height < 400;
 	if (is_fixed || is_small)
 		window->floating = true;
-	if (window->floating)
-		float_window(window);
+	if (window->floating && !window->layout.width)
+		window->float_requested = true;
 }
 
 static void window_handle_dimensions(void *data, struct river_window_v1 *obj, int32_t width, int32_t height) {
 	struct Window *window = data;
+	if (window->fullscreen)
+		return;
 	if (width < window->layout.width)
 		window->layout.x += (window->layout.width - width)/2;
 	if (height < window->layout.height)
@@ -220,7 +232,7 @@ static void window_handle_dimensions(void *data, struct river_window_v1 *obj, in
 	window->layout.height = height;
 	// A newly-created floating window has no valid layout until its first
 	// dimensions event; place it now so it appears centred on its output.
-	if (window->float_requested) {
+	if (window->float_requested && window->snap == FREE && !window->fullscreen) {
 		float_window(window);
 		window->float_requested = false;
 	}
@@ -228,22 +240,27 @@ static void window_handle_dimensions(void *data, struct river_window_v1 *obj, in
 
 static void window_handle_maximize_requested(void *data, struct river_window_v1 *obj) {
 	struct Window *window = data;
-	if (window->space->layout != monocle_layout)
-		window->space->layout = monocle_layout;
-	window->space->focused = window;
+	set_snap(window, MAXIMIZE);
 }
 
 static void window_handle_unmaximize_requested(void *data, struct river_window_v1 *obj) {
 	struct Window *window = data;
-	if (window->space->layout == monocle_layout)
-		window->space->layout = tiled_layout;
+	if (window->snap == MAXIMIZE)
+		set_snap(window, FREE);
 }
 
-// Ignored events
-static void window_handle_app_id(void *data, struct river_window_v1 *obj, const char *app_id) {}
-static void window_handle_decoration_hint(void *data, struct river_window_v1 *obj, uint32_t hint) {}
+static void window_handle_app_id(void *data, struct river_window_v1 *obj, const char *app_id) {
+	struct Window *w = data;
+	free(w->app_id);
+	w->app_id = app_id ? strdup(app_id) : NULL;
+}
+static void window_handle_decoration_hint(void *data, struct river_window_v1 *obj, uint32_t hint) {
+	struct Window *w = data;
+	w->csd = hint == RIVER_WINDOW_V1_DECORATION_HINT_ONLY_SUPPORTS_CSD ||
+		 hint == RIVER_WINDOW_V1_DECORATION_HINT_PREFERS_CSD;
+}
 static void window_handle_identifier(void *data, struct river_window_v1 *obj, const char *indentifier) {}
-static void window_handle_minimize_requested(void *data, struct river_window_v1 *obj) {}
+static void window_handle_minimize_requested(void *data, struct river_window_v1 *obj) { minimize_window(data); }
 // Interactive pointer move/resize (Option A): map the river_seat_v1
 // object to our struct Seat, then defer the op to the manage sequence.
 static struct Seat *seat_for_river_seat(struct river_seat_v1 *river_seat) {
@@ -267,8 +284,19 @@ static void window_handle_pointer_resize_requested(void *data, struct river_wind
 		start_pointer_op(seat, window, edges);
 }
 static void window_handle_presentation_hint(void *data, struct river_window_v1 *obj, uint32_t hint) {}
-static void window_handle_show_window_menu_requested(void *data, struct river_window_v1 *obj, int32_t x, int32_t y) {}
-static void window_handle_title(void *data, struct river_window_v1 *obj, const char *title) {}
+static void window_handle_show_window_menu_requested(void *data, struct river_window_v1 *obj, int32_t x, int32_t y) {
+	struct Window *w = data;
+	struct Output *o = active_on_output(w->space);
+	if (o) {
+		o->menu_window = w;
+		o->menu_open = true;
+	}
+}
+static void window_handle_title(void *data, struct river_window_v1 *obj, const char *title) {
+	struct Window *w = data;
+	free(w->title);
+	w->title = title ? strdup(title) : NULL;
+}
 static void window_handle_unreliable_pid(void *data, struct river_window_v1 *obj, int32_t unreliable_pid) {}
 
 const struct river_window_v1_listener river_window_listener = {
@@ -295,6 +323,7 @@ const struct river_window_v1_listener river_window_listener = {
 static void seat_handle_removed(void *data, struct river_seat_v1 *obj) {
 	struct Seat *seat = data;
 
+	desktop_remove_seat(seat);
 	remove_xkb_bindings(seat);
 	destroy_pointer_bindings(seat);
 	river_layer_shell_seat_v1_destroy(seat->ls);
@@ -306,13 +335,20 @@ static void seat_handle_removed(void *data, struct river_seat_v1 *obj) {
 static void seat_handle_window_interaction(void *data, struct river_seat_v1 *obj, struct river_window_v1 *river_window) {
 	struct Seat *seat = data;
 	struct Window *window = river_window_v1_get_user_data(river_window);
-	seat_focus_window(seat, window);
+	// A decoration press also generates a River window_interaction.
+	if (!window->minimized)
+		seat_focus_window(seat, window);
+	struct Output *o = active_on_output(window->space);
+	if (o && !seat->hover && (o->menu_window || o->menu_seat == seat)) {
+		o->menu_open = false;
+		o->menu_window = NULL;
+		o->confirm_exit = false;
+	}
 }
 
 static void seat_handle_pointer_enter(void *data, struct river_seat_v1 *obj, struct river_window_v1 *river_window) {
 	struct Seat *seat = data;
-	if (focus_follows_pointer)
-		seat->entered = river_window_v1_get_user_data(river_window);
+	seat->entered = river_window_v1_get_user_data(river_window);
 }
 
 static void seat_handle_pointer_position(void *data, struct river_seat_v1 *obj, int32_t x, int32_t y) {
@@ -343,9 +379,12 @@ static void seat_handle_op_delta(void *data, struct river_seat_v1 *obj, int32_t 
 static void seat_handle_op_release(void *data, struct river_seat_v1 *obj) {
 	finish_pointer_op(data);
 }
-static void seat_handle_pointer_leave(void *data, struct river_seat_v1 *obj) {}
+static void seat_handle_pointer_leave(void *data, struct river_seat_v1 *obj) {
+	struct Seat *seat = data;
+	seat->entered = NULL;
+}
 static void seat_handle_shell_surface_interaction(void *data, struct river_seat_v1 *obj, struct river_shell_surface_v1 *river_shell_surface) {}
-static void seat_handle_wl_seat(void *data, struct river_seat_v1 *obj, uint32_t id) {}
+static void seat_handle_wl_seat(void *data, struct river_seat_v1 *obj, uint32_t id) { desktop_seat(data, id); }
 
 const struct river_seat_v1_listener river_seat_listener = {
 	.removed = seat_handle_removed,
@@ -481,7 +520,6 @@ static void wm_handle_output(void *data, struct river_window_manager_v1 *obj, st
 }
 
 static void wm_handle_seat(void *data, struct river_window_manager_v1 *obj, struct river_seat_v1 *river_seat) {
-	static int seat_count = 0;
 	struct Seat *seat = calloc(1, sizeof(struct Seat));
 	seat->obj = river_seat;
 	seat->ls = river_layer_shell_v1_get_seat(layer_shell_v1, seat->obj);
@@ -490,18 +528,7 @@ static void wm_handle_seat(void *data, struct river_window_manager_v1 *obj, stru
 	init_xkb_bindings(seat);
 	init_pointer_bindings(seat);
 
-	// River emits seats in creation order: "default" first, then named seats.
-	// The default seat gets index -1 (no per-seat color/cursor theme); the
-	// first physical seat (seat-a) gets 0 (red), seat-b gets 1 (green), etc.
-	if (seat_count == 0) {
-		seat->index = -1;
-		seat_count++;
-	} else {
-		// Physical seats start at 0: first physical = seat_count-1 = 0
-		seat->index = seat_count - 1;
-		seat_count++;
-	}
-
+	seat->index = -1;
 	place_seat(seat);
 	river_seat_v1_add_listener(seat->obj, &river_seat_listener, seat);
 	river_layer_shell_seat_v1_add_listener(seat->ls, &ls_seat_listener, seat);
@@ -529,6 +556,14 @@ static void wm_handle_window(void *data, struct river_window_manager_v1 *obj, st
 }
 
 static void wm_handle_manage_start(void *data, struct river_window_manager_v1 *obj) {
+	struct Output *output;
+	wl_list_for_each(output, &wm.outputs, link)
+		panel_layout(output);
+
+	struct Seat *op;
+	wl_list_for_each(op, &wm.seats, link)
+		manage_pointer_op(op);
+
 	struct Window *window;
 	wl_list_for_each(window, &wm.windows, link)
 		manage_window_deferred(window);
@@ -555,10 +590,7 @@ static void wm_handle_render_start(void *data, struct river_window_manager_v1 *w
 	wl_list_for_each(space, &wm.spaces, link)
 		render_space(space);
 
-	struct Seat *seat;
-	wl_list_for_each(seat, &wm.seats, link)
-		render_seat_focus(seat);
-
+	desktop_render();
 	river_window_manager_v1_render_finish(window_manager_v1);
 }
 
@@ -628,6 +660,7 @@ static void wm_init(void) {
 // Global gunk
 
 static void handle_global(void *data, struct wl_registry *registry, uint32_t name, const char *interface, uint32_t version) {
+	desktop_global(registry, name, interface, version);
 	if (strcmp(interface, river_window_manager_v1_interface.name) == 0 && version >= 4) {
 		window_manager_v1 = wl_registry_bind(registry, name, &river_window_manager_v1_interface, 4);
 	} else if (strcmp(interface, river_xkb_bindings_v1_interface.name) == 0) {
@@ -652,13 +685,14 @@ int main(void) {
 	}
 
 	struct wl_registry *registry = wl_display_get_registry(display);
+	output_registry = registry;
 	wl_registry_add_listener(registry, &registry_listener, NULL);
 	if (wl_display_roundtrip(display) < 0) {
 		fprintf(stderr, "roundtrip failed\n");
 		return 1;
 	}
 
-	if (window_manager_v1 == NULL || xkb_bindings_v1 == NULL || layer_shell_v1 == NULL) {
+	if (!desktop_ready() || window_manager_v1 == NULL || xkb_bindings_v1 == NULL || layer_shell_v1 == NULL) {
 		fprintf(stderr, "required protocol not supported by the server\n");
 		return 1;
 	}
@@ -666,10 +700,29 @@ int main(void) {
 	wm_init();
 	river_window_manager_v1_add_listener(window_manager_v1, &wm_listener, NULL);
 
+	struct pollfd fds[] = {{.fd = wl_display_get_fd(display)}, {.fd = panel_watch(), .events = POLLIN}};
+	panel_read();
 	while (true) {
-		if (wl_display_dispatch(display) < 0) {
-			fprintf(stderr, "dispatch failed\n");
+		if (wl_display_dispatch_pending(display) < 0)
+			return 1;
+		fds[0].events = POLLIN;
+		if (wl_display_flush(display) < 0) {
+			if (errno != EAGAIN)
+				return 1;
+			fds[0].events |= POLLOUT;
+		}
+		if (poll(fds, 2, -1) < 0) {
+			if (errno == EINTR)
+				continue;
 			return 1;
 		}
+		if (fds[1].revents & POLLIN) {
+			char events[4096];
+			while (read(fds[1].fd, events, sizeof events) > 0) {}
+			panel_read();
+			river_window_manager_v1_manage_dirty(window_manager_v1);
+		}
+		if ((fds[0].revents & (POLLIN | POLLHUP | POLLERR)) && wl_display_dispatch(display) < 0)
+			return 1;
 	}
 }

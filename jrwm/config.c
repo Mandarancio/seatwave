@@ -22,6 +22,7 @@
 
 // How many static Spaces are allocated on startup.  More spaces than this may
 // be created dynamically as needed, but there will always be at least this many
+bool default_floating = false;
 int static_spaces = 9;
 
 // The default layout for a newly-created Space
@@ -35,12 +36,12 @@ void (*default_layout)(struct Space *, struct Rect) = tiled_layout;
 			  ((hex >>  8) & 0xFF) * (UINT32_MAX / 255), \
 			  ( hex        & 0xFF) * (UINT32_MAX / 255) }
 
-uint32_t border_color[4]  = COLOR(0x333333ff);
 uint32_t focused_color[4] = COLOR(0x77aa99ff);
 uint32_t seat_colors[][4] = {
 	COLOR(0xe5484dff), COLOR(0x46a758ff), COLOR(0x3ca4ffff), COLOR(0xf5a325ff),
+	COLOR(0xc084fcff), COLOR(0x20c7c7ff),
 };
-const int seat_color_count = 4;
+const int seat_color_count = 6;
 
 int monocle_borderpx = 0;
 int tiled_borderpx   = 2;

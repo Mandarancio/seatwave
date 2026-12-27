@@ -36,6 +36,7 @@ struct State {
     river_input_manager: Option<RiverInputManagerV1>,
     devices: Vec<Device>,
     config: HashMap<String, String>,
+    list: bool,
 }
 
 impl Dispatch<wl_registry::WlRegistry, ()> for State {
@@ -70,7 +71,6 @@ impl Dispatch<RiverInputManagerV1, ()> for State {
         _qh: &QueueHandle<Self>,
     ) {
         if let river_input_manager_v1::Event::InputDevice { id } = event {
-            dbg!("New device", &id);
             state.devices.push(Device {
                 obj: id,
                 kind: None,
@@ -95,22 +95,8 @@ impl Dispatch<RiverInputDeviceV1, ()> for State {
     ) {
         match event {
             river_input_device_v1::Event::Removed => {
-                let seat = state
-                    .devices
-                    .iter()
-                    .find(|d| d.obj == *obj)
-                    .unwrap()
-                    .name
-                    .as_ref()
-                    .unwrap()
-                    .clone();
-
-                state
-                    .river_input_manager
-                    .as_ref()
-                    .expect("river_input_manager_v1 not advertised")
-                    .destroy_seat(seat);
-
+                // A seat survives removal of one device in a pair.
+                obj.destroy();
                 state.devices.retain(|d| d.obj != *obj);
             }
             river_input_device_v1::Event::Type { _type: r#type } => {
@@ -122,20 +108,14 @@ impl Dispatch<RiverInputDeviceV1, ()> for State {
                 let device = state.devices.iter_mut().find(|d| &d.obj == obj);
                 let Some(device) = device else { return };
 
-                let seat = state
-                    .config
-                    .get(&name)
-                    .unwrap_or(&"default".to_string()).clone();
-
-                state
-                    .river_input_manager
-                    .as_ref()
-                    .expect("river_input_manager_v1 not advertised")
-                    .create_seat(seat.clone());
-
-                println!("assigning {} to seat {}", &name, &seat);
-                device.obj.assign_to_seat(seat);
-
+                if state.list {
+                    println!("{name}");
+                } else if let Some(seat) = state.config.get(&name) {
+                    println!("assigning {name} to {seat}");
+                    device.obj.assign_to_seat(seat.clone());
+                } else {
+                    println!("leaving {name} on default seat");
+                }
                 device.name = Some(name);
             }
             river_input_device_v1::Event::Done => {}
@@ -143,28 +123,49 @@ impl Dispatch<RiverInputDeviceV1, ()> for State {
     }
 }
 
+fn parse_seats(text: &str) -> Result<HashMap<String, String>, String> {
+    let mut map = HashMap::new();
+    for (i, line) in text.lines().enumerate() {
+        if line.trim().is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let error = || format!("invalid or duplicate device at seats.conf line {}", i + 1);
+        let (seat, name) = line.split_once('=').ok_or_else(error)?;
+        if !matches!(
+            seat,
+            "seat-a" | "seat-b" | "seat-c" | "seat-d" | "seat-e" | "seat-f"
+        ) || name.is_empty()
+            || map.insert(name.into(), seat.into()).is_some()
+        {
+            return Err(error());
+        }
+    }
+    Ok(map)
+}
+
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Queue up a get_registry event.
     let conn = Connection::connect_to_env()?;
-    let display = conn.display();
-
-    dbg!(&display);
 
     let mut event_queue = conn.new_event_queue();
-    let _registry = display.get_registry(&event_queue.handle(), ());
+    let _registry = conn.display().get_registry(&event_queue.handle(), ());
 
     // Initial state
     let mut state = State::default();
 
-    // seat A: the Logitech wireless set; seat B: the Kensington set
-    for dev in [
-        "Logitech Wireless Mouse",
-        "Logitech Wireless Keyboard PID:4023",
-    ] {
-        state.config.insert(dev.to_string(), "seat-a".to_string());
-    }
-    for dev in ["KB150 KB & MS Mouse", "KB150 KB & MS"] {
-        state.config.insert(dev.to_string(), "seat-b".to_string());
+    state.list = std::env::args().nth(1).as_deref() == Some("--list");
+    if !state.list {
+        let config = std::env::var("XDG_CONFIG_HOME")
+            .unwrap_or_else(|_| format!("{}/.config", std::env::var("HOME").unwrap()));
+        let path = std::path::Path::new(&config).join("river/seats.conf");
+        let text = match std::fs::read_to_string(path) {
+            Ok(text) => text,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                include_str!("../../session/seats.conf").to_owned()
+            }
+            Err(e) => return Err(e.into()),
+        };
+        state.config = parse_seats(&text)?;
     }
 
     // Roundtrip to process the get_registry event and bind interfaces.
@@ -175,10 +176,36 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         std::process::exit(1);
     }
 
-    event_queue.roundtrip(&mut state).unwrap();
-
+    // Create each configured seat before assigning the devices reported
+    // by the first registry roundtrip. Unplugging a mouse keeps its keyboard.
+    let mut seats: Vec<_> = state.config.values().collect();
+    seats.sort();
+    seats.dedup();
+    for seat in seats {
+        state
+            .river_input_manager
+            .as_ref()
+            .unwrap()
+            .create_seat(seat.clone());
+    }
+    event_queue.roundtrip(&mut state)?;
+    if state.list {
+        return Ok(());
+    }
     loop {
-        event_queue.blocking_dispatch(&mut state).unwrap();
-        println!("loop");
+        event_queue.blocking_dispatch(&mut state)?;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn pairs_and_extra_seats() {
+        let map = parse_seats("seat-a=Mouse 1\nseat-a=Keyboard\nseat-f=Other").unwrap();
+        assert_eq!(map["Mouse 1"], map["Keyboard"]);
+        assert_eq!(map["Other"], "seat-f");
+        assert!(parse_seats("seat-a=Mouse\nseat-b=Mouse").is_err());
+        assert!(parse_seats("seat-x=Mouse").is_err());
     }
 }

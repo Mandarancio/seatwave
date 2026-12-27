@@ -1,9 +1,12 @@
-# Multi-seat configurator for [River](https://codeberg.org/river/river)
+# River seat configurator
 
-Simple tool that dynamically assigns all input devices to a seat named like the device. Meant to quickly try out mulit-seat features.
+This fork of [river-seat-configurator](https://github.com/riverwm/river-seat-configurator)
+assigns named devices to shared mouse and keyboard seats on River. Run with
+`--list` to print device names without changing assignments.
 
-The `main.rs` also contains a configuration of which devices should go into which specific seats!
+See the [desktop guide](../README.md#pair-devices) for setup and configuration.
+The compiled fallback mapping comes from `../session/seats.conf`.
 
-## License: GPLv3+
+## License
 
-This project is [REUSE](https://reuse.software) compliant.
+GPLv3+

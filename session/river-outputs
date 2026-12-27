@@ -1,186 +1,39 @@
-#!/home/tcrb15/.local/share/mpx-wayland/venv/bin/python
-"""Apply a fixed multi-monitor layout to a wlroots-style compositor.
-
-Uses wlr-output-management (advertised by River). The layout is read from
-~/.config/river/outputs.json:
-
-    {"DP-3": [0, 0], "DP-4": [1920, 0], "DP-5": [0, 1080], "DP-6": [1920, 1080]}
-
-Outputs not listed keep their mode and are lined up after the listed ones.
-The layout is re-applied whenever an output is plugged in or removed.
-"""
+#!/usr/bin/env python3
+"""Restore the saved profile at login and when connectors change."""
 import json
-import os
 import sys
-from pathlib import Path
+import subprocess
 
-from pywayland.client import Display
-from pywayland.protocol.wlr_output_management_unstable_v1 import (
-    ZwlrOutputManagerV1,
-    ZwlrOutputHeadV1,
-    ZwlrOutputModeV1,
-    ZwlrOutputConfigurationV1,
-)
+import gi
+gi.require_version("Gtk", "4.0")
+gi.require_version("Gdk", "4.0")
+from gi.repository import Gdk, GLib, Gtk
 
-LAYOUT_FILE = Path(os.path.expanduser("~/.config/river/outputs.json"))
+import displays
 
-
-class Head:
-    def __init__(self, proxy):
-        self.proxy = proxy
-        self.name = None
-        self.enabled = False
-        self.x, self.y = 0, 0
-        self.modes = []
-        self.current = None
-        self.current_w = 0
-        self.current_h = 0
+connectors = None
 
 
-class Mode:
-    """Wraps a zwlr_output_mode_v1 proxy to capture its size."""
-
-    def __init__(self, proxy):
-        self.proxy = proxy
-        self.width = 0
-        self.height = 0
-        self.preferred = False
-        proxy.dispatcher["size"] = self._on_mode_size
-        proxy.dispatcher["preferred"] = lambda p: setattr(self, "preferred", True)
-
-    def _on_mode_size(self, proxy, width, height):
-        self.width = width
-        self.height = height
-
-
-class OutputTool:
-    def __init__(self, layout):
-        self.layout = {k: tuple(v) for k, v in layout.items()}
-        self.heads = {}          # id(proxy) -> Head
-        self.manager = None
-        self.pending = None      # configuration awaiting a result
-        self.last_serial = None
-        self.dirty = True
-
-    # --- desired position -------------------------------------------------
-    def desired(self):
-        pos = {}
-        # line unlisted outputs up after the listed block
-        for head in self.heads.values():
-            if head.name in self.layout:
-                pos[id(head.proxy)] = self.layout[head.name]
-        row_y = max((y for _, y in self.layout.values()), default=0)
-        x = 0
-        for head in self.heads.values():
-            if head.name not in self.layout:
-                pos[id(head.proxy)] = (x, row_y)
-                x += head.current_w if head.current else 0
-        return pos
-
-    def needs_apply(self):
-        pos = self.desired()
-        for key, head in self.heads.items():
-            if not head.enabled or (head.x, head.y) != pos.get(key, (head.x, head.y)):
-                return True
-        return False
-
-    # --- wlr-output-management -------------------------------------------
-    def bind(self, registry, name, interface, version):
-        if interface == "zwlr_output_manager_v1":
-            self.manager = registry.bind(name, ZwlrOutputManagerV1, min(version, 3))
-            self.manager.dispatcher["head"] = self.on_head
-            self.manager.dispatcher["done"] = self.on_done
-
-    def on_head(self, manager, head):
-        h = Head(head)
-        self.heads[id(head)] = h
-        head.dispatcher["name"] = lambda p, n, h=h: setattr(h, "name", n)
-        head.dispatcher["enabled"] = lambda p, e, h=h: setattr(h, "enabled", int(e) != 0)
-        head.dispatcher["position"] = lambda p, x, y, h=h: self.on_position(h, x, y)
-        head.dispatcher["mode"] = self.on_mode
-        head.dispatcher["finished"] = self.on_head_finished
-        self.dirty = True
-
-    def on_head_finished(self, head):
-        self.heads.pop(id(head), None)
-        head.release()
-
-    def on_position(self, head, x, y):
-        head.x = x
-        head.y = y
-
-    def on_mode(self, head, mode):
-        h = self.heads.get(id(head))
-        if h is not None:
-            h.modes.append(Mode(mode))
-
-    def on_current_mode(self, head, mode):
-        if head is None:
-            return
-        # on_mode() already wrapped this proxy and captured its size when the
-        # compositor sent the mode's size event. Reuse it by C pointer identity.
-        for m in head.modes:
-            if m.proxy._ptr == mode._ptr:
-                head.current = m
-                head.current_w = m.width
-                head.current_h = m.height
-                return
-        wrapped = Mode(mode)
-        head.current = wrapped
-        head.current_w = wrapped.width
-        head.current_h = wrapped.height
-
-    def on_done(self, manager, serial):
-        self.last_serial = serial
-        if self.pending is None and self.dirty and self.needs_apply():
-            self.apply()
-
-    def apply(self):
-        pos = self.desired()
-        config = self.manager.create_configuration(self.last_serial)
-        config.dispatcher["succeeded"] = lambda c: self.finish("applied")
-        config.dispatcher["failed"] = lambda c: self.finish("failed")
-        config.dispatcher["cancelled"] = lambda c: self.finish("cancelled")
-        for key, head in self.heads.items():
-            ch = config.enable_head(head.proxy)
-            if head.current is not None:
-                m = head.current
-                ch.set_mode(m.proxy)
-            x, y = pos.get(key, (head.x, head.y))
-            ch.set_position(x, y)
-        self.pending = config
-        self.dirty = False
-        config.apply()
-
-    def finish(self, result):
-        cfg, self.pending = self.pending, None
-        if cfg is not None:
-            cfg.destroy()
-        for head in self.heads.values():
-            print(f"{result}: {head.name} -> ({head.x}, {head.y})", file=sys.stderr)
-
-    # --- main loop --------------------------------------------------------
-    def run(self):
-        display = Display()
-        display.connect()
-        registry = display.get_registry()
-        registry.dispatcher["global"] = lambda r, n, i, v: self.bind(r, n, i, v)
-        display.dispatch()
-        display.roundtrip()
-        if self.manager is None:
-            print("zwlr_output_manager_v1 not advertised", file=sys.stderr)
-            return 1
-        display.dispatch()
-        display.roundtrip()
-        while True:
-            if self.pending is None and self.dirty and self.needs_apply():
-                self.apply()
-            display.dispatch(block=True)
-            display.dispatch()
+def refresh():
+    global connectors
+    try:
+        heads = displays.read()
+        if connectors == set(heads):
+            return False
+        connectors = set(heads)
+        if displays.PROFILE.exists():
+            saved = json.loads(displays.PROFILE.read_text())
+            displays.apply(displays.restore(heads, saved))
+    except (OSError, ValueError, KeyError, TypeError, IndexError, subprocess.TimeoutExpired) as exc:
+        print(f"Display profile skipped: {exc}", file=sys.stderr, flush=True)
+    return False
 
 
-if __name__ == "__main__":
-    layout = {}
-    if LAYOUT_FILE.exists():
-        layout = json.loads(LAYOUT_FILE.read_text())
-    sys.exit(OutputTool(layout).run())
+Gtk.init()
+display = Gdk.Display.get_default()
+if not display:
+    sys.exit("Cannot connect to River.")
+monitors = display.get_monitors()
+monitors.connect("items-changed", lambda *_: GLib.timeout_add(500, refresh))
+refresh()
+GLib.MainLoop().run()

@@ -2,3 +2,6 @@
 jrwm
 protocol/*.c
 protocol/*.h
+/test_geometry
+/test_seats
+/test_catalog

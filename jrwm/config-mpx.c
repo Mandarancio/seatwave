@@ -39,14 +39,12 @@ bool default_floating = true;
 			  ((hex >>  8) & 0xFF) * (UINT32_MAX / 255), \
 			  ( hex        & 0xFF) * (UINT32_MAX / 255) }
 
-uint32_t border_color[4]  = COLOR(0x333333ff);
 uint32_t focused_color[4] = COLOR(0x77aa99ff);
 uint32_t seat_colors[][4] = {
 	COLOR(0xe5484dff), COLOR(0x46a758ff), COLOR(0x3ca4ffff), COLOR(0xf5a325ff),
+	COLOR(0xc084fcff), COLOR(0x20c7c7ff),
 };
-const int seat_color_count = 4;
-// Border of a window focused by more than one seat
-uint32_t shared_focus_color[4] = COLOR(0xffffffff);
+const int seat_color_count = 6;
 
 
 int monocle_borderpx = 0;
@@ -63,7 +61,7 @@ float tiled_splitratio   =  0.52;
 
 // Pointer behavior
 
-bool focus_follows_pointer = true;
+bool focus_follows_pointer = false;
 bool pointer_follows_focus = false;
 
 
@@ -103,8 +101,8 @@ struct Binddef binds[] = {
 	// Bindings for relative motion between spaces
 	{super,       XKB_KEY_h, binding_activate_prev_busy_space, {0}},
 	{super,       XKB_KEY_l, binding_activate_next_busy_space, {0}},
-	{super|alt,   XKB_KEY_h, binding_activate_prev_space,      {0}},
-	{super|alt,   XKB_KEY_l, binding_activate_next_space,      {0}},
+	{super|ctrl,   XKB_KEY_h, binding_activate_prev_space,      {0}},
+	{super|ctrl,   XKB_KEY_l, binding_activate_next_space,      {0}},
 	{super,       XKB_KEY_o, binding_activate_next_idle_space, {0}},
 	{super|ctrl,  XKB_KEY_o, binding_activate_prev_idle_space, {0}},
 
@@ -131,7 +129,7 @@ struct Binddef binds[] = {
 #define spawn_binding(mod, key, argv)	{mod, key, binding_spawn, {.v = argv}}
 
 	spawn_binding(super, XKB_KEY_Return, spawn_foot),
-	spawn_binding(super, XKB_KEY_space,  spawn_rofi),
+	spawn_binding(super, XKB_KEY_d,      spawn_rofi),
 
 #undef spawn_binding
 

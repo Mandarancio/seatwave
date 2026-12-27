@@ -1,0 +1,28 @@
+{
+  "layer": "top",
+  "spacing": 2,
+  "custom/settings": {"format": "", "tooltip-format": "Settings", "on-click": "mpx-settings", "on-click-right": "mpx-settings --panel"},
+  "tray": {"icon-size": 19, "spacing": 10},
+  "network": {
+    "format-wifi": "{icon}", "format-icons": ["󰤟", "󰤢", "󰤥", "󰤨"],
+    "format-ethernet": "󰈀", "format-disconnected": "󰤭", "format-linked": "󰈁",
+    "tooltip-format-wifi": "{essid} · {signalStrength}%", "tooltip-format-ethernet": "Wired · {ipaddr}",
+    "tooltip-format-disconnected": "Disconnected", "on-click": "nm-connection-editor"
+  },
+  "pulseaudio": {
+    "format": "{icon}", "format-icons": ["", "", ""], "format-muted": "󰖁",
+    "tooltip-format": "{desc} · {volume}%", "on-click": "pavucontrol", "on-click-right": "pactl set-sink-mute @DEFAULT_SINK@ toggle"
+  },
+  "battery": {
+    "format": "{icon}", "format-charging": "󰂄", "format-plugged": "{icon}",
+    "format-icons": ["", "", "", "", ""], "tooltip-format": "{capacity}% · {time}",
+    "states": {"critical": 15}
+  },
+  "clock": {"format": "{:%a, %b %d   %H:%M}", "tooltip-format": "<tt>{calendar}</tt>", "on-click": "mpx-settings --panel"},
+  "custom/notifications": {
+    "exec": "swaync-client -swb", "return-type": "json", "restart-interval": 2,
+    "format": "{icon}", "format-icons": {"none": "", "notification": "", "dnd-none": "", "dnd-notification": "", "default": ""},
+    "on-click": "swaync-client -t", "on-click-right": "swaync-client -d", "exec-on-event": false
+  },
+  "custom/lock": {"format": "", "tooltip-format": "Lock session", "on-click": "mpx-lock"}
+}

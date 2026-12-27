@@ -1,0 +1,28 @@
+window.mpx { background: #161c2a; color: #eef4ff; font-family: "Inter", "Noto Sans", sans-serif; font-size: 13px; }
+.mpx .sidebar { background: #101623; border-right: 1px solid #29334b; padding: 18px 10px; }
+.mpx .brand { color: #9dcaff; font-weight: 800; font-size: 15px; letter-spacing: 1px; margin: 4px 12px 19px; }
+.mpx .section { font-size: 23px; font-weight: 750; margin-bottom: 4px; }
+.mpx .hint { color: #b6c3db; }
+.mpx button, .mpx spinbutton, .mpx entry { border-radius: 9px; box-shadow: none; border: 0; background: #2b364d; color: #f3f6ff; }
+.mpx button:hover { background: #3a4b67; }
+.mpx button.suggested-action { background: #3574d4; color: white; font-weight: bold; padding: 9px 16px; }
+.mpx button.suggested-action:hover { background: #488af1; }
+.mpx .sidebar button { background: transparent; padding: 11px 14px; color: #bbc8df; }
+.mpx .sidebar button:hover { background: #202b42; }
+.mpx .sidebar button:checked { background: #284570; color: white; font-weight: bold; }
+.mpx list { background: #20293c; border-radius: 12px; color: #eef4ff; }
+.mpx row { padding: 6px 12px; border-bottom: 1px solid #2a354c; }
+.mpx row:last-child { border-bottom: none; }
+.mpx .preview { border-radius: 14px; background: #0c111b; }
+.mpx .chosen { outline: 2px solid #82bfff; outline-offset: -2px; }
+.mpx headerbar { min-height: 34px; padding: 0 6px; background: #1c2537; color: #eef4ff; border: 0; box-shadow: none; }
+.mpx headerbar > windowhandle > box { margin: 0; padding: 0; }
+.mpx headerbar windowcontrols button {
+    min-width: 22px;
+    min-height: 22px;
+    margin: 6px 3px;
+    padding: 0;
+    border-radius: 50%;
+}
+.mpx headerbar windowcontrols button image { padding: 0; background: transparent; }
+.mpx headerbar windowcontrols button.close:hover { background: #cd475e; }

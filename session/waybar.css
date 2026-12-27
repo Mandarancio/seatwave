@@ -1,0 +1,17 @@
+* { font-family: "Inter", "Noto Sans", sans-serif; font-size: 13px; font-weight: 500; }
+window#waybar { background: rgba(15, 21, 34, 0.96); color: #e6edf9; }
+.modules-left { margin-left: 9px; }
+.modules-right { margin-right: 9px; }
+.module { padding: 0 9px; margin: 4px 0; border-radius: 10px; }
+.module:hover { background: #34425e; }
+#clock { background: #25314a; font-weight: bold; padding: 0 16px; }
+#custom-settings, #custom-notifications { color: #abdaff; }
+#custom-notifications.notification { background: #284476; color: white; }
+#network.disconnected, #battery.critical { color: #ffaab5; }
+tooltip { background: #182237; border: 1px solid #3c4b65; border-radius: 12px; }
+#network, #pulseaudio, #battery, #custom-notifications, #custom-settings, #custom-lock {
+    font-family: "Symbols Nerd Font", "JetBrainsMono Nerd Font", "Font Awesome 6 Free";
+    font-size: 17px;
+    min-width: 20px;
+    padding: 0 7px;
+}

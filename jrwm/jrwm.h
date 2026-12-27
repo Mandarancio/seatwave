@@ -27,8 +27,10 @@
 
 // Utility macros
 
+#ifndef MAX
 #define MAX(A, B) ((A) > (B) ? (A) : (B))
 #define MIN(A, B) ((A) < (B) ? (A) : (B))
+#endif
 
 
 // Types
@@ -36,6 +38,14 @@
 struct Rect {
 	int32_t x, y, width, height;
 };
+
+enum Snap { FREE, LEFT_HALF, RIGHT_HALF, MAXIMIZE, BOTTOM_HALF,
+            TOP_LEFT, TOP_RIGHT, BOTTOM_LEFT, BOTTOM_RIGHT };
+enum { FRAME = 4, TITLE = 28, PANEL = 44 };
+struct Surface;
+enum Snap snap_at(struct Rect, int x, int y);
+struct Rect snap_rect(struct Rect, enum Snap, bool csd);
+struct Rect resize_rect(struct Rect, uint32_t edges, int dx, int dy);
 
 // A Space represents a collection of Windows on an Output with a layout.
 // Space is the "clearing-house" type for the WM; there MUST be at least one
@@ -54,13 +64,28 @@ struct Space {
 	void *layout_state;     // May be null, even if layout is not
 };
 
+struct Taskbar {
+	int height;
+	bool top, apps, tasks, desktop, compact, reverse;
+};
+
 // An Output is like an actual physical display.
 struct Output {
 	struct wl_list link;    // WindowManager.outputs
 	struct river_output_v1 *obj;
 	struct river_layer_shell_output_v1 *ls;
 
-	struct Rect real, windowed;
+	struct Rect real, available, windowed;
+	struct wl_output *display;
+	char *connector;
+	struct Taskbar bar;
+	struct Surface *panel, *menu, *unzoom;
+	int page, app_page;
+	int category, selection, columns, page_size;
+	char query[128];
+	struct Seat *menu_seat;
+	bool menu_open, confirm_exit;
+	struct Window *menu_window;
 
 	struct Space *active;   // Non-null
 };
@@ -71,6 +96,12 @@ struct Window {
 	struct river_window_v1 *obj;
 	struct river_node_v1 *node;
 
+	char *title, *app_id;
+	struct Surface *frame[4];
+	bool csd; // Client owns the header and its controls.
+	struct Rect restore;
+	enum Snap snap;
+	bool minimized, desktop_hidden, raise;
 	bool maximized;  // The window has been inform_maximized
 	bool fullscreen; // The window is fullscreen
 	bool fake_fullscreen; // The window acts as if fullscreen
@@ -97,16 +128,25 @@ struct Seat {
 	struct river_layer_shell_seat_v1 *ls;
 	struct wl_list xkb_bindings;  // XkbBinding
 
+	bool keyboard;
+	struct wl_seat *input;
+	struct wl_pointer *pointer;
+	struct wl_keyboard *keys;
+	struct xkb_state *key_state;
+	struct Surface *hover, *preview;
+	int x, y;
+	uint32_t last_click;
+	struct Window *last_title;
+	bool op_release, dragged;
 	bool warp;              // Warp pointer to focused window
 	bool moved;             // The pointer has moved since last manage
 	struct Window *entered; // This window has been entered
 
 	bool ls_focused;        // Layer shell surface has focus
 	struct Space *focused;  // Non-null
-	int index;             // Position in the seat list: picks colour and cursor theme
+	int index;             // Stable seat name suffix, or -1 for default
 	bool cursor_set;        // Cursor theme has been sent to the compositor
 	struct Window *focused_window; // Per-seat keyboard focus; may be null
-	                           // or stale (falls back to Space->focused)
 
 	// Interactive pointer operation state (river_seat_v1 op API)
 	struct Window *op_window;  // Window being moved/resized; may be null
@@ -141,6 +181,7 @@ struct Binddef {
 };
 
 struct WindowManager {
+	struct Seat *last_seat;
 	struct wl_list outputs; // Output
 	struct wl_list windows; // Window
 	struct wl_list seats;   // Seat
@@ -162,6 +203,26 @@ extern bool any_space(struct Space *);
 extern struct Output *active_on_output(struct Space *);
 extern struct Space *create_space(void);
 extern void collect_space(struct Space *);
+
+
+// desktop.c
+void desktop_global(struct wl_registry *, uint32_t, const char *, uint32_t);
+bool desktop_ready(void);
+bool desktop_focus_menu(struct Seat *);
+int panel_watch(void);
+void panel_read(void);
+void panel_layout(struct Output *);
+void panel_output(struct Output *, struct wl_registry *, uint32_t);
+void desktop_seat(struct Seat *, uint32_t);
+void desktop_remove_seat(struct Seat *);
+void desktop_remove_output(struct Output *);
+void desktop_remove_window(struct Window *);
+void desktop_render(void);
+void render_frame(struct Window *);
+void set_snap(struct Window *, enum Snap);
+void minimize_window(struct Window *);
+void manage_pointer_op(struct Seat *);
+struct Output *pointer_output(struct Seat *);
 
 
 // layout.c
@@ -194,7 +255,7 @@ extern void finish_pointer_op(struct Seat *seat);
 
 // Called during the render sequence
 extern void render_space(struct Space *);
-extern void render_seat_focus(struct Seat *);
+
 
 
 // bindings.c
@@ -254,11 +315,9 @@ extern int static_spaces;
 extern void (*default_layout)(struct Space *, struct Rect);
 extern bool default_floating;  // New windows are floating by default (config)
 
-extern uint32_t border_color[4];
 extern uint32_t focused_color[4];
 // One colour per seat, in seat order (red, green, blue, amber)
 extern uint32_t seat_colors[][4];
-extern uint32_t shared_focus_color[4];
 extern const int seat_color_count;
 
 extern int monocle_borderpx;

@@ -55,8 +55,17 @@ static void activate_space(struct Seat *seat, struct Space *space) {
 	if (active_on_output(space) == NULL)
 		space->output = seat->focused->output;
 
+	if (!space->output)
+		return;
 	if (space->output->active != space) {
 		struct Space *tmp = space->output->active;
+		struct Seat *other;
+		wl_list_for_each(other, &wm.seats, link) {
+			if (other->focused == tmp) {
+				other->focused = space;
+				other->focused_window = NULL;
+			}
+		}
 		space->output->active = space;
 		collect_space(tmp);
 	}
@@ -81,7 +90,7 @@ static struct Window *next_window(struct Window *window, struct wl_list *list) {
 
 	struct Window *w;
 	wl_list_for_each(w, list, link)
-		if (w->space == window->space)
+		if (w->space == window->space && !w->minimized)
 			return w;
 	return NULL;
 }
@@ -94,7 +103,7 @@ static struct Window *prev_window(struct Window *window, struct wl_list *list) {
 
 	struct Window *w;
 	wl_list_for_each_reverse(w, list, link)
-		if (w->space == window->space)
+		if (w->space == window->space && !w->minimized)
 			return w;
 	return NULL;
 }
@@ -207,6 +216,7 @@ extern void binding_toggle_floating(struct Seat *seat, union Arg arg) {
 		return;
 	if (window->floating) {
 		// Float -> tile: hand the window back to the space layout.
+		set_snap(window, FREE);
 		window->floating = false;
 		window->layout.width = window->layout.height = -1;
 	} else {
@@ -335,6 +345,7 @@ extern void binding_move_to_next_idle_space(struct Seat *seat, union Arg arg) {
 
 static void xkb_binding_handle_pressed(void *data, struct river_xkb_binding_v1 *obj) {
 	struct XkbBinding *binding = data;
+	wm.last_seat = binding->seat;
 	binding->dispatch(binding->seat, binding->arg);
 }
 

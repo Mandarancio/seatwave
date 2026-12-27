@@ -1,0 +1,163 @@
+#!/usr/bin/env python3
+"""MPX desktop surfaces and live panel preferences."""
+import json
+from pathlib import Path
+import signal
+import subprocess
+import tempfile
+
+# Layer-shell must interpose Wayland symbols before GTK is loaded.
+import ctypes
+ctypes.CDLL("libgtk4-layer-shell.so.0", mode=ctypes.RTLD_GLOBAL)
+
+import gi
+gi.require_version("Gtk4LayerShell", "1.0")
+gi.require_version("Gtk", "4.0")
+gi.require_version("Gdk", "4.0")
+from gi.repository import Gtk4LayerShell as Layer, Gtk, Gdk, Gio, GLib, Pango
+import appearance as style
+from wallpaper import background
+
+
+def launch(*args):
+    subprocess.Popen(args)
+
+
+def shortcut(name, icon, action):
+    content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+    content.append(Gtk.Image(gicon=icon, pixel_size=46))
+    content.append(Gtk.Label(label=name, max_width_chars=12, ellipsize=Pango.EllipsizeMode.END))
+    button = Gtk.Button(child=content, tooltip_text=name)
+    button.add_css_class("shortcut")
+    button.connect("clicked", lambda _: action())
+    return button
+
+
+def shortcuts(prefs, folder):
+    yield shortcut("Home", Gio.ThemedIcon.new("user-home"), lambda: launch("xdg-open", str(Path.home())))
+    yield shortcut("Trash", Gio.ThemedIcon.new("user-trash"), lambda: launch("gio", "open", "trash:///"))
+    yield shortcut("Settings", Gio.ThemedIcon.new("preferences-system"),
+                   lambda: launch("mpx-settings", "--desktop"))
+    for app_id in prefs["shortcuts"]:
+        app = style.app_info(app_id)
+        if app:
+            yield shortcut(app.get_display_name(), style.icon(app),
+                           lambda a=app: launch("mpx-launch", a.get_filename()))
+    if folder.is_dir():
+        for path in sorted(folder.iterdir()):
+            if path.name.startswith("."):
+                continue
+            try:
+                info = Gio.File.new_for_path(str(path)).query_info("standard::icon", 0)
+            except GLib.Error:
+                continue
+            yield shortcut(path.name, info.get_icon(), lambda p=path: launch("xdg-open", str(p)))
+
+
+class Desktop:
+    def __init__(self, app):
+        self.app = app
+        self.windows = []
+        self.buttons = []
+        self.pending = None
+        self.bar = None
+        self.last_panel = None
+        self.directory = tempfile.TemporaryDirectory(prefix="mpx-panel-")
+        self.config = Path(self.directory.name) / "panel.json"
+        self.monitors = Gdk.Display.get_default().get_monitors()
+        self.monitors.connect("items-changed", self.queue)
+        path = GLib.get_user_special_dir(GLib.UserDirectory.DIRECTORY_DESKTOP)
+        self.folder = Path(path) if path and Path(path) != Path.home() else Path.home() / "Desktop"
+        style.CONFIG.mkdir(parents=True, exist_ok=True)
+        self.watchers = []
+        for path in (style.CONFIG, self.folder):
+            watcher = Gio.File.new_for_path(str(path)).monitor_directory(Gio.FileMonitorFlags.NONE)
+            watcher.connect("changed", self.config_changed if path == style.CONFIG else self.queue)
+            self.watchers.append(watcher)
+        css = Gtk.CssProvider()
+        css.load_from_string("""
+            .shortcut { background: transparent; border: none; box-shadow: none; padding: 9px;
+                        border-radius: 14px; color: white; text-shadow: 0 1px 3px #000;
+                        font-size: 13px; font-weight: 600; }
+            .shortcut:hover { background: rgba(255,255,255,0.17); }
+            .shortcut:active { background: rgba(116,187,255,0.38); }
+            .shortcut image { -gtk-icon-shadow: 0 2px 6px rgba(0,0,0,0.35); }
+        """)
+        Gtk.StyleContext.add_provider_for_display(Gdk.Display.get_default(), css, 600)
+        self.reload()
+
+    def config_changed(self, watcher, file, other, event):
+        if any(f and f.get_path() == str(style.PREFS) for f in (file, other)):
+            self.queue()
+
+    def queue(self, *_):
+        if not self.pending:
+            self.pending = GLib.timeout_add(180, self.reload)
+
+    def reload(self):
+        # A GTK click completes on release. Keep its widget alive until then.
+        if any(b.get_state_flags() & Gtk.StateFlags.ACTIVE for b in self.buttons):
+            return GLib.SOURCE_CONTINUE
+        self.buttons.clear()
+        self.pending = None
+        prefs = style.read()
+        layouts = style.profiles(prefs)
+        panel = style.panels(prefs, [m.get_connector() for m in self.monitors])
+        if panel != self.last_panel:
+            self.config.write_text(json.dumps(panel))
+            if not panel:
+                if self.bar and self.bar.poll() is None:
+                    self.bar.terminate()
+                self.bar = None
+            elif self.bar and self.bar.poll() is None:
+                self.bar.send_signal(signal.SIGUSR2)
+            else:
+                self.bar = subprocess.Popen(["waybar", "-c", self.config, "-s", style.BASE / "waybar.css"])
+            self.last_panel = panel
+        old, self.windows = self.windows, []
+        for monitor in self.monitors:
+            window = Gtk.ApplicationWindow(application=self.app)
+            Layer.init_for_window(window)
+            Layer.set_namespace(window, "mpx-desktop")
+            Layer.set_monitor(window, monitor)
+            Layer.set_layer(window, Layer.Layer.BACKGROUND)
+            Layer.set_keyboard_mode(window, Layer.KeyboardMode.NONE)
+            Layer.set_exclusive_zone(window, -1)
+            for edge in (Layer.Edge.TOP, Layer.Edge.BOTTOM, Layer.Edge.LEFT, Layer.Edge.RIGHT):
+                Layer.set_anchor(window, edge, True)
+            overlay = Gtk.Overlay(child=background(prefs))
+            context = Gtk.GestureClick(button=3)
+            context.connect("pressed", lambda *_: launch("mpx-settings", "--desktop"))
+            overlay.add_controller(context)
+            if prefs["icons"]:
+                grid = Gtk.Grid(column_spacing=4, row_spacing=4, halign=Gtk.Align.START,
+                                valign=Gtk.Align.START, margin_start=15)
+                top, bottom = style.margins(style.profile(layouts, monitor.get_connector()))
+                rows = max(1, (monitor.get_geometry().height - top - bottom - 26)//94)
+                for i, item in enumerate(shortcuts(prefs, self.folder)):
+                    self.buttons.append(item)
+                    grid.attach(item, i//rows, i % rows, 1, 1)
+                scroll = Gtk.ScrolledWindow(child=grid, margin_top=16 + top, margin_bottom=10 + bottom)
+                overlay.add_overlay(scroll)
+            window.set_child(overlay)
+            window.present()
+            self.windows.append(window)
+        for window in old:
+            window.destroy()
+        return False
+
+    def close(self):
+        if self.bar and self.bar.poll() is None:
+            self.bar.terminate()
+        self.directory.cleanup()
+
+
+def start(app):
+    app.hold()
+    desktop = Desktop(app)
+    app.connect("shutdown", lambda *_: desktop.close())
+
+
+app = Gtk.Application(application_id="org.mpx.Desktop", flags=Gio.ApplicationFlags.NON_UNIQUE)
+app.connect("activate", start)
+app.run()

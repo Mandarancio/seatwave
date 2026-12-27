@@ -18,6 +18,7 @@
 // Copyright 2026 Isaac Freund, 2026 Jack Conger.  All rights reserved.
 
 #include <stdio.h>
+#include <stdlib.h>
 #include "jrwm.h"
 
 // Private functions for window management and rendering
@@ -26,21 +27,12 @@ static bool valid_rect(struct Rect r) {
 	return r.width >= 0 && r.height >= 0;
 }
 
-// Forward declaration: applied during the manage sequence (see
-// manage_seat_focus), defined below with the other pointer-op functions.
-static void apply_pointer_op(struct Seat *seat, struct Window *window);
-
 // In-place shrink the boundaries of a Rect to accommodate the given border radius
 static void subtract_border(struct Rect *rect, int32_t border) {
 	rect->x = rect->x + border;
 	rect->y = rect->y + border;
 	rect->width  = (rect->width  - border * 2 < 0) ? 0 : rect->width  - border * 2;
 	rect->height = (rect->height - border * 2 < 0) ? 0 : rect->height - border * 2;
-}
-
-static void render_border(struct Window *window, int thickness, uint32_t *color) {
-	river_window_v1_set_borders(window->obj, 15, thickness,
-			color[0], color[1], color[2], color[3]);
 }
 
 static void unfullscreen_window(struct Window *window) {
@@ -114,71 +106,84 @@ extern void replace_output(struct Output *output) {
 
 // Find a Space for this Window to be in
 extern void place_window(struct Window *window) {
-	// If there is one, pick the first Seat's focused Space
-	// TODO: Pick the correct Seat, once we have a way to know what that is
-	if (!wl_list_empty(&wm.seats)) {
-		struct Seat *seat = wl_container_of(wm.seats.next, seat, link);
-		window->space = seat->focused;
+	struct Seat *seat = wm.last_seat;
+	if (!seat) {
+		// Prefer a connected pair over an offline configured seat.
+		struct Seat *candidate;
+		wl_list_for_each_reverse(candidate, &wm.seats, link) {
+			if (candidate->keyboard || candidate->pointer)
+				seat = candidate;
+			if (candidate->keyboard && candidate->pointer)
+				break;
+		}
 	}
-
-	// Fallback: just pick the first Space
-	if (window->space == NULL)
-		window->space = wl_container_of(wm.spaces.next, window->space, link);
+	window->space = seat ? seat->focused : wl_container_of(wm.spaces.next, window->space, link);
 	window->space->focused = window;
+	window->raise = true;
+	if (seat)
+		seat_focus_window(seat, window);
 }
 
-// Place this floating Window on its Output
-extern void float_window(struct Window *window) {
+void float_window(struct Window *window) {
 	struct Output *output = active_on_output(window->space);
-	if (output == NULL)
+	if (!output)
 		return;
-
-	struct Rect bounds = output->windowed;
-	window->layout.width = MIN(window->layout.width, bounds.width);
-	window->layout.height = MIN(window->layout.height, bounds.height);
-	window->layout.x = MAX(bounds.x, (bounds.width - window->layout.width)/2);
-	window->layout.y = MAX(bounds.y, (bounds.height - window->layout.height)/2);
+	struct Rect b = snap_rect(output->windowed, MAXIMIZE, window->csd);
+	struct Rect *r = &window->layout;
+	r->width = MIN(r->width, b.width);
+	r->height = MIN(r->height, b.height);
+	r->x = b.x + (b.width - r->width)/2;
+	r->y = b.y + (b.height - r->height)/2;
 }
 
-// Replace this Window with any other where necessary
-extern void replace_window(struct Window *window) {
+void replace_window(struct Window *window) {
+	struct Space *space = window->space;
+	struct Window *w, *replacement = NULL;
+	wl_list_for_each(w, &wm.windows, link) {
+		if (w != window && w->space == space && !w->minimized) {
+			replacement = w;
+			break;
+		}
+	}
+	if (space->focused == window)
+		space->focused = replacement;
+	if (space->layout_state == window)
+		space->layout_state = NULL;
 	struct Seat *seat;
-	// Unclear if this is even possible, but let's play it safe
-	wl_list_for_each(seat, &wm.seats, link)
+	wl_list_for_each(seat, &wm.seats, link) {
 		if (seat->entered == window)
 			seat->entered = NULL;
-
-	bool focused_somewhere = window->space->focused == window;
-	wl_list_for_each(seat, &wm.seats, link)
-		if (seat->focused_window == window)
-			focused_somewhere = true;
-	if (!focused_somewhere)
-		return;
-	struct Window *r, *replacement = NULL;
-
-	// Focus the previous window in the space, else the first, else none
-	wl_list_for_each_reverse(r, &window->link, link) {
-		if (&r->link == &wm.windows)
-			break;
-		if (r->space == window->space) {
-			replacement = r;
-			break;
+		if (seat->last_title == window)
+			seat->last_title = NULL;
+		if (seat->op_window == window) {
+			seat->op_window = NULL;
+			seat->op_pending = false;
+			seat->op_release = seat->op_started;
 		}
-	}
-	if (replacement == NULL) {
-		wl_list_for_each(r, &window->link, link) {
-			if (&r->link == &wm.windows)
-				break;
-			if (r->space == window->space) {
-				replacement = r;
-				break;
-			}
-		}
-	}
-	window->space->focused = replacement;
-	wl_list_for_each(seat, &wm.seats, link)
 		if (seat->focused_window == window)
 			seat->focused_window = replacement;
+	}
+}
+
+void minimize_window(struct Window *w) {
+	w->minimized = true;
+	w->exit_fullscreen = w->fullscreen;
+	replace_window(w);
+}
+
+void set_snap(struct Window *w, enum Snap snap) {
+	if (w->snap == snap)
+		return;
+	if (w->snap == FREE) {
+		w->restore = w->layout;
+		w->float_requested = false;
+	}
+	w->floating = true;
+	w->snap = snap;
+	if (snap == FREE) {
+		w->layout = w->restore;
+		w->float_requested = !w->layout.width;
+	}
 }
 
 // Find a Space for this Seat to focus on
@@ -197,7 +202,7 @@ extern void monocle_layout(struct Space *space, struct Rect bounds) {
 		space->layout_state = space->focused;
 	}
 	wl_list_for_each(window, &wm.windows, link) {
-		if (window->space != space || window->floating)
+		if (window->space != space || window->floating || window->minimized)
 			continue;
 		if (window != top) {
 			// HACK: Intentionally invalidate Rect to prevent rendering
@@ -208,8 +213,7 @@ extern void monocle_layout(struct Space *space, struct Rect bounds) {
 			river_window_v1_inform_maximized(window->obj);
 			window->maximized = true;
 		}
-		subtract_border(&bounds, monocle_borderpx);
-		window->layout = bounds;
+		window->layout = snap_rect(bounds, MAXIMIZE, window->csd);
 	}
 }
 
@@ -219,13 +223,13 @@ extern void tiled_layout(struct Space *space, struct Rect bounds) {
 	int count = 0, w = 0, rightwidth = bounds.width, stackheight = bounds.height;
 	struct Window *window;
 	wl_list_for_each(window, &wm.windows, link) {
-		if (window->space == space && !window->floating)
+		if (window->space == space && !window->floating && !window->minimized)
 			count++;
 	}
 	int max_main_depth = space->tiled_max_depth;
 	int cur_main_depth = MIN(count, max_main_depth);
 	wl_list_for_each(window, &wm.windows, link) {
-		if (window->space != space || window->floating)
+		if (window->space != space || window->floating || window->minimized)
 			continue;
 		if (window->maximized) {
 			river_window_v1_inform_unmaximized(window->obj);
@@ -252,7 +256,7 @@ extern void tiled_layout(struct Space *space, struct Rect bounds) {
 			stackheight = bounds.height;
 		}
 
-		subtract_border(&window->layout, tiled_borderpx);
+		window->layout = snap_rect(window->layout, MAXIMIZE, window->csd);
 		w++;
 	}
 }
@@ -265,6 +269,7 @@ extern void tiled_layout(struct Space *space, struct Rect bounds) {
 extern void manage_window_deferred(struct Window *window) {
 	if (window->set_capabilities) {
 		river_window_v1_set_capabilities(window->obj,
+				RIVER_WINDOW_V1_CAPABILITIES_MINIMIZE |
 				RIVER_WINDOW_V1_CAPABILITIES_MAXIMIZE |
 				RIVER_WINDOW_V1_CAPABILITIES_FULLSCREEN);
 		window->set_capabilities = false;
@@ -304,46 +309,27 @@ extern void manage_window_deferred(struct Window *window) {
 struct Window *seat_window(struct Seat *seat) {
 	if (seat->focused_window != NULL && seat->focused_window->space == seat->focused)
 		return seat->focused_window;
-	return seat->focused->focused;
+	return NULL;
 }
 
 void seat_focus_window(struct Seat *seat, struct Window *window) {
 	if (window == NULL)
 		return;
+	wm.last_seat = seat;
+	window->minimized = window->desktop_hidden = false;
+	window->raise = true;
 	seat->focused = window->space;
 	seat->focused_window = window;
 	window->space->focused = window;
 }
 
 extern void manage_seat_focus(struct Seat *seat) {
-	// Give every seat its own cursor theme so the pointers can be told apart.
-	// Physical seats get a badge theme (mpx-seat-N); the default seat has no
-	// pointer of its own, but wlroots still renders one with the system
-	// theme -- that "ghost arrow" is hidden with a fully transparent theme.
-	if (!seat->cursor_set) {
+	if (!seat->cursor_set && seat->index >= 0) {
 		char theme[32];
-		if (seat->index >= 0)
-			snprintf(theme, sizeof theme, "mpx-seat-%d", seat->index + 1);
-		else
-			snprintf(theme, sizeof theme, "mpx-default");
+		snprintf(theme, sizeof theme, "mpx-seat-%d", seat->index + 1);
 		river_seat_v1_set_xcursor_theme(seat->obj, theme, 24);
-		// The theme ships a file for every pointer-shaped
-		// cursor name, so whichever name the compositor looks up
-		// ("default", "left_ptr", ...) resolves correctly.
 		seat->cursor_set = true;
 	}
-
-	// Start a pending interactive pointer operation. op_start_pointer is
-	// only valid during the manage sequence; while an op is in flight the
-	// compositor keeps the window on top and delivers pointer deltas, and
-	// the seat keeps its focus (no focus_window during an op).
-	if (seat->op_pending) {
-		river_seat_v1_op_start_pointer(seat->obj);
-		seat->op_pending = false;
-		seat->op_started = true;
-	}
-	if (seat->op_window != NULL)
-		apply_pointer_op(seat, seat->op_window);
 
 	// Change focus, if necessary
 	if (seat->moved && seat->entered != NULL && !seat->op_started)
@@ -353,7 +339,9 @@ extern void manage_seat_focus(struct Seat *seat) {
 	// Propagate focus information to River
 	if (seat->focused->output != NULL)
 		river_layer_shell_output_v1_set_default(seat->focused->output->ls);
-	if (focus != NULL && !seat->op_started)
+	if (desktop_focus_menu(seat)) {
+		seat->warp = false;
+	} else if (focus != NULL && active_on_output(focus->space) && !seat->op_started)
 		river_seat_v1_focus_window(seat->obj, focus->obj);
 	else if (seat->op_window == NULL)
 		river_seat_v1_clear_focus(seat->obj);
@@ -375,104 +363,103 @@ extern void manage_seat_focus(struct Seat *seat) {
 	}
 	seat->warp = false;
 	seat->moved = false;
-	seat->entered = NULL;
-
-	// End the pointer operation once all buttons are released; the
-	// op_end request is only valid during the manage sequence.
-	if (seat->op_window != NULL && !seat->op_pending)
-		river_seat_v1_op_end(seat->obj);
 }
 
-
-// Interactive pointer operations (river_seat_v1 op API)
-//
-// A pointer operation is one river_seat_v1 op: the client asks for an
-// interactive move/resize (river_window_v1.pointer_move_requested /
-// pointer_resize_requested), the WM starts an op with
-// river_seat_v1.op_start_pointer, and the compositor then reports cumulative
-// pointer deltas (op_delta) and release (op_release). The WM applies the
-// deltas by updating the window's layout rect each manage sequence.
-
-// Begin an interactive move/resize of window. Deferred to the manage
-// sequence: op_start_pointer is only valid there.
-extern void start_pointer_op(struct Seat *seat, struct Window *window, uint32_t edges) {
-	if (seat->op_pending || seat->op_started)
-		return;
-	if (window == NULL || !valid_rect(window->layout))
-		return;
-
-	seat->op_window = window;
-	seat->op_dx = 0;
-	seat->op_dy = 0;
-	seat->op_start_x = window->layout.x;
-	seat->op_start_y = window->layout.y;
-	seat->op_start_w = window->layout.width;
-	seat->op_start_h = window->layout.height;
-	seat->op_edges = edges;
-	seat->op_pending = true;
-	seat->op_started = false;
-}
-
-// Apply cumulative pointer deltas to the op window's layout. Called from the
-// op_delta event, before the manage sequence that follows it.
-extern void update_pointer_op(struct Seat *seat, int32_t dx, int32_t dy) {
-	if (seat->op_window == NULL || !seat->op_started)
-		return;
-	seat->op_dx = dx;
-	seat->op_dy = dy;
-}
-
-// Tear down op state; called from op_release. The op_end request is sent
-// from the manage sequence (see manage_seat_focus).
-extern void finish_pointer_op(struct Seat *seat) {
-	if (seat->op_window == NULL)
-		return;
-	seat->op_window = NULL;
-	seat->op_started = false;
-	seat->op_pending = false;
-	seat->op_dx = 0;
-	seat->op_dy = 0;
-	seat->op_edges = 0;
-}
-
-// Apply the op's deltas to window->layout. Floating windows are centred on
-// the output (float_window) so drags feel natural; tiled windows keep their
-// tiled size (propose_dimensions). The op window is kept on top
-// (place_top) for the duration so it doesn't jump behind tiled windows.
-static void apply_pointer_op(struct Seat *seat, struct Window *window) {
-	struct Rect layout;
-
-	if (window->floating) {
-		layout = window->layout;
-		layout.x = seat->op_start_x + seat->op_dx;
-		layout.y = seat->op_start_y + seat->op_dy;
-
-		if (seat->op_edges != 0) {
-			// Resize: anchor the edge opposite the dragged one.
-			if (seat->op_edges & RIVER_WINDOW_V1_EDGES_LEFT)
-				layout.width = seat->op_start_w - seat->op_dx;
-			if (seat->op_edges & RIVER_WINDOW_V1_EDGES_TOP)
-				layout.height = seat->op_start_h - seat->op_dy;
-			if (seat->op_edges & RIVER_WINDOW_V1_EDGES_RIGHT)
-				layout.width = seat->op_start_w + seat->op_dx;
-			if (seat->op_edges & RIVER_WINDOW_V1_EDGES_BOTTOM)
-				layout.height = seat->op_start_h + seat->op_dy;
-
-			// Clamp to a usable minimum size.
-			if (layout.width < 100)  layout.width = 100;
-			if (layout.height < 60) layout.height = 60;
-		}
-		window->layout = layout;
-		float_window(window);
-	} else {
-		// Tiled: keep the space layout size; just move the origin.
-		layout = window->layout;
-		layout.x = seat->op_start_x + seat->op_dx;
-		layout.y = seat->op_start_y + seat->op_dy;
-		window->layout = layout;
+struct Output *pointer_output(struct Seat *seat) {
+	struct Output *o;
+	wl_list_for_each(o, &wm.outputs, link) {
+		struct Rect r = o->real;
+		if (seat->pointer_x >= r.x && seat->pointer_x < r.x + r.width &&
+		    seat->pointer_y >= r.y && seat->pointer_y < r.y + r.height)
+			return o;
 	}
+	return NULL;
+}
 
-	river_node_v1_place_top(window->node);
+void start_pointer_op(struct Seat *s, struct Window *w, uint32_t edges) {
+	if (!w || w->fullscreen || !valid_rect(w->layout) || s->op_started || s->op_pending)
+		return;
+	struct Seat *other;
+	wl_list_for_each(other, &wm.seats, link)
+		if (other->op_window == w)
+			return;
+	seat_focus_window(s, w);
+	s->op_window = w;
+	s->op_dx = s->op_dy = 0;
+	s->op_start_x = w->layout.x;
+	s->op_start_y = w->layout.y;
+	s->op_start_w = w->layout.width;
+	s->op_start_h = w->layout.height;
+	s->op_edges = edges;
+	s->op_pending = true;
+	s->dragged = false;
+}
+
+void update_pointer_op(struct Seat *s, int32_t dx, int32_t dy) {
+	s->op_dx = dx;
+	s->op_dy = dy;
+}
+
+void finish_pointer_op(struct Seat *s) {
+	s->op_release = true;
+}
+
+// Process the final cumulative motion before ending the grab and proposing sizes.
+void manage_pointer_op(struct Seat *s) {
+	struct Window *w = s->op_window;
+	if (s->op_pending) {
+		river_seat_v1_op_start_pointer(s->obj);
+		s->op_pending = false;
+		s->op_started = true;
+	}
+	int dx = s->op_dx, dy = s->op_dy;
+	if (w && (s->dragged || abs(dx) >= 3 || abs(dy) >= 3)) {
+		w->floating = true;
+		bool snapped = w->snap != FREE;
+		w->snap = FREE;
+		w->float_requested = false;
+		if (!s->dragged && !s->op_edges && snapped && w->restore.width > 0) {
+			s->op_start_w = w->restore.width;
+			s->op_start_h = w->restore.height;
+			s->op_start_x = s->pointer_x - dx - s->op_start_w / 2;
+			s->op_start_y = s->pointer_y - dy + (w->csd ? -TITLE / 2 : TITLE / 2);
+		}
+		s->dragged = true;
+		s->last_title = NULL;
+		struct Rect r = {s->op_start_x, s->op_start_y, s->op_start_w, s->op_start_h};
+		if (s->op_edges) {
+			w->layout = resize_rect(r, s->op_edges, dx, dy);
+		} else {
+			r.x += dx;
+			r.y += dy;
+			w->layout = r;
+			struct Output *o = pointer_output(s);
+			if (s->op_release && o) {
+				if (w->space != o->active) {
+					replace_window(w);
+					w->space = o->active;
+					seat_focus_window(s, w);
+				}
+				w->layout.y = MAX(r.y, o->windowed.y + (w->csd ? 0 : TITLE) + FRAME);
+				enum Snap target = snap_at(o->real, s->pointer_x, s->pointer_y);
+				if (target != FREE) {
+					w->layout = (struct Rect){s->op_start_x, s->op_start_y,
+						s->op_start_w, s->op_start_h};
+					if (w->layout.x < o->windowed.x || w->layout.y < o->windowed.y ||
+					    w->layout.x >= o->windowed.x + o->windowed.width ||
+					    w->layout.y >= o->windowed.y + o->windowed.height)
+						float_window(w);
+					set_snap(w, target);
+				}
+			}
+		}
+	}
+	if (s->op_release) {
+		if (s->op_started)
+			river_seat_v1_op_end(s->obj);
+		s->op_window = NULL;
+		s->op_started = s->op_release = s->dragged = false;
+	}
 }
 
 // Perform the main, per-Space, manage sequence logic
@@ -486,16 +473,45 @@ extern void manage_space(struct Space *space) {
 
 	struct Window *window;
 	wl_list_for_each(window, &wm.windows, link) {
-		if (window->space != output->active || !valid_rect(window->layout))
+		if (window->space != space || window->minimized)
 			continue;
 		if (window->fullscreen && window->space->focused != window)
 			unfullscreen_window(window);
-		if (window->floating)
+		if (window->fullscreen)
+			continue;
+		if (window->floating) {
+			if (window->snap != FREE)
+				window->layout = snap_rect(output->windowed, window->snap, window->csd);
+			bool max = window->snap == MAXIMIZE;
+			if (max != window->maximized) {
+				if (max) river_window_v1_inform_maximized(window->obj);
+				else river_window_v1_inform_unmaximized(window->obj);
+				window->maximized = max;
+			}
+		}
+		if (!valid_rect(window->layout))
+			continue;
+		// Keep a title handle reachable after workspace moves or output changes.
+		if (window->floating && window->snap == FREE && !window->float_requested) {
+			struct Seat *seat;
+			bool moving = false;
+			wl_list_for_each(seat, &wm.seats, link)
+				if (seat->op_window == window) moving = true;
+			if (!moving) {
+				struct Rect b = snap_rect(output->windowed, MAXIMIZE, window->csd);
+				struct Rect *r = &window->layout;
+				r->width = MIN(b.width, r->width);
+				r->height = MIN(b.height, r->height);
+				r->x = MAX(b.x, MIN(r->x, b.x + b.width - r->width));
+				r->y = MAX(b.y, MIN(r->y, b.y + b.height - r->height));
+			}
+		}
+		if (window->csd)
 			river_window_v1_use_csd(window->obj);
 		else
 			river_window_v1_use_ssd(window->obj);
 		river_window_v1_set_tiled(window->obj,
-				(window->floating) ? 0 : 15);
+				(window->floating && window->snap == FREE) ? 0 : 15);
 		river_window_v1_propose_dimensions(window->obj,
 				window->layout.width,
 				window->layout.height);
@@ -510,52 +526,15 @@ extern void render_space(struct Space *space) {
 
 	struct Window *window;
 	wl_list_for_each(window, &wm.windows, link) {
-		if (window->space != space || !valid_rect(window->layout))
+		if (window->space != space || window->minimized || !valid_rect(window->layout))
 			continue;
-		if (window->floating)
+		if (window->raise && window->space->focused == window) {
 			river_node_v1_place_top(window->node);
-		else if (space->focused && window != space->focused)
-			river_node_v1_place_bottom(window->node);
+		}
+		window->raise = false;
+		render_frame(window);
 		river_window_v1_show(window->obj);
 		river_node_v1_set_position(window->node,
 				window->layout.x, window->layout.y);
-		if (window->floating)
-			render_border(window, 0, border_color);
-		else if (space->layout == monocle_layout)
-			render_border(window, monocle_borderpx, border_color);
-		else
-			render_border(window, tiled_borderpx, border_color);
 	}
-}
-
-extern void render_seat_focus(struct Seat *seat) {
-	// Only draw a border for seats that have *explicitly* focused a window.
-	// Using seat_window() here would fall back to space->focused, causing a
-	// seat that never clicked to paint its colour on whatever the space has
-	// focused — the "stuck green border" bug.
-	struct Window *window = seat->focused_window;
-	if (window == NULL || seat->ls_focused)
-		return;
-
-	// Pick this seat's colour. Index -1 is the default seat (no per-seat
-	// colour); out-of-range indices also fall back to the default colour.
-	uint32_t *color = (seat->index >= 0 && seat->index < seat_color_count)
-		? seat_colors[seat->index] : focused_color;
-
-	// Show a neutral (white) border only when another seat has also
-	// *explicitly* focused this same window.
-	struct Seat *other;
-	wl_list_for_each(other, &wm.seats, link)
-		if (other != seat && !other->ls_focused &&
-				other->focused_window == window)
-			color = shared_focus_color;
-
-	if (window->floating) {
-		render_border(window, 0, color);
-		river_node_v1_place_top(window->node);
-	}
-	else if (seat->focused->layout == monocle_layout)
-		render_border(window, monocle_borderpx, color);
-	else
-		render_border(window, tiled_borderpx, color);
 }

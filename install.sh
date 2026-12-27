@@ -1,0 +1,25 @@
+#!/bin/sh
+# Install an opt-in session. Leave existing River startup files alone.
+set -eu
+cd "$(dirname "$0")"
+prefix=${HOME}/.local
+lib=$prefix/lib/mpx-river
+config=${XDG_CONFIG_HOME:-$HOME/.config}/river
+make -C jrwm check
+python3 session/test_displays.py
+python3 session/test_appearance.py
+python3 session/test_launch.py
+python3 session/test_cursors.py
+cargo build --manifest-path river-seat-config/Cargo.toml --release --locked
+install -d "$lib" "$prefix/bin" "$config"
+install -m755 jrwm/jrwm session/river-init session/river-outputs session/mpx-lock \
+    session/mpx-settings session/mpx-launch session/mpx-desktop session/make-seat-cursors "$lib/"
+install -m755 "${CARGO_TARGET_DIR:-river-seat-config/target}/release/river-multi-seat-configurator" \
+    "$lib/river-seat-config"
+install -m644 session/displays.py session/appearance.py session/wallpaper.py session/personalize.py session/settings.css session/waybar.jsonc session/waybar.css "$lib/"
+if [ ! -e "$config/seats.conf" ]; then
+    install -m644 session/seats.conf "$config/"
+fi
+"$lib/make-seat-cursors"
+install -m755 session/mpx-river "$prefix/bin/"
+echo "Start from a TTY with $prefix/bin/mpx-river"

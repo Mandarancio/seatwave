@@ -1,0 +1,55 @@
+#!/usr/bin/env python3
+"""Launch an installed application and report failures from D-Bus activation."""
+import subprocess
+import sys
+
+from gi.repository import Gio, GLib
+try:
+    from gi.repository import GioUnix
+except ImportError:
+    GioUnix = Gio
+
+
+def launch(path):
+    app = GioUnix.DesktopAppInfo.new_from_filename(path)
+    loop = GLib.MainLoop()
+    errors = []
+
+    def finished(source, result):
+        try:
+            source.launch_uris_finish(result)
+        except GLib.Error as error:
+            errors.append(error)
+        finally:
+            loop.quit()
+
+    app.launch_uris_async([], None, None, finished)
+    loop.run()
+    if not errors:
+        return
+    error = errors[0]
+    # Retry only when the bus could not start the service. A timeout may
+    # already have opened a window. Let GIO parse Exec and its field codes.
+    if not app.get_boolean("DBusActivatable") or Gio.DBusError.get_remote_error(error) not in (
+        "org.freedesktop.DBus.Error.ServiceUnknown",
+        "org.freedesktop.DBus.Error.Spawn.ExecFailed",
+        "org.freedesktop.DBus.Error.Spawn.ServiceNotFound",
+    ) or not app.get_commandline():
+        raise error
+    entry = GLib.KeyFile()
+    entry.load_from_file(path, GLib.KeyFileFlags.NONE)
+    entry.set_boolean("Desktop Entry", "DBusActivatable", False)
+    GioUnix.DesktopAppInfo.new_from_keyfile(entry).launch([], None)
+
+
+if __name__ == "__main__":
+    try:
+        launch(sys.argv[1])
+    except (GLib.Error, OSError, TypeError) as error:
+        print(f"Could not launch {sys.argv[1]}: {error}", file=sys.stderr)
+        try:
+            subprocess.run(["notify-send", "--", "Could not open application",
+                            GLib.markup_escape_text(str(error))], timeout=4)
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+        sys.exit(1)

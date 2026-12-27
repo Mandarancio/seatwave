@@ -1,0 +1,5 @@
+#!/bin/sh
+if command -v swaylock-effects >/dev/null 2>&1; then
+    exec swaylock-effects -f
+fi
+exec swaylock -f

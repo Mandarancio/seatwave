@@ -1,29 +1,15 @@
 #!/bin/sh
-# River session: window manager, seat assignment, bar, wallpaper,
-# notifications, lock/idle.
-# Tinyrwm keybindings: Super+Space terminal, Super+d launcher, Super+q close,
-# Super+n cycle focus, Super+Left-drag move, Super+Right-drag resize,
-# Super+Escape log out.
-~/.local/bin/make-seat-cursors 2>/dev/null || true
-~/.local/bin/jrwm &
-~/.local/bin/river-seat-config > ~/.cache/river-seat-config.log 2>&1 &
-~/.local/bin/river-outputs > ~/.cache/river-outputs.log 2>&1 &
-waybar &
-
-# Wallpaper: fill every output with the same image.
-swaybg -o '*' -m fill \
-	-i /usr/share/wallpapers/Patak/contents/images/5120x2880.png &
-
-# Notifications (mako reads ~/.config/mako/config).
-mako &
-
-# Idle/lock: lock after 10 min idle and before sleep. swaylock themes
-# itself from ~/.config/swaylock/config (clock, user, seat colours).
-# The lock command below MUST be a lock client river can hand the
-# ext-session-lock to: swaylock or swaylock-effects. Do NOT kill the lock
-# client while river is in the locked state - there is no unlock path and
-# the session stays locked until river is restarted.
-# (No output power control: river has no sway-IPC equivalent.)
-swayidle -w \
-	timeout 600 '~/.local/bin/swaylock-effects -f' \
-	before-sleep '~/.local/bin/swaylock-effects -f' &
+# Install with river/install.sh.
+base=$(dirname "$(readlink -f "$0")")
+export PATH="$base:$HOME/.local/bin:$PATH"
+cache=${XDG_CACHE_HOME:-$HOME/.cache}
+mkdir -p "$cache"
+jrwm &
+river-seat-config >"$cache/river-seat-config.log" 2>&1 &
+if command -v wlr-randr >/dev/null 2>&1; then
+    river-outputs >"$cache/river-outputs.log" 2>&1 &
+fi
+swaync &
+mpx-desktop &
+# Keep the ext-session-lock client alive until the user unlocks.
+swayidle -w timeout 600 'mpx-lock' before-sleep 'mpx-lock' &
