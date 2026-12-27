@@ -1,3 +1,5 @@
+export CARGO_TARGET_DIR ?= $(CURDIR)/river-seat-config/target
+
 .PHONY: all check install clean
 
 all:
@@ -14,4 +16,4 @@ install:
 
 clean:
 	$(MAKE) -C jrwm clean
-	cargo clean --manifest-path river-seat-config/Cargo.toml
+	cargo clean --manifest-path river-seat-config/Cargo.toml --target-dir "$(CURDIR)/river-seat-config/target"
