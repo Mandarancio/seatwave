@@ -23,6 +23,7 @@
 
 #include <xkbcommon/xkbcommon.h>
 
+#include <glib.h>
 #include "jrwm.h"
 
 
@@ -48,7 +49,7 @@ struct XkbBinding {
 // Utility functions for bindings
 
 static void activate_space(struct Seat *seat, struct Space *space) {
-	if (space == NULL)
+	if (static_spaces == 1 || space == NULL)
 		return;
 
 	// If the Space isn't already active on any Output, yank it here
@@ -75,14 +76,27 @@ static void activate_space(struct Seat *seat, struct Space *space) {
 		}
 		space->output->workspace_start = -1;
 		space->output->active = space;
-		collect_space(tmp);
 	}
 	seat->focused = space;
 	seat->focused_window = space->focused;
+	seat->warp = true;
+	if (space->focused)
+		record_focus(seat, space->focused);
+}
+
+void focus_from_overview(struct Seat *seat, struct Window *w) {
+	if (!w || wm.locked)
+		return;
+	if (!active_on_output(w->space))
+		activate_space(seat, w->space);
+	if (active_on_output(w->space)) {
+		seat_focus_window(seat, w);
+		seat->warp = true;
+	}
 }
 
 static void move_to_space(struct Window *window, struct Space *space) {
-	if (window == NULL || space == NULL)
+	if (static_spaces == 1 || !window || !space || window->space == space)
 		return;
 
 	replace_window(window);  // Sensible?
@@ -117,6 +131,8 @@ static struct Window *prev_window(struct Window *window, struct wl_list *list) {
 }
 
 static struct Space *nth_space(int n) {
+	if (n > static_spaces)
+		return NULL;
 	int i = 0;
 	struct Space *space;
 	wl_list_for_each(space, &wm.spaces, link)
@@ -226,12 +242,15 @@ extern void binding_snap(struct Seat *seat, union Arg arg) {
 	if (target == MAXIMIZE && w->snap == MAXIMIZE)
 		target = FREE;
 	set_snap(w, target);
+	seat->warp = true;
 }
 
 extern void binding_toggle_floating(struct Seat *seat, union Arg arg) {
 	struct Window *w = seat_window(seat);
-	if (w)
+	if (w) {
 		toggle_tile(w);
+		seat->warp = true;
+	}
 }
 
 extern void binding_change_split_ratio(struct Seat *seat, union Arg arg) {
@@ -343,10 +362,6 @@ extern void binding_activate_next_busy_space(struct Seat *seat, union Arg arg) {
 
 extern void binding_activate_next_idle_space(struct Seat *seat, union Arg arg) {
 	struct Space *space = next_space(seat->focused, idle_space);
-	if (space == NULL) {
-		space = create_space();
-		wl_list_insert(wm.spaces.prev, &space->link);
-	}
 	activate_space(seat, space);
 }
 
@@ -360,10 +375,6 @@ extern void binding_activate_prev_busy_space(struct Seat *seat, union Arg arg) {
 
 extern void binding_activate_prev_idle_space(struct Seat *seat, union Arg arg) {
 	struct Space *space = prev_space(seat->focused, idle_space);
-	if (space == NULL) {
-		space = create_space();
-		wl_list_insert(&wm.spaces, &space->link);
-	}
 	activate_space(seat, space);
 }
 
@@ -386,10 +397,6 @@ extern void binding_move_to_prev_space(struct Seat *seat, union Arg arg) {
 
 extern void binding_move_to_next_idle_space(struct Seat *seat, union Arg arg) {
 	struct Space *space = next_space(seat->focused, idle_space);
-	if (space == NULL) {
-		space = create_space();
-		wl_list_insert(wm.spaces.prev, &space->link);
-	}
 	move_to_space(seat_window(seat), space);
 }
 
@@ -424,8 +431,17 @@ static void xkb_binding_create(struct Seat *seat, uint32_t mods, xkb_keysym_t ke
 }
 
 extern void init_xkb_bindings(struct Seat *seat) {
-	for (struct Binddef *b = active_binds; b->dispatch; b++)
+	for (struct Binddef *b = active_binds; b->dispatch; b++) {
+		if (!canvas_grid && (b->dispatch == binding_pan ||
+		    (b->dispatch == binding_view && b->arg.i == VIEW_CANVAS)))
+			continue;
+		if (static_spaces == 1 && b->action && g_str_has_suffix(b->action, "workspace"))
+			continue;
+		if ((b->dispatch == binding_activate_space || b->dispatch == binding_move_to_space) &&
+		    (static_spaces == 1 || b->arg.i > static_spaces))
+			continue;
 		xkb_binding_create(seat, b->mod, b->key, b->dispatch, b->arg);
+	}
 }
 
 extern void manage_xkb_bindings(struct Seat *seat) {

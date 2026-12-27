@@ -7,8 +7,15 @@ import displays
 from personalize import action, line, text
 
 PATH = displays.CONFIG / "touchpad.conf"
+ACTIONS = {"off": "Off", "next": "Next workspace", "previous": "Previous workspace",
+           "show": "Show desktop", "hide": "Hide desktop",
+           "overview": "Window overview", "canvas": "Canvas map"}
+DIRECTIONS = {"swipe-left": "Swipe left", "swipe-right": "Swipe right",
+              "swipe-up": "Swipe up", "swipe-down": "Swipe down",
+              "pinch-in": "Pinch", "pinch-out": "Spread"}
 DEFAULTS = {"tap": True, "natural-scroll": False, "disable-while-typing": True,
-            "speed": 0, "swipe": 3, "pinch": 3, "reverse-swipe": False, "reverse-pinch": False}
+            "speed": 0, "swipe": 3, "pinch": 3, "swipe-left": "next", "swipe-right": "previous",
+            "swipe-up": "hide", "swipe-down": "show", "pinch-in": "show", "pinch-out": "hide"}
 
 
 def read():
@@ -18,10 +25,22 @@ def read():
         config.load_from_file(str(PATH), GLib.KeyFileFlags.NONE)
     except GLib.Error:
         return prefs
+    for old, a, b in (("reverse-swipe", "swipe-left", "swipe-right"),
+                      ("reverse-pinch", "pinch-in", "pinch-out")):
+        try:
+            if config.get_boolean("Touchpad", old):
+                prefs[a], prefs[b] = prefs[b], prefs[a]
+        except GLib.Error:
+            pass
     for key, default in DEFAULTS.items():
         get = config.get_boolean if isinstance(default, bool) else config.get_integer
         try:
-            prefs[key] = get("Touchpad", key)
+            if key in DIRECTIONS:
+                value = config.get_string("Touchpad", key)
+                if value in ACTIONS:
+                    prefs[key] = value
+            else:
+                prefs[key] = get("Touchpad", key)
         except GLib.Error:
             continue
     for key in ("swipe", "pinch"):
@@ -34,6 +53,8 @@ def write(prefs):
     config = GLib.KeyFile()
     for key, value in prefs.items():
         put = config.set_boolean if isinstance(value, bool) else config.set_integer
+        if key in DIRECTIONS:
+            put = config.set_string
         put("Touchpad", key, value)
     displays.save_file(PATH, config.to_data()[0])
 
@@ -59,26 +80,35 @@ def page():
     speed.connect("value-changed", lambda w: prefs.update(speed=int(w.get_value())))
     rows.append(line(text("Pointer speed"), speed))
 
-    def gesture(label, key, directions):
+    def gesture(label, key):
         counts = (0, 3, 4)
-        reverse = "reverse-" + key
-        direction = Gtk.DropDown.new_from_strings(directions)
-        direction.set_selected(int(prefs[reverse]))
-        direction.connect("notify::selected", lambda w, _: prefs.update({reverse: bool(w.get_selected())}))
         fingers = Gtk.DropDown.new_from_strings(["Off", "3 fingers", "4 fingers"])
         fingers.set_selected(counts.index(prefs[key]))
-        direction.set_sensitive(bool(prefs[key]))
+        rows.append(line(text(label), fingers))
+        choices = []
+        for name, title in DIRECTIONS.items():
+            if not name.startswith(key + "-"):
+                continue
+            choice = Gtk.DropDown.new_from_strings(list(ACTIONS.values()))
+            choice.set_selected(list(ACTIONS).index(prefs[name]))
+            choice.connect("notify::selected", lambda w, _, n=name:
+                           prefs.update({n: list(ACTIONS)[w.get_selected()]}))
+            row = line(text(title), choice)
+            row.set_margin_start(20)
+            rows.append(row)
+            choices.append(row)
 
         def change(widget, _):
             prefs[key] = counts[widget.get_selected()]
-            direction.set_sensitive(bool(prefs[key]))
+            for row in choices:
+                row.set_sensitive(bool(prefs[key]))
 
         fingers.connect("notify::selected", change)
-        rows.append(line(text(label), fingers, direction))
+        change(fingers, None)
 
-    gesture("Workspace swipe", "swipe", ["Left for next", "Right for next"])
-    gesture("Show desktop", "pinch", ["Pinch to show", "Spread to show"])
-    status = text("Reverse the gesture to go back. Two-finger gestures stay available to apps.")
+    gesture("Swipes", "swipe")
+    gesture("Pinch and spread", "pinch")
+    status = text("Hide desktop brings back the windows hidden by Show desktop.")
     status.add_css_class("hint")
     status.set_wrap(True)
     status.set_max_width_chars(45)

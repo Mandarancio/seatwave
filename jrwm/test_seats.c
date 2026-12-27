@@ -55,18 +55,26 @@ static void test_panels(void) {
 }
 
 static void test_gestures(void) {
-	struct Gesture g = {.fingers = 3, .swipe = 3, .pinch = 3, .dx = -90, .dy = 10};
+	struct Gesture g = {.fingers = 3, .swipe = 3, .pinch = 3, .dx = -90, .dy = 10,
+	                    .left = GESTURE_NEXT, .right = GESTURE_PREV, .up = GESTURE_RESTORE,
+	                    .down = GESTURE_SHOW, .inward = GESTURE_SHOW, .outward = GESTURE_RESTORE};
 	assert(gesture_action(g) == GESTURE_NEXT);
-	g.reverse_swipe = true;
+	g.dx = 90;
 	assert(gesture_action(g) == GESTURE_PREV);
 	g.dy = 95;
+	assert(gesture_action(g) == GESTURE_NONE);
+	g.dx = 10;
+	assert(gesture_action(g) == GESTURE_SHOW);
+	g.dy = -95;
+	assert(gesture_action(g) == GESTURE_RESTORE);
+	g.up = GESTURE_NONE;
 	assert(gesture_action(g) == GESTURE_NONE);
 	g.is_pinch = true;
 	g.scale = 0.7;
 	assert(gesture_action(g) == GESTURE_SHOW);
 	g.scale = 1.4;
 	assert(gesture_action(g) == GESTURE_RESTORE);
-	g.reverse_pinch = true;
+	g.outward = GESTURE_SHOW;
 	assert(gesture_action(g) == GESTURE_SHOW);
 	g.fingers = 2;
 	assert(gesture_action(g) == GESTURE_NONE);
@@ -78,11 +86,95 @@ static void test_gestures(void) {
 	assert(gesture_action(g) == GESTURE_NONE);
 }
 
+static void test_navigation(void) {
+	struct Output left = {.windowed = {-1000, 40, 1000, 700}}, right = {.windowed = {0, 0, 1100, 700}};
+	struct Space a = {.output = &left}, b = {.output = &right}, c = {0};
+	left.active = &a;
+	right.active = &b;
+	struct Window first = {.space = &a, .floating = true, .layout = {-870, 130, 300, 240}};
+	struct Window other = {.space = &a, .floating = true, .layout = first.layout};
+	struct Window tile = {.space = &a, .layout = {-980, 100, 440, 320}};
+	struct Window remote = {.space = &b, .floating = true, .layout = {110, 180, 680, 300}};
+	struct Window hidden = {.space = &c, .minimized = true};
+	struct Seat one = {.focused = &a, .focused_window = &first};
+	struct Seat two = {.focused = &b, .focused_window = &remote};
+	wl_list_init(&wm.outputs);
+	wl_list_init(&wm.spaces);
+	wl_list_init(&wm.windows);
+	wl_list_init(&wm.seats);
+	wl_list_insert(&wm.seats, &one.link);
+	wl_list_insert(&wm.seats, &two.link);
+	wl_list_insert(&wm.spaces, &a.link);
+	wl_list_insert(&a.link, &b.link);
+	wl_list_insert(&b.link, &c.link);
+	wl_list_insert(&wm.windows, &first.link);
+	wl_list_insert(&first.link, &other.link);
+	wl_list_insert(&other.link, &tile.link);
+	wl_list_insert(&tile.link, &remote.link);
+	wl_list_insert(&remote.link, &hidden.link);
+
+	assert(!canvas_grid && !apply_gesture(&one, GESTURE_CANVAS));
+	assert(apply_gesture(&one, GESTURE_OVERVIEW));
+	assert(one.view.mode == VIEW_OVERVIEW && !two.view.mode);
+	binding_view(&one, (union Arg){.i = VIEW_OVERVIEW});
+	assert(!one.view.mode);
+	canvas_grid = 10;
+	assert(canvas_snap(-24) == -20 && canvas_snap(-25) == -30 && canvas_snap(26) == 30);
+	canvas_pan(&a, 1303, -102);
+	assert(first.layout.x == -2170 && first.layout.y == 230 && canvas_offscreen(&first));
+	assert(tile.layout.x == -980 && remote.layout.x == 110);
+	canvas_reveal(&first);
+	assert(!canvas_offscreen(&first) && first.layout.x == -650);
+	canvas_grid = 5;
+	assert(canvas_snap(-23) == -25 && canvas_snap(22) == 20);
+	assert(apply_gesture(&one, GESTURE_CANVAS));
+	assert(one.view.mode == VIEW_CANVAS && one.view.scale > 0);
+	canvas_arrange(&one);
+	assert(other.layout.x >= first.layout.x + first.layout.width);
+	assert(!(other.layout.x % 5) && !(first.layout.y % 5));
+	double anchor = one.view.x + 68/one.view.scale;
+	canvas_zoom(&one.view, 1.25, 68, 0);
+	g_assert_cmpfloat_with_epsilon(anchor, one.view.x + 68/one.view.scale, 0.001);
+	binding_view(&one, (union Arg){.i = VIEW_CANVAS});
+	assert(!one.view.mode && seat_window(&two) == &remote);
+	focus_from_overview(&one, &hidden);
+	assert(!hidden.minimized && left.active == &c && seat_window(&one) == &hidden);
+	assert(right.active == &b && seat_window(&two) == &remote && !two.warp);
+	focus_from_overview(&one, &remote);
+	assert(one.focused == &b && seat_window(&one) == &remote && left.active == &c);
+	canvas_grid = 0;
+	canvas_pan(&a, 320, 320);
+	assert(canvas_snap(17) == 17);
+	g_list_free(one.recent);
+	wm.last_seat = NULL;
+	wl_list_init(&wm.windows);
+	wl_list_init(&wm.seats);
+	wl_list_init(&wm.spaces);
+}
+
+static void test_launcher(void) {
+	struct Output output = {.windowed = {0, 0, 1000, 720}};
+	struct Space space = {.output = &output};
+	struct Seat a = {.focused = &space}, b = {.focused = &space};
+	output.active = &space;
+	wl_list_init(&wm.outputs);
+	wl_list_insert(&wm.outputs, &output.link);
+	binding_launcher(&a, (union Arg){0});
+	assert(output.menu_open && output.menu_seat == &a);
+	assert(output.menu_panel == -1 && output.menu_x == 500);
+	binding_launcher(&b, (union Arg){0});
+	assert(output.menu_open && output.menu_seat == &b);
+	binding_launcher(&b, (union Arg){0});
+	assert(!output.menu_open);
+	wm.last_seat = NULL;
+	wl_list_init(&wm.outputs);
+}
+
 static void test_workspace_cycle(void) {
 	struct Output left = {0}, right = {0};
-	struct Space a = {.is_static = true, .output = &left};
-	struct Space b = {.is_static = true, .output = &right};
-	struct Space c = {.is_static = true};
+	struct Space a = {.output = &left};
+	struct Space b = {.output = &right};
+	struct Space c = {0};
 	struct Window window = {.space = &b}, visible = {.space = &a}, hidden = {.space = &a, .minimized = true};
 	wl_list_init(&wm.outputs);
 	wl_list_init(&wm.windows);
@@ -116,6 +208,58 @@ static void test_workspace_cycle(void) {
 	wl_list_init(&wm.windows);
 	wl_list_init(&wm.spaces);
 	wl_list_init(&wm.seats);
+}
+
+static void test_workspace_count(void) {
+	struct Output left = {0}, right = {0};
+	wl_list_init(&wm.outputs);
+	wl_list_insert(&wm.outputs, &left.link);
+	wl_list_insert(&wm.outputs, &right.link);
+	static_spaces = 3;
+	reconcile_workspaces();
+	struct Space *a = wl_container_of(wm.spaces.next, a, link);
+	struct Space *b = wl_container_of(a->link.next, b, link);
+	struct Space *c = wl_container_of(b->link.next, c, link);
+	left.active = c;
+	c->output = &left;
+	right.active = b;
+	b->output = &right;
+	struct Seat first = {.focused = c}, second = {.focused = b};
+	struct Window one = {.space = a}, two = {.space = b}, three = {.space = c};
+	wl_list_insert(&wm.windows, &one.link);
+	wl_list_insert(&wm.windows, &two.link);
+	wl_list_insert(&wm.windows, &three.link);
+	wl_list_insert(&wm.seats, &first.link);
+	wl_list_insert(&wm.seats, &second.link);
+	seat_focus_window(&first, &three);
+	seat_focus_window(&second, &two);
+	static_spaces = 1;
+	reconcile_workspaces();
+	assert(wl_list_length(&wm.spaces) == 2 && left.active == a && right.active == b);
+	assert(three.space == a && seat_window(&first) == &three && seat_window(&second) == &two);
+	assert(!apply_gesture(&first, GESTURE_NEXT));
+	binding_move_to_space(&first, (union Arg){.i = 2});
+	binding_activate_space(&first, (union Arg){.i = 2});
+	assert(three.space == a && first.focused == a);
+	static_spaces = 3;
+	reconcile_workspaces();
+	assert(wl_list_length(&wm.spaces) == 3);
+	binding_activate_next_idle_space(&first, (union Arg){0});
+	assert(first.focused != a && second.focused == b);
+	binding_activate_next_idle_space(&first, (union Arg){0});
+	assert(wl_list_length(&wm.spaces) == 3);
+	g_list_free(first.recent);
+	g_list_free(second.recent);
+	struct Space *space, *next;
+	wl_list_for_each_safe(space, next, &wm.spaces, link) {
+		wl_list_remove(&space->link);
+		free(space);
+	}
+	static_spaces = 9;
+	wm.last_seat = NULL;
+	wl_list_init(&wm.windows);
+	wl_list_init(&wm.seats);
+	wl_list_init(&wm.outputs);
 }
 
 static void test_dynamic_tiles(void) {
@@ -275,6 +419,11 @@ static void test_keyconfig(void) {
 }
 
 static void test_animation(void) {
+	animation_configure(true, 200);
+	assert(animation_remaining(80000) == 0);
+	animation_configure(true, 50);
+	assert(animation_remaining(160000) == 0.125);
+	animation_configure(true, 100);
 	assert(animation_remaining(0) == 1 && animation_remaining(80000) == 0.125);
 	assert(animation_remaining(160000) == 0 && animation_remaining(200000) == 0);
 	int64_t start = -1;
@@ -292,7 +441,10 @@ int main(void) {
 	test_keyconfig();
 	test_panels();
 	test_gestures();
+	test_navigation();
+	test_launcher();
 	test_workspace_cycle();
+	test_workspace_count();
 	test_dynamic_tiles();
 	test_corner_tiles();
 	struct Space desktop = {0};
@@ -311,6 +463,20 @@ int main(void) {
 	assert(!seat_window(&b));
 	seat_focus_window(&b, &second);
 	assert(seat_window(&a) == &first && seat_window(&b) == &second);
+	assert(pointer_follows_focus && a.warp && b.warp);
+	a.warp = b.warp = false;
+	binding_switch(&a, (union Arg){.i = 1});
+	assert(a.switch_target == &second && !b.switch_target && seat_window(&a) == &first);
+	finish_switch(&a, false);
+	assert(!a.warp && seat_window(&a) == &first);
+	binding_switch(&a, (union Arg){.i = -1});
+	finish_switch(&a, true);
+	assert(a.warp && !b.warp && seat_window(&a) == &second && seat_window(&b) == &second);
+	minimize_window(&first);
+	binding_switch(&a, (union Arg){.i = 1});
+	finish_switch(&a, true);
+	assert(!first.minimized && seat_window(&a) == &first && seat_window(&b) == &second);
+	assert(wm.windows.next == &second.link && second.link.next == &first.link);
 	set_snap(&first, LEFT_HALF);
 	first.layout = snap_rect((struct Rect){0,0,1920,1080}, LEFT_HALF, false);
 	set_snap(&first, MAXIMIZE);

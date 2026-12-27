@@ -62,27 +62,50 @@ static int fingers(GKeyFile *file, const char *key) {
 	return n == 3 || n == 4 ? n : 0;
 }
 
+static enum GestureAction action(GKeyFile *file, const char *key, enum GestureAction fallback) {
+	static const char *names[] = {"off", "next", "previous", "show", "hide", "overview", "canvas"};
+	g_autofree char *value = g_key_file_get_string(file, "Touchpad", key, NULL);
+	for (int i = 0; i < G_N_ELEMENTS(names); i++)
+		if (!g_strcmp0(value, names[i]))
+			return i;
+	return fallback;
+}
+
 static void configure(struct Gesture *g) {
 	g_autofree char *path = g_build_filename(g_get_user_config_dir(), "river", "touchpad.conf", NULL);
 	g_autoptr(GKeyFile) prefs = g_key_file_new();
 	g_key_file_load_from_file(prefs, path, G_KEY_FILE_NONE, NULL);
 	g->swipe = fingers(prefs, "swipe");
 	g->pinch = fingers(prefs, "pinch");
-	g->reverse_swipe = g_key_file_get_boolean(prefs, "Touchpad", "reverse-swipe", NULL);
-	g->reverse_pinch = g_key_file_get_boolean(prefs, "Touchpad", "reverse-pinch", NULL);
+	bool reverse = g_key_file_get_boolean(prefs, "Touchpad", "reverse-swipe", NULL);
+	g->left = action(prefs, "swipe-left", reverse ? GESTURE_PREV : GESTURE_NEXT);
+	g->right = action(prefs, "swipe-right", reverse ? GESTURE_NEXT : GESTURE_PREV);
+	g->up = action(prefs, "swipe-up", GESTURE_RESTORE);
+	g->down = action(prefs, "swipe-down", GESTURE_SHOW);
+	reverse = g_key_file_get_boolean(prefs, "Touchpad", "reverse-pinch", NULL);
+	g->inward = action(prefs, "pinch-in", reverse ? GESTURE_RESTORE : GESTURE_SHOW);
+	g->outward = action(prefs, "pinch-out", reverse ? GESTURE_SHOW : GESTURE_RESTORE);
 }
 
 enum GestureAction gesture_action(struct Gesture g) {
 	if (g.fingers < 3)
 		return GESTURE_NONE;
 	if (g.is_pinch && g.fingers == g.pinch && (g.scale <= 0.75 || g.scale >= 1.3))
-		return (g.scale < 1) != g.reverse_pinch ? GESTURE_SHOW : GESTURE_RESTORE;
-	if (!g.is_pinch && g.fingers == g.swipe && fabs(g.dx) >= 70 && fabs(g.dx) > 1.5*fabs(g.dy))
-		return (g.dx < 0) != g.reverse_swipe ? GESTURE_NEXT : GESTURE_PREV;
+		return g.scale < 1 ? g.inward : g.outward;
+	if (!g.is_pinch && g.fingers == g.swipe) {
+		if (fabs(g.dx) >= 70 && fabs(g.dx) > 1.5*fabs(g.dy))
+			return g.dx < 0 ? g.left : g.right;
+		if (fabs(g.dy) >= 70 && fabs(g.dy) > 1.5*fabs(g.dx))
+			return g.dy < 0 ? g.up : g.down;
+	}
 	return GESTURE_NONE;
 }
 
 bool apply_gesture(struct Seat *seat, enum GestureAction action) {
+	if (action == GESTURE_CANVAS && !canvas_grid)
+		return false;
+	if (static_spaces == 1 && (action == GESTURE_NEXT || action == GESTURE_PREV))
+		return false;
 	if (!seat || wm.locked || seat->op_window || action == GESTURE_NONE)
 		return false;
 	struct Output *o = pointer_output(seat);
@@ -97,6 +120,8 @@ bool apply_gesture(struct Seat *seat, enum GestureAction action) {
 	wm.last_seat = seat;
 	if (action == GESTURE_NEXT || action == GESTURE_PREV)
 		cycle_workspace(seat, action == GESTURE_NEXT ? 1 : -1);
+	else if (action == GESTURE_OVERVIEW || action == GESTURE_CANVAS)
+		binding_view(seat, (union Arg){.i = action == GESTURE_OVERVIEW ? VIEW_OVERVIEW : VIEW_CANVAS});
 	else
 		set_desktop_visible(o, action == GESTURE_SHOW);
 	return true;

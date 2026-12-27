@@ -20,8 +20,7 @@
 
 // Space management
 
-// How many static Spaces are allocated on startup.  More spaces than this may
-// be created dynamically as needed, but there will always be at least this many
+// Workspace count until the desktop publishes its preferences.
 bool default_floating = false;
 int static_spaces = 9;
 

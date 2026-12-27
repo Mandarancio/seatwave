@@ -29,8 +29,9 @@ void print_defaults(void) {
 	     "# Use Meta, Ctrl, Alt, Shift and an XKB key name. Remove a line to unbind.\n"
 	     "# Launch a program with exec followed by its name and arguments.\n"
 	     "# Meta+Escape = exec mpx-lock\n");
-	printf("tile-gap = %d\ndefault-floating = %s\nfocus-follows-pointer = %s\n\n",
-	       tiled_margin, default_floating ? "true" : "false", focus_follows_pointer ? "true" : "false");
+	printf("tile-gap = %d\ndefault-floating = %s\nfocus-follows-pointer = %s\npointer-follows-focus = %s\n\n",
+	       tiled_margin, default_floating ? "true" : "false", focus_follows_pointer ? "true" : "false",
+	       pointer_follows_focus ? "true" : "false");
 	for (struct Binddef *b = binds; b->dispatch; b++) {
 		char key[128];
 		if (xkb_keysym_get_name(b->key, key, sizeof key) < 0)
@@ -98,6 +99,7 @@ static const char *add_binding(GArray *list, char *key, char *action) {
 	} else {
 		for (struct Binddef *def = binds; def->dispatch; def++) {
 			if (def->action && !strcmp(def->action, action)) {
+				b.action = def->action;
 				b.dispatch = def->dispatch;
 				b.arg = def->arg;
 				break;
@@ -122,6 +124,7 @@ bool read_keyconfig(const char *path, bool apply) {
 	g_array_set_clear_func(list, clear_binding);
 	g_auto(GStrv) lines = g_strsplit(text, "\n", -1);
 	int gap = tiled_margin;
+	bool warp = pointer_follows_focus;
 	bool floating = default_floating, follows = focus_follows_pointer;
 	for (int i = 0; lines[i]; i++) {
 		char *key = g_strstrip(lines[i]);
@@ -142,11 +145,14 @@ bool read_keyconfig(const char *path, bool apply) {
 				gap = n;
 			else
 				problem = "Tile gap must be between 0 and 64";
-		} else if (!strcmp(key, "default-floating") || !strcmp(key, "focus-follows-pointer")) {
+		} else if (!strcmp(key, "default-floating") || !strcmp(key, "focus-follows-pointer") ||
+		           !strcmp(key, "pointer-follows-focus")) {
 			if (strcmp(value, "true") && strcmp(value, "false"))
 				problem = "Expected true or false";
 			else if (!strcmp(key, "default-floating"))
 				floating = !strcmp(value, "true");
+			else if (!strcmp(key, "pointer-follows-focus"))
+				warp = !strcmp(value, "true");
 			else
 				follows = !strcmp(value, "true");
 		} else {
@@ -166,6 +172,7 @@ bool read_keyconfig(const char *path, bool apply) {
 	tiled_margin = gap;
 	default_floating = floating;
 	focus_follows_pointer = follows;
+	pointer_follows_focus = warp;
 	active_binds = (struct Binddef *)list->data;
 	struct Seat *seat;
 	wl_list_for_each(seat, &wm.seats, link) {

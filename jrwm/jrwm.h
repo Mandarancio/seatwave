@@ -57,7 +57,6 @@ struct Space {
 	struct Output *output;  // May be null
 	struct Window *focused; // May be null
 
-	bool is_static;         // Static spaces are never removed
 	float tiled_splitratio, bottom_split;
 	int tiled_max_depth;
 
@@ -135,6 +134,19 @@ struct Window {
 	struct Space *space;    // Non-null
 };
 
+enum ViewMode { VIEW_NONE, VIEW_OVERVIEW, VIEW_CANVAS };
+
+struct Navigation {
+	enum ViewMode mode;
+	struct Surface *surface;
+	struct Window *drag;
+	bool pressed, moved;
+	int start_x, start_y, origin_x, origin_y;
+	int selection, columns, page_size;
+	double scale, x, y; // Map centre in layout coordinates
+	char query[128];
+};
+
 // A Seat is a collection of input devices.
 struct Seat {
 	struct wl_list link;    // WindowManager.seats
@@ -152,6 +164,10 @@ struct Seat {
 	int x, y;
 	uint32_t last_click;
 	struct Window *last_title;
+	struct _GList *recent;
+	struct Surface *switcher;
+	struct Navigation view;
+	struct Window *switch_target;
 	struct Window *desktop_focus; // Focus before Show desktop
 	bool op_release, dragged;
 	bool warp;              // Warp pointer to focused window
@@ -221,16 +237,33 @@ extern bool busy_space(struct Space *);
 extern bool any_space(struct Space *);
 extern struct Output *active_on_output(struct Space *);
 extern struct Space *create_space(void);
-extern void collect_space(struct Space *);
+void reconcile_workspaces(void);
 
 
 // desktop.c
 void desktop_global(struct wl_registry *, uint32_t, const char *, uint32_t);
 bool desktop_ready(void);
 bool desktop_focus_menu(struct Seat *);
+void record_focus(struct Seat *, struct Window *);
+extern int canvas_grid;
+bool canvas_window(struct Window *);
+int canvas_snap(int);
+void canvas_pan(struct Space *, int, int);
+void canvas_reveal(struct Window *);
+void canvas_zoom(struct Navigation *, double, int, int);
+void canvas_fit(struct Seat *);
+void canvas_arrange(struct Seat *);
+bool canvas_offscreen(struct Window *);
+void binding_pan(struct Seat *, union Arg);
+void binding_view(struct Seat *, union Arg);
+void focus_from_overview(struct Seat *, struct Window *);
+void binding_launcher(struct Seat *, union Arg);
+void binding_switch(struct Seat *, union Arg);
+void finish_switch(struct Seat *, bool);
 int panel_watch(void);
 void panel_read(void);
 struct json_object *panel_status(void);
+bool panel_flag(struct json_object *obj, const char *name, bool fallback);
 void desktop_resize_panels(struct Output *, int);
 void panel_layout(struct Output *);
 void panel_output(struct Output *, struct wl_registry *, uint32_t);
@@ -281,7 +314,7 @@ extern void render_space(struct Space *);
 
 
 // animation.c. Negative timestamps start a transition on its first visible frame.
-void animation_enable(bool enabled);
+void animation_configure(bool enabled, int speed);
 void animation_frame(void);
 double animation_remaining(int64_t elapsed_us);
 double animation_step(int64_t *start);
@@ -289,12 +322,14 @@ int animation_timeout(void);
 void animation_tick(void);
 
 // gestures.c
+enum GestureAction { GESTURE_NONE, GESTURE_NEXT, GESTURE_PREV, GESTURE_SHOW, GESTURE_RESTORE,
+                     GESTURE_OVERVIEW, GESTURE_CANVAS };
 struct Gesture {
 	int fingers, swipe, pinch;
-	bool reverse_swipe, reverse_pinch, is_pinch;
+	bool is_pinch;
+	enum GestureAction left, right, up, down, inward, outward;
 	double dx, dy, scale;
 };
-enum GestureAction { GESTURE_NONE, GESTURE_NEXT, GESTURE_PREV, GESTURE_SHOW, GESTURE_RESTORE };
 enum GestureAction gesture_action(struct Gesture);
 bool apply_gesture(struct Seat *, enum GestureAction);
 void set_desktop_visible(struct Output *, bool);

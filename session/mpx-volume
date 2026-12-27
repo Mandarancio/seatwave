@@ -1,0 +1,61 @@
+#!/usr/bin/env python3
+"""Control the default audio output from a panel popup."""
+import sys
+
+from gi.repository import GLib
+from panel_status import command, sample
+from popup import create_popup
+
+
+def main(args):
+    connector, _, _, x, top, bottom, edge = args
+    Gtk, Gdk, _, loop, window, scroll = create_popup(
+        "mpx-volume", connector, int(x), int(top), int(bottom), edge == "bottom")
+    sink = "@DEFAULT_SINK@"
+    status, = sample({"pulseaudio"})["pulseaudio"]
+    level = status["percent"]
+    box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6,
+                  margin_start=8, margin_end=8, margin_top=6, margin_bottom=4)
+    header = Gtk.Box(spacing=8)
+    header.append(Gtk.Label(label="Volume", xalign=0, hexpand=True))
+    value = Gtk.Label(label=level or "Output unavailable")
+    header.append(value)
+    box.append(header)
+    slider = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 0, max(100, int(level[:-1] or 0)), 1)
+    slider.set_value(int(level[:-1] or 0))
+    slider.set_sensitive(bool(level))
+    box.append(slider)
+    mute = Gtk.ToggleButton(label="Unmute" if status["muted"] else "Mute", active=status["muted"], sensitive=bool(level))
+    mute.connect("toggled", lambda w: w.set_label("Unmute" if w.get_active() else "Mute"))
+    mute.connect("toggled", lambda w: command("pactl", "set-sink-mute", sink, str(int(w.get_active()))))
+    box.append(mute)
+    scroll.set_child(box)
+    pending = None
+
+    def apply():
+        nonlocal pending
+        pending = None
+        command("pactl", "set-sink-volume", sink, value.get_label())
+        return False
+
+    def change(scale):
+        nonlocal pending
+        value.set_label(f"{scale.get_value():.0f}%")
+        if pending is None:
+            pending = GLib.timeout_add(45, apply)
+
+    slider.connect("value-changed", change)
+    keys = Gtk.EventControllerKey()
+    keys.connect("key-pressed", lambda _, key, *_args: key == Gdk.KEY_Escape and (loop.quit() or True))
+    window.add_controller(keys)
+    window.connect("close-request", lambda *_: loop.quit())
+    window.present()
+    loop.run()
+    if pending is not None:
+        GLib.source_remove(pending)
+        apply()
+    window.destroy()
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])

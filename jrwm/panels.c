@@ -39,14 +39,20 @@ void panel_read(void) {
 	    "\"right\":[\"tray\",\"network\",\"pulseaudio\",\"battery\",\"custom/notifications\","
 	    "\"custom/settings\",\"custom/lock\",\"desktop\",\"clock\"]}]}}}");
 	json_object *motion = json_object_object_get(preferences, "animations");
-	animation_enable(!motion || json_object_get_boolean(motion));
+	int speed = json_object_get_int(json_object_object_get(preferences, "animation_speed"));
+	animation_configure(!motion || json_object_get_boolean(motion), speed);
+	int count = json_object_get_int(json_object_object_get(preferences, "workspaces"));
+	static_spaces = count >= 1 && count <= 9 ? count : 9;
+	int grid = json_object_get_int(json_object_object_get(preferences, "canvas_grid"));
+	canvas_grid = json_object_get_boolean(json_object_object_get(preferences, "canvas")) ?
+	              (grid == 5 ? 5 : 10) : 0;
 }
 
 json_object *panel_status(void) {
 	return json_object_object_get(preferences, "status");
 }
 
-static bool flag(json_object *obj, const char *name, bool fallback) {
+bool panel_flag(json_object *obj, const char *name, bool fallback) {
 	json_object *value = json_object_object_get(obj, name);
 	return value ? json_object_get_boolean(value) : fallback;
 }
@@ -65,18 +71,18 @@ void panel_layout(struct Output *o) {
 		json_object *bar = json_object_array_get_idx(bars, i);
 		json_object_put(p->config);
 		p->config = json_object_get(bar);
-		p->compact = flag(bar, "compact", false);
+		p->compact = panel_flag(bar, "compact", false);
 		p->top = !g_strcmp0(json_object_get_string(json_object_object_get(bar, "position")), "top");
 		int height = json_object_get_int(json_object_object_get(bar, "height"));
 		if (height != 36 && height != 42 && height != 52)
 			height = PANEL;
-		p->height = flag(bar, "enabled", true) && height < o->windowed.height ? height : 0;
+		p->height = panel_flag(bar, "enabled", true) && height < o->windowed.height ? height : 0;
 		o->windowed.height -= p->height;
 		p->y = o->windowed.y + (p->top ? 0 : o->windowed.height);
 		if (p->top)
 			o->windowed.y += p->height;
 	}
-	if (o->menu_panel >= count || !o->panels[o->menu_panel].height) {
+	if (o->menu_panel >= 0 && (o->menu_panel >= count || !o->panels[o->menu_panel].height)) {
 		o->menu_panel = 0;
 		if (!o->menu_window)
 			o->menu_open = false;

@@ -66,6 +66,7 @@ struct Surface {
 	int index;
 	json_object *status, *items[128];
 	struct Button buttons[128];
+	GArray *cards;
 };
 
 static void drop(struct Surface **slot) {
@@ -83,6 +84,7 @@ static void drop(struct Surface **slot) {
 	if (s->decoration)
 		river_decoration_v1_destroy(s->decoration);
 	wl_surface_destroy(s->wl);
+	g_clear_pointer(&s->cards, g_array_unref);
 	free(s->caption);
 	json_object_put(s->status);
 	free(s);
@@ -110,9 +112,19 @@ static void invalidate_window(struct Surface *s, struct Window *w) {
 
 void desktop_remove_window(struct Window *w) {
 	struct Seat *seat;
-	wl_list_for_each(seat, &wm.seats, link)
+	wl_list_for_each(seat, &wm.seats, link) {
+		if (seat->view.drag == w) {
+			seat->view.drag = NULL;
+			seat->view.pressed = false;
+		}
+		if (seat->view.surface && seat->view.surface->cards)
+			g_array_set_size(seat->view.surface->cards, 0);
+		seat->recent = g_list_remove(seat->recent, w);
+		if (seat->switch_target == w)
+			seat->switch_target = NULL;
 		if (seat->desktop_focus == w)
 			seat->desktop_focus = NULL;
+	}
 	for (int i = 0; i < 4; i++)
 		drop(&w->frame[i]);
 	struct Output *o;
@@ -130,6 +142,12 @@ void desktop_remove_window(struct Window *w) {
 }
 
 void desktop_remove_output(struct Output *o) {
+	struct Seat *seat;
+	wl_list_for_each(seat, &wm.seats, link)
+		if (seat->view.surface && seat->view.surface->output == o) {
+			seat->view.mode = VIEW_NONE;
+			drop(&seat->view.surface);
+		}
 	drop(&o->unzoom);
 	drop(&o->tip);
 	desktop_resize_panels(o, 0);
@@ -273,9 +291,7 @@ static unsigned seat_rgb(struct Seat *s) {
 static struct Output *seat_menu(struct Seat *seat) {
 	struct Output *o;
 	wl_list_for_each(o, &wm.outputs, link)
-		if (o->menu_open && !o->menu_window && o->menu_seat == seat &&
-		    o->menu_panel < o->panel_count && o->panels[o->menu_panel].surface &&
-		    !(o->active->focused && o->active->focused->fullscreen))
+		if (o->menu_open && !o->menu_window && o->menu_seat == seat)
 			return o;
 	return NULL;
 }
@@ -647,7 +663,8 @@ static void render_launcher(struct Output *o, struct Surface *s, struct Rect b) 
 		o->selection = first;
 
 	river_node_v1_set_position(s->node, b.x + CLAMP(o->menu_x-width/2, 0, b.width-width),
-	                           o->panel_count && o->panels[o->menu_panel].top ? b.y : b.y + b.height - height);
+	                           o->menu_panel < 0 ? b.y + (b.height-height)/2 :
+	                           o->panels[o->menu_panel].top ? b.y : b.y + b.height - height);
 	river_node_v1_place_top(s->node);
 	cairo_t *cr = begin(s, width, height, 0x151d2e);
 	cairo_set_operator(cr, CAIRO_OPERATOR_CLEAR);
@@ -745,14 +762,14 @@ static void render_launcher(struct Output *o, struct Surface *s, struct Rect b) 
 
 	int bottom = height-43;
 	int limit = width-194;
-	if (width >= 520)
+	if (width >= 520 && static_spaces > 1)
 		label(cr, "Desktops", 20, bottom+16, 75, 0xaebed8, false);
 	int start = width >= 520 ? 96 : 10;
-	int slot = MIN(36, (limit-start)/9);
+	int slot = MIN(36, (limit-start)/static_spaces);
 	int i = 0;
 	struct Space *space;
 	wl_list_for_each(space, &wm.spaces, link) {
-		if (++i > 9 || slot < 15)
+		if (static_spaces == 1 || ++i > static_spaces || slot < 15)
 			break;
 		char n[] = {'0'+i, 0};
 		button(s, cr, start+(i-1)*slot, bottom, slot, n, WORKSPACE, NULL, i,
@@ -774,9 +791,9 @@ static void render_menu(struct Output *o) {
 		render_launcher(o, s, b);
 		return;
 	}
-	int width = MIN(480, b.width), height = 248;
+	int width = MIN(480, b.width), height = static_spaces == 1 ? 184 : 248;
 	river_node_v1_set_position(s->node, b.x + CLAMP(o->menu_x-width/2, 0, b.width-width),
-	                           o->panel_count && o->panels[o->menu_panel].top ? b.y : b.y + b.height - height);
+	                           o->menu_panel >= 0 && o->panel_count && o->panels[o->menu_panel].top ? b.y : b.y + b.height - height);
 	river_node_v1_place_top(s->node);
 	cairo_t *cr = begin(s, width, height, 0x141b2a);
 	label(cr, title(w), 14, 20, width - 66, 0xe5f0ff, false);
@@ -789,10 +806,14 @@ static void render_menu(struct Output *o) {
 	button(s, cr, 6, 146, width / 3 - 4, "Minimize", MINIMIZE, w, 0, 0x304157);
 	button(s, cr, width / 3 + 2, 146, width / 3 - 4, "Full screen", FULL, w, 0, 0x304157);
 	button(s, cr, 2 * width / 3 - 2, 146, width / 3 - 4, "Close", CLOSE, w, 0, 0x913d50);
+	if (static_spaces == 1) {
+		commit(s, cr);
+		return;
+	}
 	label(cr, "Move to desktop", 12, 195, 160, 0xbacee4, false);
-	for (int i = 1; i <= 9; i++) {
+	for (int i = 1; i <= static_spaces; i++) {
 		char n[] = {'0' + i, 0};
-		button(s, cr, 6 + (i - 1) * ((width - 12) / 9), 210, (width - 12) / 9, n, SEND,
+		button(s, cr, 6 + (i - 1) * ((width - 12) / static_spaces), 210, (width - 12) / static_spaces, n, SEND,
 		       w, i, 0x304157);
 	}
 	commit(s, cr);
@@ -878,9 +899,11 @@ static void render_panel(struct Output *o, int index) {
 					widgets[count++] = (struct Widget){TASK, 0, side};
 				}
 			} else if (!strcmp(key, "apps")) {
-				widgets[count++] = (struct Widget){APPS, 84, side, "▦  Apps"};
+				bool show = panel_flag(bar->config, "apps_label", true);
+				widgets[count++] = (struct Widget){APPS, show ? 84 : 38, side, show ? "▦  Apps" : "▦"};
 			} else if (!strcmp(key, "workspace")) {
-				widgets[count++] = (struct Widget){SWITCH_SPACE, 38, side};
+				if (static_spaces > 1)
+					widgets[count++] = (struct Widget){SWITCH_SPACE, 38, side};
 			} else if (!strcmp(key, "desktop")) {
 				widgets[count++] = (struct Widget){DESKTOP, 38, side, ""};
 			} else if (!strcmp(key, "custom/settings")) {
@@ -897,8 +920,19 @@ static void render_panel(struct Output *o, int index) {
 				for (size_t k = 0; k < json_object_array_length(items) && count < 128; k++) {
 					json_object *item = json_object_array_get_idx(items, k);
 					int size = json_object_get_int(json_object_object_get(item, "width"));
-					widgets[count++] = (struct Widget){STATUS, CLAMP(size, 36, 200),
-					                                   side, field(item, "text"), item};
+					const char *text = field(item, "text");
+					bool clock = !strcmp(key, "clock") || !strcmp(key, "clock12");
+					if (field(item, "short") &&
+					    ((clock && !panel_flag(bar->config, "clock_date", true)) ||
+					     (!strcmp(key, "battery") && !panel_flag(bar->config, "battery_percent", true)))) {
+						text = field(item, "short");
+						size = clock ? size - 54 : 36;
+					} else if (!strcmp(key, "pulseaudio") && field(item, "detailed") &&
+					           panel_flag(bar->config, "volume_percent", false)) {
+						text = field(item, "detailed");
+						size = 72;
+					}
+					widgets[count++] = (struct Widget){STATUS, CLAMP(size, 36, 200), side, text, item};
 				}
 			}
 		}
@@ -963,6 +997,8 @@ static void render_panel(struct Output *o, int index) {
 	commit(s, cr);
 }
 
+static bool has_visible_windows(struct Output *o);
+
 static void render_tip(struct Output *o) {
 	for (int i = 0; i < o->panel_count && !o->menu_open; i++) {
 		struct Surface *s = o->panels[i].surface;
@@ -974,7 +1010,7 @@ static void render_tip(struct Output *o) {
 			if (b.action == STATUS)
 				text = field(s->items[j], "tip");
 			else if (b.action == DESKTOP)
-				text = "Show or restore desktop";
+				text = has_visible_windows(o) ? "Show desktop" : "Hide desktop";
 			else if (b.action == SWITCH_SPACE)
 				text = "Left-click for next workspace · Right-click for previous";
 			if (!text || !*text)
@@ -1010,12 +1046,416 @@ static void render_tip(struct Output *o) {
 	drop(&o->tip);
 }
 
+// Keep focus order separate from the window list used by the tiling layout.
+void record_focus(struct Seat *seat, struct Window *w) {
+	seat->switch_target = NULL;
+	if (!seat->recent || seat->recent->data != w) {
+		seat->recent = g_list_remove(seat->recent, w);
+		seat->recent = g_list_prepend(seat->recent, w);
+	}
+}
+
+static GPtrArray *switch_candidates(struct Seat *seat) {
+	GPtrArray *list = g_ptr_array_new();
+	for (GList *item = seat->recent; item; item = item->next) {
+		struct Window *w = item->data;
+		if (w->space == seat->focused)
+			g_ptr_array_add(list, w);
+	}
+	struct Window *w;
+	wl_list_for_each(w, &wm.windows, link)
+		if (w->space == seat->focused && !g_ptr_array_find(list, w, NULL))
+			g_ptr_array_add(list, w);
+	return list;
+}
+
+void binding_switch(struct Seat *seat, union Arg arg) {
+	if (wm.locked || seat->op_window || !seat->focused)
+		return;
+	g_autoptr(GPtrArray) list = switch_candidates(seat);
+	int count = list->len;
+	if (!count)
+		return;
+	struct Window *from = seat->switch_target ? seat->switch_target : seat_window(seat);
+	guint index;
+	int current = g_ptr_array_find(list, from, &index) ? (int)index : (arg.i > 0 ? -1 : 0);
+	seat->switch_target = list->pdata[(current + arg.i + count) % count];
+	struct Output *o = active_on_output(seat->focused);
+	if (o)
+		o->menu_open = false;
+}
+
+void finish_switch(struct Seat *seat, bool select) {
+	struct Window *w = seat->switch_target;
+	seat->switch_target = NULL;
+	if (select && !wm.locked && w && w->space == seat->focused)
+		seat_focus_window(seat, w);
+}
+
+static void render_switcher(struct Seat *seat) {
+	struct Output *o = seat->focused ? active_on_output(seat->focused) : NULL;
+	if (!seat->switch_target || !o || wm.locked || seat->switch_target->space != seat->focused) {
+		seat->switch_target = NULL;
+		drop(&seat->switcher);
+		return;
+	}
+	g_autoptr(GPtrArray) list = switch_candidates(seat);
+	guint index;
+	if (!g_ptr_array_find(list, seat->switch_target, &index))
+		return;
+	struct Rect b = o->windowed;
+	int count = list->len;
+	int slots = MIN(count, CLAMP((b.width-48)/140, 1, 6));
+	int first = CLAMP((int)index - slots/2, 0, count-slots);
+	int cell = CLAMP((b.width-48)/slots, 64, 156);
+	int width = cell*slots + 24, height = 152;
+	struct Surface *s = surface(&seat->switcher, NULL, NULL);
+	river_node_v1_set_position(s->node, b.x+(b.width-width)/2, b.y+(b.height-height)/2);
+	river_node_v1_place_top(s->node);
+	cairo_t *cr = begin(s, width, height, 0x161c2a);
+	cairo_set_operator(cr, CAIRO_OPERATOR_CLEAR);
+	cairo_paint(cr);
+	cairo_set_operator(cr, CAIRO_OPERATOR_OVER);
+	box(cr, 0, 0, width, height, 18, 0x42506a);
+	box(cr, 1, 1, width-2, height-2, 17, 0x161c2a);
+	char heading[64];
+	snprintf(heading, sizeof heading, "Windows   ·   %u / %d", index+1, count);
+	label(cr, heading, 0, 21, width, 0xb6c3db, true);
+	for (int i = first; i < first+slots; i++) {
+		struct Window *w = list->pdata[i];
+		int x = 14+(i-first)*cell;
+		bool selected = w == seat->switch_target;
+		box(cr, x, 40, cell-4, 98, 12, selected ? seat_rgb(seat) : 0x20293c);
+		if (selected)
+			box(cr, x+2, 42, cell-8, 94, 10, 0x284570);
+		app_icon(cr, x+(cell-52)/2, 52, w->app_id, NULL, 48);
+		label(cr, title(w), x+8, 119, cell-20, w->minimized ? 0xb6c3db : 0xeef4ff, true);
+	}
+	commit(s, cr);
+}
+
+// The overview and canvas use separate per-seat shell surfaces. Hit rectangles
+// follow the rendered frame, even when windows close between pointer events.
+struct Card {
+	struct Window *window;
+	struct Rect rect;
+	int workspace;
+};
+
+static void close_view(struct Seat *seat) {
+	seat->view.mode = VIEW_NONE;
+	seat->view.drag = NULL;
+	seat->view.pressed = false;
+}
+
+static void visit_map(struct Seat *seat) {
+	struct Navigation *v = &seat->view;
+	struct Rect b = seat->focused->output->windowed;
+	canvas_pan(seat->focused, v->x - b.x - b.width/2, v->y - b.y - b.height/2);
+	close_view(seat);
+}
+
+void binding_view(struct Seat *seat, union Arg arg) {
+	struct Output *o = seat->focused ? active_on_output(seat->focused) : NULL;
+	if (!o || wm.locked || seat->op_window || (arg.i == VIEW_CANVAS && !canvas_grid))
+		return;
+	struct Navigation *v = &seat->view;
+	if (v->mode == arg.i) {
+		if (v->mode == VIEW_CANVAS)
+			visit_map(seat);
+		else
+			close_view(seat);
+		return;
+	}
+	struct Seat *other;
+	wl_list_for_each(other, &wm.seats, link)
+		if (other != seat && other->focused == seat->focused)
+			close_view(other);
+	finish_switch(seat, false);
+	o->menu_open = false;
+	*v = (struct Navigation){.mode = arg.i, .surface = v->surface, .columns = 1, .page_size = 1};
+	if (v->mode == VIEW_CANVAS)
+		canvas_fit(seat);
+}
+
+static GArray *overview_items(const char *query) {
+	GArray *items = g_array_new(false, false, sizeof(struct Card));
+	g_autofree char *filter = g_utf8_casefold(query, -1);
+	struct Space *space;
+	int number = 0;
+	wl_list_for_each(space, &wm.spaces, link) {
+		number++;
+		struct Window *w;
+		wl_list_for_each(w, &wm.windows, link) {
+			if (w->space != space)
+				continue;
+			if (*filter) {
+				g_autofree char *name = g_utf8_casefold(title(w), -1);
+				g_autofree char *id = g_utf8_casefold(w->app_id ? w->app_id : "", -1);
+				if (!strstr(name, filter) && !strstr(id, filter))
+					continue;
+			}
+			struct Card item = {.window = w, .workspace = number};
+			g_array_append_val(items, item);
+		}
+	}
+	return items;
+}
+
+static void draw_overview(struct Seat *seat, cairo_t *cr, struct Surface *s) {
+	struct Navigation *v = &seat->view;
+	g_autoptr(GArray) items = overview_items(v->query);
+	int n = items->len;
+	int cols = v->columns = CLAMP(s->width/268, 1, 5);
+	int rows = MAX(1, (s->height-130)/154);
+	int page = v->page_size = cols*rows;
+	v->selection = CLAMP(v->selection, 0, MAX(0, n-1));
+	int first = v->selection/page*page;
+	char heading[128];
+	snprintf(heading, sizeof heading, "All workspaces    ·    %d window%s", n, n == 1 ? "" : "s");
+	label(cr, heading, 36, 36, s->width/2-36, 0xe7efff, false);
+	box(cr, s->width/2, 16, s->width/2-36, 40, 12, 0x222f46);
+	label(cr, *v->query ? v->query : "Type to find a window", s->width/2+16, 36, s->width/2-64,
+	      *v->query ? 0xf0f6ff : 0xb5c4db, false);
+	int cw = (s->width-60)/cols, ch = MIN(190, (s->height-130)/MIN(rows, MAX(1, (n+cols-1)/cols)));
+	int offset = MAX(0, cols-n)*cw/2;
+	for (int i = first; i < MIN(n, first+page); i++) {
+		struct Card card = g_array_index(items, struct Card, i);
+		struct Window *w = card.window;
+		int x = offset + 36 + (i-first)%cols*cw, y = 78 + (i-first)/cols*ch;
+		int width = cw-12, height = ch-12;
+		card.rect = (struct Rect){x, y, width, height};
+		g_array_append_val(s->cards, card);
+		bool selected = i == v->selection;
+		box(cr, x, y, width, height, 15, selected ? seat_rgb(seat) : 0x354763);
+		box(cr, x+2, y+2, width-4, height-4, 13, selected ? 0x243f65 : 0x1b273d);
+		char tag[64];
+		snprintf(tag, sizeof tag, "Workspace %d%s", card.workspace, w->minimized ? "   ·   Minimized" : "");
+		label(cr, tag, x+16, y+21, width-32, 0xb6cff6, false);
+		app_icon(cr, x+width/2-24, y+height/2-22, w->app_id, NULL, 48);
+		label(cr, title(w), x+12, y+height-22, width-24, 0xf1f6ff, true);
+	}
+	if (!n)
+		label(cr, *v->query ? "No matching windows" : "No open windows", 0, s->height/2, s->width, 0xcad9ed, true);
+	snprintf(heading, sizeof heading, "Arrows to select     ·     Enter to focus     ·     Esc to close         %d / %d",
+	         first/page+1, MAX(1, (n+page-1)/page));
+	label(cr, heading, 0, s->height-28, s->width, 0xb6c8e4, true);
+}
+
+static struct Rect projected(struct Navigation *v, struct Rect r) {
+	struct Surface *s = v->surface;
+	return (struct Rect){s->width/2 + (r.x-v->x)*v->scale, s->height/2 + (r.y-v->y)*v->scale,
+	                     MAX(1, r.width*v->scale), MAX(1, r.height*v->scale)};
+}
+
+static void draw_canvas(struct Seat *seat, cairo_t *cr, struct Surface *s) {
+	struct Navigation *v = &seat->view;
+	int width = s->width, height = s->height;
+	double step = canvas_grid*v->scale;
+	while (step < 23)
+		step *= 2;
+	double x0 = width/2 - v->x*v->scale, y0 = height/2 - v->y*v->scale;
+	x0 -= (int)(x0/step)*step;
+	y0 -= (int)(y0/step)*step;
+	color(cr, 0x374963);
+	for (double x = x0; x < width; x += step)
+		for (double y = y0; y < height; y += step)
+			cairo_rectangle(cr, (int)x, (int)y, 2, 2);
+	cairo_fill(cr);
+	struct Rect b = projected(v, seat->focused->output->windowed);
+	cairo_rectangle(cr, b.x, b.y, b.width, b.height);
+	cairo_set_source_rgba(cr, 0.25, 0.54, 0.92, 0.12);
+	cairo_fill_preserve(cr);
+	color(cr, 0x6498df);
+	cairo_set_line_width(cr, 2);
+	cairo_stroke(cr);
+	struct Window *w;
+	int count = 0;
+	// Draw the focused or dragged window above neighbouring cards.
+	for (int pass = 0; pass < 2; pass++) {
+		wl_list_for_each_reverse(w, &wm.windows, link) {
+			bool active = w == (v->drag ? v->drag : seat_window(seat));
+			if (w->space != seat->focused || !canvas_window(w) || active != pass)
+				continue;
+			count++;
+			struct Rect r = projected(v, w->layout);
+			int x = r.x, y = r.y, ww = MAX(16, r.width), h = MAX(16, r.height);
+			if (x+ww < 0 || y+h < 0 || x >= width || y >= height)
+				continue;
+			struct Card card = {.window = w, .rect = {x, y, ww, h}};
+			g_array_append_val(s->cards, card);
+			box(cr, x, y, ww, h, 8, active ? seat_rgb(seat) : 0x557198);
+			box(cr, x+2, y+2, ww-4, h-4, 6, w->minimized ? 0x192030 : active ? 0x244268 : 0x202e46);
+			if (ww > 64 && h > 76)
+				app_icon(cr, x+ww/2-22, y+h/2-32, w->app_id, NULL, 44);
+			if (ww > 48 && h > 24)
+				label(cr, title(w), x+6, y+h/2+(h > 76 ? 26 : 0), ww-12, 0xe9f2ff, true);
+		}
+	}
+	char header[160];
+	snprintf(header, sizeof header, "Canvas    ·    %d floating    ·    %g%%    ·    %d px grid",
+	         count, (double)(int)(v->scale*10000)/100, canvas_grid);
+	box(cr, 16, 12, 360, 38, 12, 0x263855);
+	label(cr, header, 32, 31, 332, 0xe4efff, false);
+	if (!count)
+		label(cr, "Move a floating window here or use Meta+T to untile one", 0, height/2, width, 0xd7e9ff, true);
+	box(cr, width/2-350, height-52, 700, 38, 12, 0x263855);
+	label(cr, "Scroll to zoom   ·   Drag to move or pan   ·   G to arrange   ·   0 to fit   ·   Enter to visit   ·   Esc to close",
+	      0, height-33, width, 0xe4efff, true);
+}
+
+static void render_view(struct Seat *seat) {
+	struct Navigation *v = &seat->view;
+	struct Output *o = active_on_output(seat->focused);
+	if (!v->mode || !o || wm.locked || (v->mode == VIEW_CANVAS && !canvas_grid)) {
+		close_view(seat);
+		drop(&v->surface);
+		return;
+	}
+	struct Rect b = o->windowed;
+	if (b.width < 160 || b.height < 210) {
+		close_view(seat);
+		drop(&v->surface);
+		return;
+	}
+	struct Surface *s = surface(&v->surface, NULL, o);
+	s->output = o;
+	if (!s->cards)
+		s->cards = g_array_new(false, false, sizeof(struct Card));
+	g_array_set_size(s->cards, 0);
+	river_node_v1_set_position(s->node, b.x, b.y);
+	river_node_v1_place_top(s->node);
+	cairo_t *cr = begin(s, b.width, b.height, 0x101a2b);
+	if (v->mode == VIEW_OVERVIEW)
+		draw_overview(seat, cr, s);
+	else
+		draw_canvas(seat, cr, s);
+	commit(s, cr);
+}
+
+static struct Window *card_at(struct Seat *seat) {
+	struct Surface *s = seat->view.surface;
+	for (int i = s->cards->len-1; i >= 0; i--) {
+		struct Card card = g_array_index(s->cards, struct Card, i);
+		struct Rect r = card.rect;
+		if (seat->x >= r.x && seat->y >= r.y && seat->x < r.x+r.width && seat->y < r.y+r.height)
+			return card.window;
+	}
+	return NULL;
+}
+
+static void view_press(struct Seat *seat, uint32_t code, uint32_t state) {
+	struct Navigation *v = &seat->view;
+	if (!v->mode || wm.locked)
+		return;
+	if (code == BTN_RIGHT) {
+		close_view(seat);
+		return;
+	}
+	if (state == WL_POINTER_BUTTON_STATE_PRESSED) {
+		struct Window *w = code == BTN_LEFT ? card_at(seat) : NULL;
+		if (v->mode == VIEW_OVERVIEW) {
+			if (w) {
+				close_view(seat);
+				focus_from_overview(seat, w);
+			}
+			return;
+		}
+		v->pressed = true;
+		v->moved = false;
+		v->drag = w;
+		v->start_x = seat->x;
+		v->start_y = seat->y;
+		v->origin_x = w ? w->layout.x : v->x;
+		v->origin_y = w ? w->layout.y : v->y;
+	} else if (v->pressed) {
+		v->pressed = false;
+		struct Window *w = v->drag;
+		v->drag = NULL;
+		if (!v->moved && w) {
+			close_view(seat);
+			focus_from_overview(seat, w);
+		} else if (!v->moved && code == BTN_LEFT) {
+			v->x = CLAMP(v->x + (seat->x-v->surface->width/2)/v->scale, -1e8, 1e8);
+			v->y = CLAMP(v->y + (seat->y-v->surface->height/2)/v->scale, -1e8, 1e8);
+			visit_map(seat);
+		}
+	}
+}
+
+static void view_motion(struct Seat *seat) {
+	struct Navigation *v = &seat->view;
+	int dx = seat->x-v->start_x, dy = seat->y-v->start_y;
+	if (!v->pressed || (!v->moved && abs(dx) < 3 && abs(dy) < 3))
+		return;
+	v->moved = true;
+	if (!v->drag) {
+		v->x = CLAMP(v->origin_x - dx/v->scale, -1e8, 1e8);
+		v->y = CLAMP(v->origin_y - dy/v->scale, -1e8, 1e8);
+	} else if (canvas_window(v->drag) && v->drag->space == seat->focused) {
+		v->drag->layout.x = canvas_snap(CLAMP(v->origin_x + dx/v->scale, -1e8, 1e8));
+		v->drag->layout.y = canvas_snap(CLAMP(v->origin_y + dy/v->scale, -1e8, 1e8));
+	}
+	river_window_manager_v1_manage_dirty(window_manager_v1);
+}
+
+static void view_key(struct Seat *seat, xkb_keysym_t sym, uint32_t code) {
+	struct Navigation *v = &seat->view;
+	bool enter = sym == XKB_KEY_Return || sym == XKB_KEY_KP_Enter;
+	if (sym == XKB_KEY_Escape) {
+		close_view(seat);
+	} else if (v->mode == VIEW_CANVAS) {
+		if (enter)
+			visit_map(seat);
+		else if (v->pressed)
+			return;
+		else if (sym == XKB_KEY_g)
+			canvas_arrange(seat);
+		else if (sym == XKB_KEY_0)
+			canvas_fit(seat);
+		else if (sym == XKB_KEY_plus || sym == XKB_KEY_equal || sym == XKB_KEY_minus)
+			canvas_zoom(v, sym == XKB_KEY_minus ? 0.8 : 1.25, 0, 0);
+		else if (sym == XKB_KEY_Left || sym == XKB_KEY_Right || sym == XKB_KEY_Up || sym == XKB_KEY_Down)
+			binding_pan(seat, (union Arg){.i = sym == XKB_KEY_Left ? RIVER_WINDOW_V1_EDGES_LEFT :
+			            sym == XKB_KEY_Right ? RIVER_WINDOW_V1_EDGES_RIGHT :
+			            sym == XKB_KEY_Up ? RIVER_WINDOW_V1_EDGES_TOP : RIVER_WINDOW_V1_EDGES_BOTTOM});
+	} else if (enter) {
+		g_autoptr(GArray) items = overview_items(v->query);
+		if (v->selection < items->len) {
+			close_view(seat);
+			focus_from_overview(seat, g_array_index(items, struct Card, v->selection).window);
+		}
+	} else if (sym == XKB_KEY_Left || sym == XKB_KEY_Right || sym == XKB_KEY_Up || sym == XKB_KEY_Down ||
+	           sym == XKB_KEY_Page_Up || sym == XKB_KEY_Page_Down || sym == XKB_KEY_Tab) {
+		int delta = sym == XKB_KEY_Left ? -1 : sym == XKB_KEY_Up ? -v->columns :
+		            sym == XKB_KEY_Down ? v->columns : sym == XKB_KEY_Page_Up ? -v->page_size :
+		            sym == XKB_KEY_Page_Down ? v->page_size : 1;
+		v->selection = MAX(0, v->selection + delta);
+	} else {
+		size_t len = strlen(v->query);
+		if (sym == XKB_KEY_BackSpace && len)
+			*g_utf8_find_prev_char(v->query, v->query+len) = 0;
+		else {
+			uint32_t c = xkb_state_key_get_utf32(seat->key_state, code+8);
+			if (!g_unichar_isprint(c) || len+4 >= sizeof v->query)
+				return;
+			len += g_unichar_to_utf8(c, v->query+len);
+			v->query[len] = 0;
+		}
+		v->selection = 0;
+	}
+}
+
 void desktop_render(void) {
 	struct Output *o;
 	wl_list_for_each(o, &wm.outputs, link) {
 		if (o->active->focused && o->active->focused->fullscreen) {
-			o->menu_open = false;
-			drop(&o->menu);
+			if (o->menu_window)
+				o->menu_open = false;
+			if (o->menu_open)
+				render_menu(o);
+			else
+				drop(&o->menu);
 			drop(&o->tip);
 			for (int i = 0; i < o->panel_count; i++)
 				drop(&o->panels[i].surface);
@@ -1040,6 +1480,8 @@ void desktop_render(void) {
 	}
 	struct Seat *seat;
 	wl_list_for_each(seat, &wm.seats, link) {
+		render_switcher(seat);
+		render_view(seat);
 		o = pointer_output(seat);
 		enum Snap snap = o && seat->dragged && !seat->op_edges
 				     ? snap_at(o->real, seat->pointer_x, seat->pointer_y)
@@ -1083,8 +1525,10 @@ void set_desktop_visible(struct Output *o, bool visible) {
 		if (visible && seat_window(seat))
 			seat->desktop_focus = seat_window(seat);
 		if (!visible && seat->desktop_focus && seat->desktop_focus->space == o->active) {
-			if (!seat_window(seat) && seat->desktop_focus->desktop_hidden)
+			if (!seat_window(seat) && seat->desktop_focus->desktop_hidden) {
 				seat->focused_window = o->active->focused = seat->desktop_focus;
+				seat->warp = true;
+			}
 			seat->desktop_focus = NULL;
 		}
 	}
@@ -1210,6 +1654,30 @@ static void click(struct Seat *seat, struct Output *o, struct Button b, bool rig
 	}
 }
 
+void binding_launcher(struct Seat *seat, union Arg arg) {
+	struct Output *o = seat->focused ? active_on_output(seat->focused) : NULL;
+	if (!o || wm.locked || seat->op_window)
+		return;
+	finish_switch(seat, false);
+	// A keyboard-only layout has no Apps button to anchor the drawer to.
+	o->menu_panel = -1;
+	o->menu_x = o->windowed.width/2;
+	for (int i = 0; i < o->panel_count && o->menu_panel < 0; i++) {
+		struct Surface *s = o->panels[i].surface;
+		for (int j = 0; s && j < s->count; j++) {
+			if (s->buttons[j].action != APPS)
+				continue;
+			struct Rect r = s->buttons[j].rect;
+			o->menu_panel = i;
+			o->menu_x = r.x + r.width/2;
+			break;
+		}
+	}
+	if (o->menu_seat != seat)
+		o->menu_open = false;
+	click(seat, o, (struct Button){.action = APPS}, false);
+}
+
 static int hover_index(struct Seat *seat) {
 	struct Surface *s = seat->hover;
 	if (!s)
@@ -1235,6 +1703,8 @@ static void motion(void *data, struct wl_pointer *p, uint32_t time, wl_fixed_t x
 	int old = hover_index(seat);
 	seat->x = wl_fixed_to_int(x);
 	seat->y = wl_fixed_to_int(y);
+	if (seat->view.mode == VIEW_CANVAS && seat->hover == seat->view.surface && !wm.locked)
+		view_motion(seat);
 	if (old != hover_index(seat))
 		refresh_hover(seat->hover);
 }
@@ -1264,7 +1734,7 @@ static void status_click(struct Seat *seat, json_object *item, const char *event
 	for (size_t i = 0; i < n; i++)
 		argv[i] = (char *)json_object_get_string(json_object_array_get_idx(args, i));
 	char coords[5][16];
-	if (n == 5 && !g_strcmp0(argv[0], "mpx-tray")) {
+	if ((n == 5 && !g_strcmp0(argv[0], "mpx-tray")) || (n == 1 && !g_strcmp0(argv[0], "mpx-volume"))) {
 		struct Surface *s = seat->hover;
 		struct Output *o = s->output;
 		struct Panel *bar = &o->panels[s->index];
@@ -1286,8 +1756,17 @@ static void pressed(void *data, struct wl_pointer *p, uint32_t serial, uint32_t 
 		    uint32_t state) {
 	struct Seat *seat = data;
 	struct Surface *s = seat->hover;
+	if (s && s->cards) {
+		if (seat->view.surface == s && (code == BTN_LEFT || code == BTN_RIGHT || code == BTN_MIDDLE)) {
+			view_press(seat, code, state);
+			river_window_manager_v1_manage_dirty(window_manager_v1);
+		}
+		return;
+	}
 	if (!s || state != WL_POINTER_BUTTON_STATE_PRESSED || (code != BTN_LEFT && code != BTN_RIGHT))
 		return;
+	if (s->panel)
+		close_view(seat);
 	int x = seat->x, y = seat->y;
 	river_window_manager_v1_manage_dirty(window_manager_v1);
 	for (int i = 0; i < s->count; i++) {
@@ -1344,6 +1823,17 @@ static void axis(void *data, struct wl_pointer *p, uint32_t time, uint32_t axis,
 	struct Surface *s = seat->hover;
 	if (!s || !s->output || !v)
 		return;
+	if (s->cards) {
+		struct Navigation *nav = &seat->view;
+		if (s != nav->surface || nav->pressed || wm.locked)
+			return;
+		if (nav->mode == VIEW_CANVAS)
+			canvas_zoom(nav, v > 0 ? 0.8 : 1.25, seat->x-s->width/2, seat->y-s->height/2);
+		else
+			nav->selection = MAX(0, nav->selection + (v > 0 ? 1 : -1)*nav->columns);
+		river_window_manager_v1_manage_dirty(window_manager_v1);
+		return;
+	}
 	struct Output *o = s->output;
 	int i = hover_index(seat);
 	if (s->panel && i >= 0 && s->buttons[i].action == STATUS)
@@ -1361,11 +1851,30 @@ static const struct wl_pointer_listener pointer_listener = {
     .enter = enter, .leave = leave, .motion = motion, .button = pressed, .axis = axis};
 
 bool desktop_focus_menu(struct Seat *seat) {
+	if (seat->view.mode) {
+		struct Output *o = active_on_output(seat->focused);
+		if (!o || wm.locked || seat->switch_target || seat_menu(seat) ||
+		    (seat->view.mode == VIEW_CANVAS && !canvas_grid)) {
+			close_view(seat);
+		} else {
+			struct Surface *s = surface(&seat->view.surface, NULL, o);
+			river_seat_v1_focus_shell_surface(seat->obj, s->shell);
+			return true;
+		}
+	}
+	if (seat->switch_target) {
+		if (!wm.locked && seat->switch_target->space == seat->focused && active_on_output(seat->focused)) {
+			struct Surface *s = surface(&seat->switcher, NULL, NULL);
+			river_seat_v1_focus_shell_surface(seat->obj, s->shell);
+			return true;
+		}
+		finish_switch(seat, false);
+	}
 	struct Output *o = seat_menu(seat);
 	if (!o)
 		return false;
-	// The panel already exists when opening the menu in a manage sequence.
-	river_seat_v1_focus_shell_surface(seat->obj, o->panels[o->menu_panel].surface->shell);
+	struct Surface *menu = surface(&o->menu, NULL, o);
+	river_seat_v1_focus_shell_surface(seat->obj, menu->shell);
 	return true;
 }
 
@@ -1394,15 +1903,35 @@ static void modifiers(void *data, struct wl_keyboard *keys, uint32_t serial, uin
 	struct Seat *seat = data;
 	if (seat->key_state)
 		xkb_state_update_mask(seat->key_state, depressed, latched, locked, 0, 0, group);
+	if (seat->switch_target && seat->key_state &&
+	    !xkb_state_mod_name_is_active(seat->key_state, XKB_MOD_NAME_ALT, XKB_STATE_MODS_DEPRESSED)) {
+		finish_switch(seat, true);
+		river_window_manager_v1_manage_dirty(window_manager_v1);
+	}
 }
 
 static void key(void *data, struct wl_keyboard *keys, uint32_t serial, uint32_t time,
 		uint32_t code, uint32_t state) {
 	struct Seat *seat = data;
-	struct Output *o = seat_menu(seat);
-	if (!o || !seat->key_state || state != WL_KEYBOARD_KEY_STATE_PRESSED)
+	if (!seat->key_state || state != WL_KEYBOARD_KEY_STATE_PRESSED)
 		return;
 	xkb_keysym_t sym = xkb_state_key_get_one_sym(seat->key_state, code+8);
+	if (seat->view.mode && !wm.locked) {
+		view_key(seat, sym, code);
+		river_window_manager_v1_manage_dirty(window_manager_v1);
+		return;
+	}
+	if (seat->switch_target) {
+		if (sym == XKB_KEY_Escape || sym == XKB_KEY_Return)
+			finish_switch(seat, sym == XKB_KEY_Return);
+		else if (sym == XKB_KEY_Left || sym == XKB_KEY_Right)
+			binding_switch(seat, (union Arg){.i = sym == XKB_KEY_Left ? -1 : 1});
+		river_window_manager_v1_manage_dirty(window_manager_v1);
+		return;
+	}
+	struct Output *o = seat_menu(seat);
+	if (!o)
+		return;
 	if (sym == XKB_KEY_Escape) {
 		o->menu_open = false;
 	} else if (sym == XKB_KEY_Return || sym == XKB_KEY_KP_Enter) {
@@ -1500,6 +2029,9 @@ void desktop_seat(struct Seat *seat, uint32_t id) {
 }
 
 void desktop_remove_seat(struct Seat *seat) {
+	drop(&seat->view.surface);
+	drop(&seat->switcher);
+	g_list_free(seat->recent);
 	free(seat->name);
 	if (wm.last_seat == seat)
 		wm.last_seat = NULL;

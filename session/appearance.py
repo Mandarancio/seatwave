@@ -34,7 +34,8 @@ DEFAULT_BAR = {
     "height": 44, "position": "bottom", "clock12": False, "compact": False,
 }
 DEFAULTS = {
-    "icons": True, "animations": True, "wallpaper": os.getenv("MPX_WALLPAPER", ""), "fit": "cover",
+    "icons": True, "animations": True, "animation_speed": 100, "workspaces": 9,
+    "canvas": False, "canvas_grid": 10, "wallpaper": os.getenv("MPX_WALLPAPER", ""), "fit": "cover",
     "accent": "Ocean", "shortcuts": [], "calendar_app": "",
 }
 PALETTES = {
@@ -60,6 +61,9 @@ def read():
                       if app_info(app)]
     if PREFS.exists():
         result.update(json.loads(PREFS.read_text()))
+    count = result["workspaces"]
+    if type(count) is not int or not 1 <= count <= 9:
+        result["workspaces"] = 9
     return result
 
 

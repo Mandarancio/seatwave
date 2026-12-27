@@ -62,6 +62,39 @@ class Page(Gtk.Box):
         self.append(line(self.status, button))
 
 
+class Canvas(Page):
+    def __init__(self):
+        super().__init__()
+        enabled = Gtk.Switch(active=self.prefs["canvas"], valign=Gtk.Align.CENTER)
+        self.grid = options(["5 px", "10 px"], 0 if self.prefs["canvas_grid"] == 5 else 1,
+                            lambda i: self.change("canvas_grid", (5, 10)[i]))
+        self.grid.set_sensitive(enabled.get_active())
+        enabled.connect("notify::active", lambda w, _: self.change("canvas", w.get_active()))
+        self.append(line(text("Infinite canvas  ·  Experimental"), enabled))
+        self.append(line(text("Snap floating windows to grid"), self.grid))
+        note = text("Each workspace gets a pannable desktop. Set Workspaces to 1 in Appearance "
+                    "to use one canvas. Turning this off brings floating windows back on screen.")
+        note.set_wrap(True)
+        note.add_css_class("hint")
+        self.append(note)
+        self.append(Gtk.Separator())
+        for keys, description in (
+                ("Meta + W", "Find a window across all workspaces"),
+                ("Meta + Z", "Open the canvas map"),
+                ("Meta + Ctrl + arrows", "Pan the desktop"),
+                ("Scroll  /  drag", "Zoom the map or move a window"),
+                ("Drag the background", "Pan the map"),
+                ("G  /  0", "Arrange in a grid or fit all windows"),
+                ("Enter  /  Esc", "Go to the view or cancel")):
+            self.append(line(text(description), Gtk.Label(label=keys)))
+        self.append(self.status)
+
+    def change(self, key, value):
+        self.prefs[key] = value
+        self.grid.set_sensitive(self.prefs["canvas"])
+        self.save(key)
+
+
 class Wallpaper(Page):
     def __init__(self):
         super().__init__()
@@ -90,8 +123,25 @@ class Wallpaper(Page):
         motion = Gtk.Switch(active=self.prefs["animations"], valign=Gtk.Align.CENTER)
         motion.connect("state-set", self.set_motion)
         self.append(line(text("Show desktop icons"), toggle, text("Desktop animations"), motion))
+        rates = [50, 75, 100, 150, 200]
+        rate = self.prefs["animation_speed"]
+        self.speed = options([f"{r}%" for r in rates], rates.index(rate) if rate in rates else 2,
+                             lambda i: self.set_speed(rates[i]))
+        self.speed.set_sensitive(self.prefs["animations"])
+        spaces = options(["1 (off)", *map(str, range(2, 10))], self.prefs["workspaces"]-1,
+                         lambda i: self.set_workspaces(i+1))
+        spaces.set_tooltip_text("Windows on removed workspaces move to a remaining workspace.")
+        self.append(line(text("Animation speed"), self.speed, text("Workspaces"), spaces))
         self.footer("Apply wallpaper", lambda: self.save("wallpaper", "fit", "accent", "icons"))
         self.refresh()
+
+    def set_workspaces(self, count):
+        self.prefs["workspaces"] = count
+        self.save("workspaces")
+
+    def set_speed(self, rate):
+        self.prefs["animation_speed"] = rate
+        self.save("animation_speed")
 
     def set_motion(self, switch, enabled):
         try:
@@ -101,6 +151,7 @@ class Wallpaper(Page):
             switch.set_active(self.prefs["animations"])
             return True
         self.prefs["animations"] = enabled
+        self.speed.set_sensitive(enabled)
         Gtk.Settings.get_default().set_property("gtk-enable-animations", enabled)
         self.status.set_label("Animations enabled" if enabled else "Animations disabled")
         return False
@@ -264,12 +315,7 @@ class Panel(Page):
                                  lambda i: self.change("position", ["top", "bottom"][i])),
                          options([f"{size} px" for size in sizes], sizes.index(p["height"]),
                                  lambda i: self.change("height", sizes[i])))
-        placement.append(options(["24 hour", "12 hour"], int(p.get("clock12", False)),
-                                 lambda i: self.change("clock12", bool(i))))
         self.editor.append(placement)
-        compact = Gtk.Switch(active=p.get("compact", False), valign=Gtk.Align.CENTER)
-        compact.connect("notify::active", lambda w, _: self.change("compact", w.get_active()))
-        self.editor.append(line(text("Icons only for running windows"), compact))
         self.rows = Gtk.ListBox(selection_mode=Gtk.SelectionMode.NONE)
         self.editor.append(Gtk.ScrolledWindow(child=self.rows, vexpand=True))
         self.positions = {key: side for side in style.SIDES for key in p[side] if key in style.WIDGETS}
@@ -279,11 +325,23 @@ class Panel(Page):
     def populate(self):
         clear(self.rows)
         positions = ["off", *style.SIDES]
+        parameters = {
+            "apps": [("apps_label", "Show label", True)],
+            "tasks": [("compact", "Icons only", False)],
+            "battery": [("battery_percent", "Percentage", True)],
+            "pulseaudio": [("volume_percent", "Percentage", False)],
+            "clock": [("clock_date", "Date", True), ("clock12", "12 hour", False)],
+        }
         for key in self.order:
             position = self.positions.get(key, "off")
             selector = options(["Hidden", "Left", "Centre", "Right"], positions.index(position),
                                lambda i, k=key: self.place(k, positions[i]))
-            self.rows.append(line(text(style.WIDGETS[key]), selector,
+            controls = []
+            for name, label, default in parameters.get(key, []):
+                check = Gtk.CheckButton(label=label, active=self.item.get(name, default))
+                check.connect("toggled", lambda w, k=name: self.change(k, w.get_active()))
+                controls.append(check)
+            self.rows.append(line(text(style.WIDGETS[key]), *controls, selector,
                                   action("Earlier", lambda k=key: self.move(k, -1), "go-up-symbolic"),
                                   action("Later", lambda k=key: self.move(k, 1), "go-down-symbolic")))
 

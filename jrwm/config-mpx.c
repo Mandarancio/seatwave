@@ -20,8 +20,7 @@
 
 // Space management
 
-// How many static Spaces are allocated on startup.  More spaces than this may
-// be created dynamically as needed, but there will always be at least this many
+// Workspace count until the desktop publishes its preferences.
 int static_spaces = 9;
 
 // The default layout for a newly-created Space
@@ -62,13 +61,19 @@ float tiled_splitratio   =  0.50;
 // Pointer behavior
 
 bool focus_follows_pointer = false;
-bool pointer_follows_focus = false;
+bool pointer_follows_focus = true;
 
 
 // Keybinds and spawns
 
 static char *spawn_foot[] = {"ghostty", NULL};
 static char *spawn_rofi[] = {"fuzzel", NULL};
+
+static void desktop_action(struct Seat *seat, union Arg arg) {
+	struct Output *o = seat->focused ? active_on_output(seat->focused) : NULL;
+	if (o)
+		set_desktop_visible(o, arg.i);
+}
 
 static void screenshot(struct Seat *seat, union Arg arg) {
 	char *command[] = {"mpx-screenshot", arg.i ? "region" : "full", seat->name, NULL};
@@ -84,6 +89,17 @@ static void screenshot(struct Seat *seat, union Arg arg) {
 // The key codes of the form XKB_KEY_* are declared in xkbcommon.h
 // The binding functions are declared in jrwm.h and defined in bindings.c
 struct Binddef binds[] = {
+	{super, XKB_KEY_w, binding_view, {.i = VIEW_OVERVIEW}, "overview"},
+	{super, XKB_KEY_z, binding_view, {.i = VIEW_CANVAS}, "canvas"},
+	{super|ctrl, XKB_KEY_Left, binding_pan, {.i = RIVER_WINDOW_V1_EDGES_LEFT}, "pan-left"},
+	{super|ctrl, XKB_KEY_Right, binding_pan, {.i = RIVER_WINDOW_V1_EDGES_RIGHT}, "pan-right"},
+	{super|ctrl, XKB_KEY_Up, binding_pan, {.i = RIVER_WINDOW_V1_EDGES_TOP}, "pan-up"},
+	{super|ctrl, XKB_KEY_Down, binding_pan, {.i = RIVER_WINDOW_V1_EDGES_BOTTOM}, "pan-down"},
+	{super,       XKB_KEY_a, binding_launcher, {0}, "launcher"},
+	{alt,         XKB_KEY_Tab, binding_switch, {.i = 1}, "switch-next"},
+	{alt|shift,   XKB_KEY_Tab, binding_switch, {.i = -1}, "switch-previous"},
+	{super|ctrl,  XKB_KEY_d, desktop_action, {.i = 1}, "show-desktop"},
+	{super|shift, XKB_KEY_d, desktop_action, {.i = 0}, "hide-desktop"},
 	{super,       XKB_KEY_q, binding_close,                  {0}, "close"},
 	{super|shift, XKB_KEY_q, binding_close,                  {0}, "close"},
 	{super|shift, XKB_KEY_e, binding_exit,                   {0}, "logout"},

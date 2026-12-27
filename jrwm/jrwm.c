@@ -95,29 +95,6 @@ extern struct Space *create_space(void) {
 	return space;
 }
 
-// Remove a space, if it is idle, not static, and unfocused (or focus can be
-// reassigned)
-extern void collect_space(struct Space *space) {
-	if (space->is_static || !idle_space(space))
-		return;
-
-	struct Space *r, *replacement = NULL;
-	wl_list_for_each(r, &wm.spaces, link)
-		if (r != space)
-			replacement = r;
-	if (replacement == NULL)
-		return;
-
-	struct Seat *seat;
-	wl_list_for_each(seat, &wm.seats, link)
-		if (seat->focused == space)
-			seat->focused = replacement;
-
-	wl_list_remove(&space->link);
-	free(space);
-}
-
-
 // Listeners and event handlers for the core types
 
 static void output_handle_removed(void *data, struct river_output_v1 *obj) {
@@ -337,8 +314,10 @@ static void seat_handle_window_interaction(void *data, struct river_seat_v1 *obj
 	struct Seat *seat = data;
 	struct Window *window = river_window_v1_get_user_data(river_window);
 	// A decoration press also generates a River window_interaction.
-	if (!window->minimized)
+	if (!window->minimized) {
 		seat_focus_window(seat, window);
+		seat->warp = false;
+	}
 	struct Output *o = active_on_output(window->space);
 	if (o && !seat->hover && (o->menu_window || o->menu_seat == seat)) {
 		o->menu_open = false;
@@ -424,6 +403,8 @@ static uint32_t resize_edges_for(struct Seat *seat, struct Window *window) {
 
 static void pointer_binding_handle_pressed(void *data, struct river_pointer_binding_v1 *obj) {
 	struct Seat *seat = data;
+	if (seat->view.mode)
+		return;
 	// The window under the pointer is the target. seat->entered is tracked on
 	// pointer_enter (focus_follows_pointer); fall back to the focused window.
 	struct Window *window = seat->entered;
@@ -557,7 +538,57 @@ static void wm_handle_window(void *data, struct river_window_manager_v1 *obj, st
 	wl_list_insert(&wm.windows, &window->link);
 }
 
+// Even without workspace switching, each display needs its own active space.
+void reconcile_workspaces(void) {
+	int count = wl_list_length(&wm.spaces);
+	int target = MAX(static_spaces, wl_list_length(&wm.outputs));
+	while (count < target) {
+		struct Space *space = create_space();
+		wl_list_insert(wm.spaces.prev, &space->link);
+		count++;
+	}
+	while (count > target) {
+		struct Space *old = wl_container_of(wm.spaces.prev, old, link);
+		struct Output *output = active_on_output(old);
+		struct Space *dest = old->output ? old->output->active : NULL;
+		if (output) {
+			// There are more spaces than outputs, so an inactive one exists.
+			wl_list_for_each(dest, &wm.spaces, link)
+				if (!active_on_output(dest))
+					break;
+			dest->output = output;
+			output->active = dest;
+		} else if (!dest) {
+			dest = wl_container_of(wm.spaces.next, dest, link);
+		}
+		struct Window *w;
+		wl_list_for_each(w, &wm.windows, link)
+			if (w->space == old)
+				w->space = dest;
+		if (!dest->focused || (output && old->focused))
+			dest->focused = old->focused;
+		struct Seat *seat;
+		wl_list_for_each(seat, &wm.seats, link)
+			if (seat->focused == old)
+				seat->focused = dest;
+		wl_list_remove(&old->link);
+		free(old);
+		count--;
+	}
+}
+
 static void wm_handle_manage_start(void *data, struct river_window_manager_v1 *obj) {
+	static int previous_count, previous_grid;
+	reconcile_workspaces();
+	if (previous_count != static_spaces || previous_grid != canvas_grid) {
+		struct Seat *seat;
+		wl_list_for_each(seat, &wm.seats, link) {
+			remove_xkb_bindings(seat);
+			init_xkb_bindings(seat);
+		}
+		previous_count = static_spaces;
+		previous_grid = canvas_grid;
+	}
 	struct Output *output;
 	wl_list_for_each(output, &wm.outputs, link)
 		panel_layout(output);
@@ -654,13 +685,7 @@ static void wm_init(void) {
 	wl_list_init(&wm.seats);
 	wl_list_init(&wm.spaces);
 
-	// Pre-allocate static spaces
-	int i, sp = (static_spaces < 1 ? 1 : static_spaces);
-	for (i = 0; i < sp; i++) {
-		struct Space *space = create_space();
-		space->is_static = (i < static_spaces);
-		wl_list_insert(&wm.spaces, &space->link);
-	}
+	reconcile_workspaces();
 }
 
 

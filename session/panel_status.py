@@ -64,7 +64,7 @@ def batteries(root=Path("/sys/class/power_supply")):
                 state = f"Plugged in · Charge limit {limit}%"
             else:
                 state = "Plugged in · " + (state or "On AC power")
-        yield dict(text=f"{icon} {capacity}%", width=68, tip=f"{path.name} · {state} · {capacity}%")
+        yield dict(short=icon, text=f"{icon} {capacity}%", width=68, tip=f"{path.name} · {state} · {capacity}%")
 
 
 def calendar_command(app_id):
@@ -79,7 +79,7 @@ def calendar_command(app_id):
 
 def clocks(now, command=None):
     tip = calendar.month(now.year, now.month).rstrip()
-    return {key: [dict(text=now.strftime("%d %b  " + fmt), width=width, tip=tip,
+    return {key: [dict(short=now.strftime(fmt), text=now.strftime("%d %b  " + fmt), width=width, tip=tip,
                        click=command or ["mpx-settings", "--panel"],
                        right=["mpx-settings", "--panel"])]
             for key, fmt, width in (("clock", "%H:%M", 116), ("clock12", "%I:%M %p", 138))}
@@ -102,9 +102,10 @@ def sample(keys):
         muted = command("pactl", "get-sink-mute", sink).endswith("yes")
         level = volume.group() if volume else ""
         tip = f"Volume · {level}" if level else "Volume unavailable"
-        status["pulseaudio"] = [dict(text="󰖁" if muted else "", width=36,
+        icon = "󰖁" if muted else ""
+        status["pulseaudio"] = [dict(text=icon, width=36, detailed=f"{icon} {level}",
                                       tip="Muted" if muted else tip,
-                                      click=["pavucontrol"], right=["pactl", "set-sink-mute", sink, "toggle"],
+                                      percent=level, muted=muted, click=["mpx-volume"], right=["pavucontrol"],
                                       up=["pactl", "set-sink-volume", sink, "+5%"],
                                       down=["pactl", "set-sink-volume", sink, "-5%"])]
     return status
@@ -254,6 +255,9 @@ class Panels:
         self.path = Path(GLib.get_user_runtime_dir()) / "mpx-panels" / display / "panels.json"
         self.last = None
         self.animations = True
+        self.animation_speed = 100
+        self.workspaces = 9
+        self.canvas, self.canvas_grid = False, 10
         self.status = {"custom/notifications": [bell(0, False)]}
         self.busy = False
         self.count = 0
@@ -294,7 +298,12 @@ class Panels:
         self.status["custom/notifications"] = [bell(self.count, self.dnd)]
         self.publish()
 
-    def configure(self, layouts, ids, calendar_app="", animations=True):
+    def configure(self, layouts, ids, calendar_app="", animations=True, animation_speed=100, workspaces=9,
+                  canvas=False, canvas_grid=10):
+        self.canvas = canvas
+        self.canvas_grid = 5 if canvas_grid == 5 else 10
+        self.workspaces = workspaces
+        self.animation_speed = animation_speed
         self.animations = animations
         self.calendar = calendar_command(calendar_app)
         self.layouts = layouts
@@ -332,7 +341,10 @@ class Panels:
         self.publish()
 
     def publish(self):
-        data = json.dumps(dict(panel_profiles=self.layouts, status=self.status, animations=self.animations))
+        data = json.dumps(dict(panel_profiles=self.layouts, status=self.status,
+                               animations=self.animations, animation_speed=self.animation_speed,
+                               workspaces=self.workspaces, canvas=self.canvas,
+                               canvas_grid=self.canvas_grid))
         if self.last != data:
             save_file(self.path, data)
             self.last = data

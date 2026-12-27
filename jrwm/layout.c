@@ -71,12 +71,11 @@ extern void place_output(struct Output *output) {
 		}
 	}
 
-	// Fallback: make a new space to use!  This may cause problems
-	// with the "nth-space" bindings, but it's better than segfaults.
+	// More displays than configured workspaces. Keep existing numbers stable.
 	space = create_space();
 	output->active = space;
 	space->output = output;
-	wl_list_insert(&wm.spaces, &space->link);
+	wl_list_insert(wm.spaces.prev, &space->link);
 }
 
 // Replace this Output with any other where necessary
@@ -160,8 +159,10 @@ void replace_window(struct Window *window) {
 			seat->op_pending = false;
 			seat->op_release = seat->op_started;
 		}
-		if (seat->focused_window == window)
+		if (seat->focused_window == window) {
 			seat->focused_window = replacement;
+			seat->warp = replacement != NULL;
+		}
 	}
 }
 
@@ -502,6 +503,9 @@ void seat_focus_window(struct Seat *seat, struct Window *window) {
 	if (window == NULL)
 		return;
 	wm.last_seat = seat;
+	if (seat->focused_window != window || canvas_offscreen(window))
+		seat->warp = true;
+	record_focus(seat, window);
 	if (window->minimized)
 		window->reveal_start = -1;
 	window->minimized = window->desktop_hidden = false;
@@ -520,9 +524,17 @@ extern void manage_seat_focus(struct Seat *seat) {
 	}
 
 	// Change focus, if necessary
-	if (seat->moved && seat->entered != NULL && !seat->op_started)
+	if (seat->moved && seat->entered != NULL && !seat->op_started && !seat->switch_target && !seat->view.mode) {
 		seat_focus_window(seat, seat->entered);
+		seat->warp = false;
+	}
 	struct Window *focus = seat_window(seat);
+
+	// Never send typing to a window that has been panned completely away.
+	if (focus && !seat->warp && !seat->op_window && canvas_offscreen(focus)) {
+		seat->focused_window = NULL;
+		focus = NULL;
+	}
 
 	// Propagate focus information to River
 	if (seat->focused->output != NULL)
@@ -539,15 +551,17 @@ extern void manage_seat_focus(struct Seat *seat) {
 		unfullscreen_window(focus);
 	}
 
+	if (seat->warp && focus && !seat->op_window && !wm.locked)
+		canvas_reveal(focus);
+
 	// Warp the pointer to the focused window
-	if (pointer_follows_focus && seat->warp && !seat->ls_focused &&
-				seat->op_window == NULL) {
-		struct Window *window = seat_window(seat);
-		if (window != NULL) {
-			int32_t x = window->layout.x + window->layout.width/2;
-			int32_t y = window->layout.y + window->layout.height/2;
-			river_seat_v1_pointer_warp(seat->obj, x, y);
-		}
+	if (pointer_follows_focus && seat->warp && !wm.locked && !seat->ls_focused &&
+	    !seat->op_window && focus && active_on_output(focus->space)) {
+		struct Rect r = focus->layout;
+		// New floating windows are centred after their first dimensions event.
+		if (focus->fullscreen || !r.width || !r.height)
+			r = focus->fullscreen ? focus->space->output->real : focus->space->output->windowed;
+		river_seat_v1_pointer_warp(seat->obj, r.x + r.width/2, r.y + r.height/2);
 	}
 	seat->warp = false;
 	seat->moved = false;
@@ -572,6 +586,7 @@ void start_pointer_op(struct Seat *s, struct Window *w, uint32_t edges) {
 		if (other->op_window == w)
 			return;
 	seat_focus_window(s, w);
+	s->warp = false;
 	w->reveal_start = 0;
 	if (w->space->output)
 		w->space->output->workspace_start = 0;
@@ -638,7 +653,10 @@ void manage_pointer_op(struct Seat *s) {
 					replace_window(w);
 					w->space = o->active;
 					seat_focus_window(s, w);
+					s->warp = false;
 				}
+				if (canvas_grid)
+					goto finish;
 				w->layout.y = MAX(r.y, o->windowed.y + (w->csd ? 0 : TITLE) + FRAME);
 				enum Snap target = snap_at(o->real, s->pointer_x, s->pointer_y);
 				if (target != FREE) {
@@ -692,7 +710,10 @@ extern void manage_space(struct Space *space) {
 		if (!valid_rect(window->layout))
 			continue;
 		// Keep a title handle reachable after workspace moves or output changes.
-		if (window->floating && window->snap == FREE && !window->float_requested) {
+		if (canvas_window(window)) {
+			window->layout.x = canvas_snap(window->layout.x);
+			window->layout.y = canvas_snap(window->layout.y);
+		} else if (window->floating && window->snap == FREE && !window->float_requested) {
 			struct Seat *seat;
 			bool moving = false;
 			wl_list_for_each(seat, &wm.seats, link)
@@ -728,6 +749,8 @@ extern void render_space(struct Space *space) {
 	wl_list_for_each(window, &wm.windows, link) {
 		if (window->space != space || window->minimized || !valid_rect(window->layout))
 			continue;
+		if (canvas_offscreen(window))
+			continue;
 		if (window->raise && window->space->focused == window) {
 			river_node_v1_place_top(window->node);
 		}
@@ -740,7 +763,7 @@ extern void render_space(struct Space *space) {
 		if (window->fullscreen)
 			window->reveal_start = 0;
 		int rise = (int)(18 * animation_step(&window->reveal_start));
-		if (!window->fullscreen && (output->workspace_offset || rise)) {
+		if (!window->fullscreen && (canvas_window(window) || output->workspace_offset || rise)) {
 			struct Rect b = output->windowed;
 			x += output->workspace_offset;
 			y += rise;

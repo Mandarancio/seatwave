@@ -6,8 +6,10 @@
 // Only schedule another manage sequence while something is still moving.
 static int64_t frame_time, deadline;
 static bool enabled = true;
+static int duration_us = 160000;
 
-void animation_enable(bool value) {
+void animation_configure(bool value, int speed) {
+	duration_us = 16000000 / (speed >= 50 && speed <= 200 ? speed : 100);
 	enabled = value;
 	if (!enabled)
 		deadline = 0;
@@ -21,9 +23,9 @@ void animation_frame(void) {
 double animation_remaining(int64_t elapsed_us) {
 	if (elapsed_us <= 0)
 		return 1;
-	if (elapsed_us >= 160000)
+	if (elapsed_us >= duration_us)
 		return 0;
-	double t = 1 - elapsed_us / 160000.0;
+	double t = 1 - (double)elapsed_us / duration_us;
 	return t*t*t;
 }
 

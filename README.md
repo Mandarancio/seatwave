@@ -188,7 +188,9 @@ from any custom preview wrapper and restart the session.
 
 ## Find and open apps
 
-Click **Apps** and choose a category, or start typing to search all apps by name,
+Press **Meta+A** or click **Apps** to open the launcher. Press **Meta+A**
+again to close it. The shortcut also works with all panels hidden.
+Choose a category or start typing to search all apps by name,
 keyword or executable. Use the wheel or page buttons to browse. Click a result
 or use the arrow keys and **Enter**. **Backspace** removes a character and
 **Esc** closes the launcher. The badge in the search bar identifies the seat
@@ -203,8 +205,13 @@ All seats share the desktop. Open **Appearance** to choose a colour preset
 or a local image. **Fill screen** crops the image, **Fit image** keeps the
 whole picture visible and **Stretch** fills the screen without cropping.
 Use **Apply wallpaper** to save wallpaper and desktop icon changes.
-The **Desktop animations** switch applies immediately and remembers your
-choice across sessions.
+**Desktop animations**, **Animation speed** and **Workspaces** take effect
+immediately. Choose a speed from 50% to 200%. The default is 100%.
+
+Choose 1 to 9 workspaces (default 9). **1 (off)** hides workspace controls
+and disables workspace shortcuts and gestures. Each display keeps an active
+desktop. Reducing the count moves windows from removed workspaces onto a
+remaining desktop.
 
 ![Appearance settings with desktop icons and desktop animations enabled](screenshots/desktop.png)
 
@@ -244,9 +251,18 @@ Right-click the clock, choose **Calendar app for all panels**, then click
 then GNOME Calendar if installed. If no app is available, clicking opens
 Panels settings.
 
-Hover over the speaker to see the current volume. Scroll over
-the speaker to adjust volume or right-click to mute. The battery widget shows
-the system battery percentage. A plug indicates external power, and a
+Click the speaker to adjust the volume or mute the default output. Click
+outside the popup to dismiss it. Scroll over the speaker for 5% steps or
+right-click for the full mixer.
+
+![Volume slider and mute control above the bottom panel](screenshots/volume.png)
+
+In **Settings → Panels**, scroll through the widget rows to choose which
+percentages to show for volume and battery. You can also hide the Apps
+label, show running windows as icons, and choose a date and time format.
+These options apply to the selected panel. Click **Apply panels** to save.
+
+The battery percentage is visible by default. A plug indicates external power, and a
 lightning bolt indicates charging. Hover for the charge limit when reached.
 
 Click the bell to open notification history or right-click for Do Not Disturb.
@@ -272,7 +288,7 @@ use this layout.
    clock format and whether running windows show titles. Click **Apply panels**
    to save all edited layouts and see the result immediately.
 
-![Panel 2 selected with shortcuts and status widgets at the top and window controls at the bottom](screenshots/two-panels.png)
+![Panel 1 selected with shortcuts and status widgets at the top and window controls at the bottom](screenshots/two-panels.png)
 
 You can repeat a widget on several panels. Panels on the same edge stack
 from the screen edge inward in numbered order. The arrows beside **+ Add
@@ -302,9 +318,14 @@ The seat configurator reapplies them at login and when a touchpad connects.
 ![Touchpad settings with swipe and pinch controls](screenshots/touchpad.png)
 
 - Swipe left with three fingers to advance a workspace, or right to go back.
-- Pinch three fingers together to show the desktop. Spread them to restore
-  the windows that gesture hid. Previously minimized windows stay minimized.
-- Set either gesture to four fingers, reverse its direction or turn it off.
+- Swipe down or pinch to **Show desktop**. Swipe up or spread to **Hide
+  desktop** and restore the windows that were visible. Previously minimized
+  windows stay minimized.
+- Configure left, right, up, down, pinch and spread independently. Each
+  can change workspace, show or hide the desktop, open the window overview
+  or canvas map, or do nothing. The canvas map requires **Settings → Canvas**
+  to be enabled.
+  Choose three or four fingers for each gesture group, or turn it off.
   Two-finger scrolling and zoom remain available to apps.
 
 Global gestures require read access to the touchpad device and use libinput
@@ -378,7 +399,10 @@ falls back to Swaylock with its circular input indicator.
 ## Edit config
 
 Open **Settings → Edit config** to change shortcuts, the gap between tiles,
-whether new windows float and whether focus follows the pointer. The editor
+whether new windows float and how focus works. By default, changing keyboard
+focus moves only that seat’s pointer to the focused window. Set
+`pointer-follows-focus = false` to disable this. The separate
+`focus-follows-pointer` setting controls focus on hover. The editor
 starts with the current bindings. The first save creates
 `~/.config/river/jrwm.conf` (or `$XDG_CONFIG_HOME/river/jrwm.conf`).
 
@@ -401,6 +425,13 @@ Meta is the Super or Windows key. Shortcuts act on the window focused by your se
 
 | Shortcut | Action |
 | --- | --- |
+| Meta+A | Open or close the Apps launcher. |
+| Meta+W | Search all open windows across workspaces and displays. |
+| Meta+Z | Open the experimental canvas map or visit its centre. |
+| Meta+Ctrl+Arrow | Pan the canvas by half a screen. |
+| Alt+Tab / Alt+Shift+Tab | Cycle forward or backward through windows. |
+| Meta+Ctrl+D / Meta+Shift+D | Show or hide the desktop. |
+| Meta+1…9 / Meta+Shift+1…9 | Select a configured workspace or send the focused window there. |
 | Meta+T | Toggle between tiled and floating. |
 | Meta+Arrow | Focus the neighboring tile in that direction. |
 | Meta+Shift+Left / Right | Tile on the left or right. |
@@ -409,6 +440,29 @@ Meta is the Super or Windows key. Shortcuts act on the window focused by your se
 | Meta+F | Enter or leave fullscreen. |
 | Meta+Shift+Q | Ask the focused window to close. |
 | Meta+Ctrl+M | Toggle monocle mode for tiled windows. |
+
+Hold **Alt** and press **Tab** to preview windows on the current workspace,
+including minimized windows. Release Alt to select or press Esc to cancel.
+Each seat has its own recent window order.
+
+![Window switcher with the selected window highlighted](screenshots/switcher.png)
+
+If you already maintain a custom `jrwm.conf`, add any missing shortcuts
+you want to use.
+
+```ini
+Meta+A = launcher
+Meta+W = overview
+Meta+Z = canvas
+Meta+Ctrl+Left = pan-left
+Meta+Ctrl+Right = pan-right
+Meta+Ctrl+Up = pan-up
+Meta+Ctrl+Down = pan-down
+Alt+Tab = switch-next
+Alt+Shift+Tab = switch-previous
+Meta+Ctrl+D = show-desktop
+Meta+Shift+D = hide-desktop
+```
 
 Press Meta+T on one window to fill the work area. Focus a second window
 and press Meta+Shift+Left to put it on the left and move the first to the right.
@@ -422,6 +476,52 @@ in the corresponding column. A bottom tile spans both columns. Drag its
 top border to resize the windows above it together.
 
 ![Corner tiles on the left, a right column and a full-width bottom tile](screenshots/tiling.png)
+
+## Window overview
+
+Press **Meta+W** to see all windows, including minimized windows. Each card
+shows the application icon, window title and workspace. Type part of a title
+or application ID to filter. Use the arrow keys to select a result and
+**Enter** to focus it, or click a card. Scroll or use **Page Up** and
+**Page Down** for more results. **Esc** closes the overview.
+
+![Overview with four windows across three workspaces](screenshots/overview.png)
+
+## Experimental canvas
+
+Enable **Settings → Canvas → Infinite canvas** and choose a **5 px** or
+**10 px** grid. The feature starts off. For a single canvas per display,
+set **Settings → Appearance → Workspaces** to **1 (off)**. Otherwise each
+workspace has its own canvas.
+
+![Experimental canvas settings and controls](screenshots/canvas-settings.png)
+
+Floating windows can move beyond the display edges. Drag their title bars
+as usual or use **Meta+Ctrl+Arrow** to pan. Tiled and maximized windows stay
+in place. To move a tiled window onto the canvas, press **Meta+T**.
+
+Press **Meta+Z** to see a map of floating windows. The blue outline marks
+the current display area. The map scales window footprints, icons and
+titles. Applications remain at native size when you work in them.
+
+![Canvas map showing four windows with the current viewport outlined](screenshots/canvas.png)
+
+| Map control | Action |
+| --- | --- |
+| Scroll or + / − | Zoom at the pointer or the centre of the map. |
+| Drag a window | Move it on the grid. |
+| Drag the background or use arrows | Pan the map. Middle-drag also works over a window. |
+| G | Spread floating windows into a grid without resizing them. |
+| 0 | Fit the display area and all floating windows on the map. |
+| Click a window | Focus and reveal it. |
+| Click empty space | Centre the desktop there. |
+| Enter or Meta+Z | Visit the centre of the map. |
+| Esc or right-click | Close without travelling. Window moves and grid arrangements are kept. |
+
+Use **Meta+W** to find a window even if it is completely off-screen.
+Turning off the experiment brings floating windows back within their
+display bounds. The canvas setting and grid size persist across logins.
+Window positions last for the current session.
 
 ## Screenshots
 
@@ -441,7 +541,7 @@ argument selects the clipboard seat, for example `mpx-screenshot full seat-a`.
 Turn transitions on or off in **Settings → Appearance → Desktop animations**.
 Workspace changes slide in from the direction of travel. Opening or restoring
 a window lifts it into place, and the Apps menu, window menu and snap preview
-fade in. These transitions finish in 160 ms. Starting a drag gives the pointer
+fade in. At 100% speed these transitions finish in 160 ms. Starting a drag gives the pointer
 immediate control. Restoring from Show desktop also returns keyboard focus to
 each seat’s previous window when it is still available.
 

@@ -411,6 +411,7 @@ def open_settings(app):
         ("seats", "Seats", "input-mouse-symbolic", seat_settings),
         ("touchpad", "Touchpad", "input-touchpad-symbolic", touchpad.page),
         ("displays", "Displays", "video-display-symbolic", lambda: monitors),
+        ("canvas", "Canvas", "zoom-fit-best-symbolic", personalize.Canvas),
         ("config", "Edit config", "document-edit-symbolic", config_editor),
     ]
     first = None

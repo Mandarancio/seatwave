@@ -114,6 +114,7 @@ class TestAppearance(unittest.TestCase):
                     (supplies / name / key).write_text(value + "\n")
             plugged, = panel_status.batteries(supplies)
             self.assertIn("Charge limit 80%", plugged["tip"])
+            self.assertNotIn("%", plugged["short"])
             self.assertIn("80%", plugged["text"])
             (supplies / "BAT1/status").write_text("Charging")
             charging, = panel_status.batteries(supplies)
@@ -134,9 +135,31 @@ class TestAppearance(unittest.TestCase):
             self.assertEqual(touchpad.read(), prefs)
             self.assertIn("natural-scroll=true", touchpad.PATH.read_text())
 
+    def test_gesture_migration(self):
+        with patch.object(touchpad, "PATH", appearance.PREFS.with_name("touchpad.conf")):
+            touchpad.PATH.write_text("[Touchpad]\nreverse-swipe=true\nreverse-pinch=true\nswipe-up=off\n")
+            prefs = touchpad.read()
+            self.assertEqual([prefs[k] for k in touchpad.DIRECTIONS],
+                             ["previous", "next", "off", "show", "hide", "show"])
+            prefs["swipe-down"] = "previous"
+            touchpad.write(prefs)
+            self.assertEqual(touchpad.read(), prefs)
+
+    def test_panel_options(self):
+        layouts = appearance.profiles(appearance.read())
+        bars = layouts["*"]["bars"]
+        bars.append(deepcopy(bars[0]))
+        bars[1].update(volume_percent=True, battery_percent=False, clock_date=False)
+        appearance.update(panel_profiles=layouts)
+        self.assertEqual(appearance.profiles(appearance.read()), layouts)
+        self.assertNotIn("battery_percent", bars[0])
+
     def test_animation_preference(self):
         self.assertTrue(appearance.read()["animations"])
-        appearance.update(animations=False)
+        self.assertEqual(appearance.read()["workspaces"], 9)
+        appearance.update(workspaces=0)
+        self.assertEqual(appearance.read()["workspaces"], 9)
+        appearance.update(animations=False, animation_speed=150, workspaces=1)
         appearance.update(icons=False)
         prefs = appearance.read()
         panels = panel_status.Panels.__new__(panel_status.Panels)
@@ -144,9 +167,34 @@ class TestAppearance(unittest.TestCase):
         panels.status = {}
         panels.last = None
         with patch.object(panels, "tick"), patch.object(panel_status, "calendar_command"):
-            panels.configure(appearance.profiles(prefs), [], animations=prefs["animations"])
+            panels.configure(appearance.profiles(prefs), [], animations=prefs["animations"],
+                             animation_speed=prefs["animation_speed"], workspaces=prefs["workspaces"])
         panels.publish()
-        self.assertFalse(json.loads(panels.path.read_text())["animations"])
+        snapshot = json.loads(panels.path.read_text())
+        self.assertFalse(snapshot["animations"])
+        self.assertEqual(snapshot["animation_speed"], 150)
+        self.assertEqual(snapshot["workspaces"], 1)
+
+    def test_canvas_preferences(self):
+        self.assertFalse(appearance.read()["canvas"])
+        appearance.update(canvas=True, canvas_grid=5)
+        appearance.update(workspaces=1)
+        prefs = appearance.read()
+        panels = panel_status.Panels.__new__(panel_status.Panels)
+        panels.path = appearance.PREFS.with_name("panels.json")
+        panels.status, panels.last = {}, None
+        with patch.object(panels, "tick"), patch.object(panel_status, "calendar_command"):
+            panels.configure(appearance.profiles(prefs), [], canvas=prefs["canvas"],
+                             canvas_grid=prefs["canvas_grid"], workspaces=prefs["workspaces"])
+        panels.publish()
+        snapshot = json.loads(panels.path.read_text())
+        self.assertTrue(snapshot["canvas"])
+        self.assertEqual(snapshot["canvas_grid"], 5)
+        self.assertEqual(snapshot["workspaces"], 1)
+        with patch.object(touchpad, "PATH", appearance.PREFS.with_name("touchpad.conf")):
+            touchpad.write({"swipe-up": "overview", "pinch-out": "canvas"})
+            self.assertEqual(touchpad.read()["swipe-up"], "overview")
+            self.assertEqual(touchpad.read()["pinch-out"], "canvas")
 
     def test_calendar_choice(self):
         path = appearance.PREFS.with_name("custom.desktop")
@@ -172,6 +220,7 @@ class TestAppearance(unittest.TestCase):
 
     def test_compact_clock(self):
         clocks = panel_status.clocks(datetime(2026, 12, 27, 21, 15))
+        self.assertEqual(clocks["clock"][0]["short"], "21:15")
         self.assertIn("21:15", clocks["clock"][0]["text"])
         self.assertIn("09:15", clocks["clock12"][0]["text"])
         for item, in clocks.values():
@@ -184,6 +233,9 @@ class TestAppearance(unittest.TestCase):
         volume, = status["pulseaudio"]
         self.assertIn("80%", volume["tip"])
         self.assertEqual(volume["width"], 36)
+        self.assertEqual(volume["click"], ["mpx-volume"])
+        self.assertEqual(volume["right"], ["pavucontrol"])
+        self.assertIn("80%", volume["detailed"])
         self.assertEqual(volume["up"][-1], "+5%")
         bell = panel_status.bell(2, True)
         self.assertEqual(bell["tip"], "Do Not Disturb")
