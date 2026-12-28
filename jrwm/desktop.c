@@ -312,11 +312,12 @@ static void commit(struct Surface *s, cairo_t *cr) {
 	wl_surface_commit(s->wl);
 }
 
-static void label(cairo_t *cr, const char *str, int x, int y, int width, unsigned rgb, bool center) {
+static void styled_label(cairo_t *cr, const char *str, int x, int y, int width, unsigned rgb,
+                         bool center, bool bold) {
 	if (!str || width < 6)
 		return;
 	PangoLayout *l = pango_cairo_create_layout(cr);
-	PangoFontDescription *font = pango_font_description_from_string("Sans Medium 13px");
+	PangoFontDescription *font = pango_font_description_from_string(bold ? "Sans Bold 13px" : "Sans Medium 13px");
 	pango_layout_set_font_description(l, font);
 	pango_font_description_free(font);
 	pango_layout_set_single_paragraph_mode(l, true);
@@ -331,6 +332,10 @@ static void label(cairo_t *cr, const char *str, int x, int y, int width, unsigne
 	color(cr, rgb);
 	pango_cairo_show_layout(cr, l);
 	g_object_unref(l);
+}
+
+static void label(cairo_t *cr, const char *str, int x, int y, int width, unsigned rgb, bool center) {
+	styled_label(cr, str, x, y, width, rgb, center, false);
 }
 
 static const char *title(struct Window *w) {
@@ -355,16 +360,16 @@ static bool window_has_focus(struct Seat *seat, struct Window *w) {
 	return !seat->ls_focused && seat_window(seat) == w && !seat_menu(seat);
 }
 
-static int badges(cairo_t *cr, struct Window *w, int x, int y, int limit) {
+static int badges(cairo_t *cr, struct Window *w, int x, int y, int limit, int diameter) {
 	struct Seat *seat;
 	wl_list_for_each_reverse(seat, &wm.seats, link) {
-		if (!window_has_focus(seat, w) || x + 20 > limit)
+		if (!window_has_focus(seat, w) || x + diameter > limit)
 			continue;
 		char id[12];
 		snprintf(id, sizeof id, "%d", seat->index + 1);
-		box(cr, x, y - 10, 20, 20, 10, seat_rgb(seat));
-		label(cr, seat->index < 0 ? "D" : id, x, y, 20, 0x09131f, true);
-		x += 24;
+		box(cr, x, y - diameter/2, diameter, diameter, diameter/2, seat_rgb(seat));
+		label(cr, seat->index < 0 ? "D" : id, x, y, diameter, 0x09131f, true);
+		x += diameter + 4;
 	}
 	return x;
 }
@@ -455,17 +460,19 @@ static void button(struct Surface *s, cairo_t *cr, int x, int y, int width, cons
 	int left = x + 9;
 	if (action == TASK && width >= 32 && s->output->panels[s->index].compact) {
 		app_icon(cr, left, y+5, w->app_id, NULL, 22);
-		badges(cr, w, left+26, y+16, x+width-2);
+		badges(cr, w, left+26, y+16, x+width-2, 20);
 		return;
 	}
 	if (action == TASK && width >= 60) {
 		app_icon(cr, left, y+5, w->app_id, NULL, 22);
-		left = badges(cr, w, left+28, y+16, x+width-24);
+		left = badges(cr, w, left+28, y+16, x+width-24, 20);
 	}
 	bool center = action != TASK;
 	label(cr, text, center ? x : left, y + 16, center ? width : x + width - left - 6,
 	      warning ? 0xff9aa6 : action == TASK && w->minimized ? 0x95a6bb : 0xf2f6ff, center);
 }
+
+enum { CONTROL_RADIUS = 9, CONTROL_INSET = 24 };
 
 // Keep the full title row clickable around each smaller circular control.
 static void window_control(struct Surface *s, cairo_t *cr, struct Window *w,
@@ -476,7 +483,7 @@ static void window_control(struct Surface *s, cairo_t *cr, struct Window *w,
 	cairo_save(cr);
 	cairo_translate(cr, x + width / 2, y + (FRAME + TITLE) / 2);
 	color(cr, hot ? (action == CLOSE ? 0xcd475e : 0x526581) : 0x39465e);
-	cairo_arc(cr, 0, 0, 10, 0, 2 * G_PI);
+	cairo_arc(cr, 0, 0, s->window ? CONTROL_RADIUS : 10, 0, 2 * G_PI);
 	cairo_fill(cr);
 
 	color(cr, 0xf2f6ff);
@@ -586,6 +593,24 @@ void frame_clip(cairo_t *cr, int width, int height, int title, int shadow, int e
 	cairo_clip(cr);
 }
 
+enum { TAB_RADIUS = 8, TAB_RISE = 6 };
+
+// Use the rounded silhouette for input above the frame, including drops.
+static int tab_inset(int row) {
+	if (row >= TAB_RADIUS)
+		return 0;
+	double d = TAB_RADIUS-row-0.5;
+	return round(TAB_RADIUS-sqrt(TAB_RADIUS*TAB_RADIUS-d*d));
+}
+
+bool tab_contains(struct Window *w, int x, int y) {
+	struct Rect r = w->tab_rect;
+	if (!w->tabbed || y < r.y || y >= r.y+r.height)
+		return false;
+	int inset = tab_inset(y-r.y);
+	return x >= r.x+inset && x < r.x+r.width-inset;
+}
+
 static void frame_input(struct Surface *s, int underlay) {
 	// Exclude every shadow pixel so clicks pass through to the next window.
 	struct wl_region *region = wl_compositor_create_region(compositor);
@@ -595,13 +620,22 @@ static void frame_input(struct Surface *s, int underlay) {
 	int width = side ? FRAME : s->width - 2*s->shadow;
 	int height = side ? s->height : s->height - s->shadow - underlay;
 	wl_region_add(region, x, y, width, height);
+	if (s->edge == 1 && s->tabbed) {
+		struct Rect r = s->window->tab_rect;
+		for (int row = 0; row < r.height && r.y+row-s->offset_y < y; row++) {
+			int inset = tab_inset(row);
+			wl_region_add(region, r.x-s->offset_x+inset, r.y+row-s->offset_y, r.width-2*inset, 1);
+		}
+	}
 	wl_surface_set_input_region(s->wl, region);
 	wl_region_destroy(region);
 }
 
 // Allocate hit targets only for the visible portion. The stack itself has
 // no fixed size. Scrolling moves the active tab and the visible range.
-static void draw_tabs(struct Surface *s, cairo_t *cr, struct Window *w, int x, int center, int width) {
+static void draw_tabs(struct Surface *s, cairo_t *cr, struct Window *w, int x, int center, int width,
+                      int rise, unsigned accent) {
+	w->tab_rect = (struct Rect){0};
 	g_autoptr(GPtrArray) tabs = g_ptr_array_new();
 	struct Window *p;
 	int selected = 0;
@@ -619,26 +653,44 @@ static void draw_tabs(struct Surface *s, cairo_t *cr, struct Window *w, int x, i
 	if (visible < n && width > 96) {
 		char progress[32];
 		snprintf(progress, sizeof progress, "%d/%d", selected+1, n);
-		label(cr, progress, x+width-50, center, 50, 0xb5c7e6, true);
+		struct Rect counter = {x+width-50, center-11, 50, 22};
+		struct Window *next = tabs->pdata[(selected+1)%n];
+		s->buttons[s->count++] = (struct Button){counter, SELECT_TAB, next, 0};
+		box(cr, counter.x, counter.y, 50, 22, 7, hovered(s, counter) ? 0x405579 : 0x192132);
+		label(cr, progress, counter.x, center, 50, 0xc3d0e4, true);
 		width -= 52;
+		visible = CLAMP(width/90, 1, visible);
 	}
+	int bottom = s->height;
 	int first = CLAMP(selected-visible/2, 0, n-visible);
 	for (int i = 0; i < visible; i++) {
 		p = tabs->pdata[first+i];
 		int left = x+width*i/visible, length = x+width*(i+1)/visible-left;
-		struct Rect hit = {left, center-12, length, 24};
 		bool active = p == w;
-		if (!active)
+		int top = active ? s->shadow-rise : bottom-26;
+		int mid = (top+bottom)/2-1;
+		struct Rect hit = {left, top, length, bottom-top};
+		if (active)
+			w->tab_rect = (struct Rect){left+1+s->offset_x, top+s->offset_y, length-3, bottom-top};
+		else
 			s->buttons[s->count++] = (struct Button){hit, SELECT_TAB, p, 0};
-		box(cr, left+1, center-11, length-3, 23, 6,
-		    active ? 0x3466a4 : hovered(s, hit) ? 0x394b67 : 0x192132);
+
+		// The strip ends at the client seam, clipping the lower arcs flat.
+		rounded(cr, left+1, top, length-3, bottom-top+TAB_RADIUS, TAB_RADIUS);
+		color(cr, active ? accent : 0x547495);
+		cairo_fill(cr);
+		rounded(cr, left+2, top+1, length-5, bottom-top+TAB_RADIUS, TAB_RADIUS-1);
+		color(cr, active ? accent : hovered(s, hit) ? 0x405579 : 0x293c55);
+		cairo_fill(cr);
 		int inset = 8;
 		if (length >= 80) {
-			app_icon(cr, left+8, center-7, p->app_id, NULL, 15);
+			app_icon(cr, left+8, mid-8, p->app_id, NULL, 16);
 			inset += 21;
 		}
-		label(cr, title(p), left+inset, center, length-inset-8, active ? 0xffffff : 0xc3d0e4, false);
+		styled_label(cr, title(p), left+inset, mid, length-inset-8,
+		             active ? 0x101c2a : 0xd3e0f1, false, active);
 	}
+	box(cr, s->shadow+FRAME, bottom-2, w->layout.width, 2, 0, accent);
 }
 
 void render_frame(struct Window *w) {
@@ -669,7 +721,14 @@ void render_frame(struct Window *w) {
 		if (window_has_focus(seat, w) && seat->index < 30)
 			seats |= 1u << (seat->index + 1);
 	uint32_t signature = 0;
+	int rise = 0;
+	unsigned accent = 0;
 	if (w->tabbed) {
+		struct Output *o = w->space->output;
+		if (o && shadow)
+			rise = CLAMP(w->layout.y-TITLE-FRAME-o->windowed.y, 0, TAB_RISE);
+		accent = tab_accent();
+		signature = accent | (rise << 24);
 		struct Window *p;
 		wl_list_for_each(p, &wm.windows, link)
 			if (same_group(w, p))
@@ -708,7 +767,6 @@ void render_frame(struct Window *w) {
 			s->caption = strdup(title(w));
 		}
 		cairo_t *cr = begin(s, r.width, r.height, 0);
-		frame_input(s, underlay);
 		cairo_set_operator(cr, CAIRO_OPERATOR_CLEAR);
 		cairo_paint(cr);
 		cairo_set_operator(cr, CAIRO_OPERATOR_OVER);
@@ -719,9 +777,13 @@ void render_frame(struct Window *w) {
 		cairo_restore(cr);
 		if (header) {
 			int step = MIN(28, width / 4);
-			int start = width + margin - 3 * step;
+			// Mirror the badge and close control around the frame. Reduce
+			// padding before sacrificing the last badge on a narrow client.
+			int inset_limit = (width + 2*FRAME - 3*step + step/2 - CONTROL_RADIUS)/2;
+			int edge = shadow ? CLAMP(inset_limit, FRAME + step/2, CONTROL_INSET) : FRAME + step/2;
+			int start = shadow + width + 2*FRAME - edge - 2*step - step/2;
 			int center = shadow + (FRAME + TITLE) / 2;
-			int x = badges(cr, w, margin + 6, center, start);
+			int x = badges(cr, w, shadow + edge - CONTROL_RADIUS, center, start, 2*CONTROL_RADIUS);
 			if (s->paired && !w->tabbed && x+24 <= start) {
 				color(cr, 0x9dcaff);
 				cairo_set_line_width(cr, 1.5);
@@ -732,7 +794,7 @@ void render_frame(struct Window *w) {
 			}
 			int inset = MAX(x, r.width - start);
 			if (w->tabbed)
-				draw_tabs(s, cr, w, x+4, center, start-x-8);
+				draw_tabs(s, cr, w, x+4, center, start-x-8, rise, accent);
 			else if (width >= 380)
 				label(cr, title(w), inset, center, r.width - 2*inset, 0xe7edf5, true);
 			else
@@ -743,6 +805,7 @@ void render_frame(struct Window *w) {
 				window_control(s, cr, w, start + 2 * step, s->shadow, step, CLOSE);
 			}
 		}
+		frame_input(s, underlay);
 		commit(s, cr);
 	}
 }
@@ -2656,6 +2719,8 @@ int frame_edges(int edge, bool csd, int width, int height, int x, int y) {
 }
 
 static int resize_edges(struct Surface *s, int x, int y) {
+	if (s->edge == 1 && tab_contains(s->window, x+s->offset_x, y+s->offset_y))
+		return 0;
 	return frame_edges(s->edge, s->csd, s->width-2*s->shadow, s->height,
 	                   x-s->shadow, s->edge == 1 ? y-s->shadow : y);
 }

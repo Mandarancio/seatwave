@@ -148,8 +148,9 @@ struct Window *tab_target(struct Window *w, struct Seat *drag) {
 		struct Rect r = p->layout;
 		if (drag) {
 			int top = r.y - (p->csd && !p->tabbed ? 0 : TITLE);
-			if (drag->pointer_x >= r.x && drag->pointer_x < r.x+r.width &&
-			    drag->pointer_y >= top && drag->pointer_y < top+TITLE)
+			if (tab_contains(p, drag->pointer_x-r.x, drag->pointer_y-r.y) ||
+			    (drag->pointer_x >= r.x && drag->pointer_x < r.x+r.width &&
+			     drag->pointer_y >= top && drag->pointer_y < top+TITLE))
 				return p;
 			continue;
 		}

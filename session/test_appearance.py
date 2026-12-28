@@ -196,9 +196,10 @@ class TestAppearance(unittest.TestCase):
         panels.last = None
         with patch.object(panels, "tick"), patch.object(panel_status, "calendar_command"):
             panels.configure(appearance.profiles(prefs), [], animations=prefs["animations"],
-                             animation_speed=prefs["animation_speed"], workspaces=prefs["workspaces"])
+                             animation_speed=prefs["animation_speed"], workspaces=prefs["workspaces"], accent="Forest")
         panels.publish()
         snapshot = json.loads(panels.path.read_text())
+        self.assertEqual(snapshot["tab_accent"], 0xc5e87d)
         self.assertFalse(snapshot["animations"])
         self.assertEqual(snapshot["animation_speed"], 150)
         self.assertEqual(snapshot["workspaces"], 1)

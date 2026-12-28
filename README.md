@@ -666,10 +666,13 @@ another window’s title bar. Release when the [blue tab preview](screenshots/ta
 appears. Repeat with additional windows to make a stack of any size.
 Windows can belong to one stack or magnetic group at a time.
 
+The selected tab rises above its neighbors. Its color and the line below
+the strip follow the desktop palette in **Settings → Appearance**.
+
 ![Four windows sharing one tab strip](screenshots/window-tabs.png)
 
 - Click a tab, scroll over the strip or press **Meta+Tab** and **Meta+Shift+Tab**.
-  When the strip fills, it follows the active tab and shows its position in the stack.
+  When the strip fills, click the position counter to advance to the next tab.
 - Drag the selected tab to move the stack. Resize a border or minimize to
   affect the whole stack. Closing a tab leaves the other applications open.
 - **Meta+Ctrl+G** adds a floating window to the nearest eligible window or

@@ -263,6 +263,7 @@ class Panels:
         self.path = Path(GLib.get_user_runtime_dir()) / "mpx-panels" / display / "panels.json"
         self.last = None
         self.scroll, self.magnet_distance, self.effects = False, 12, {}
+        self.accent = "Ocean"
         self.animations = True
         self.animation_speed = 100
         self.workspaces = 9
@@ -308,7 +309,9 @@ class Panels:
         self.publish()
 
     def configure(self, layouts, ids, calendar_app="", animations=True, animation_speed=100, workspaces=9,
-                  canvas=False, canvas_grid=10, mosaic=False, scroll=False, magnet_distance=12, effects=None):
+                  canvas=False, canvas_grid=10, mosaic=False, scroll=False, magnet_distance=12, effects=None,
+                  accent="Ocean"):
+        self.accent = accent
         self.scroll = scroll and not (mosaic or canvas)
         self.magnet_distance = magnet_distance
         self.effects = effects or {}
@@ -355,7 +358,8 @@ class Panels:
         self.publish()
 
     def publish(self):
-        data = json.dumps(dict(panel_profiles=self.layouts, status=self.status,
+        highlight = appearance.PALETTES.get(self.accent, appearance.PALETTES["Ocean"])[-1]
+        data = json.dumps(dict(panel_profiles=self.layouts, status=self.status, tab_accent=int(highlight[1:], 16),
                                animations=self.animations, animation_speed=self.animation_speed,
                                scroll=self.scroll, magnet_distance=self.magnet_distance, effects=self.effects,
                                workspaces=self.workspaces, canvas=self.canvas, mosaic=self.mosaic,

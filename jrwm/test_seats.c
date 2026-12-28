@@ -75,9 +75,10 @@ static void test_panels(void) {
 	panel_layout(&output);
 	panel_layout(&output);
 	assert(window.layout.x == -850 && window.layout.y == 170);
-	assert(g_file_set_contents(path, "{\"workspaces\":9}", -1, NULL));
+	assert(g_file_set_contents(path, "{\"workspaces\":9,\"tab_accent\":123456}", -1, NULL));
 	panel_read();
 	assert(!canvas_grid && static_spaces == 9);
+	assert(tab_accent() == 123456);
 	wl_list_init(&wm.windows);
 	g_remove(path);
 	g_rmdir(config);
@@ -116,6 +117,15 @@ static void test_frame_clip(void) {
 }
 
 static void test_decoration_cursors(void) {
+	struct Window tab = {.tabbed = true, .tab_rect = {42, -38, 140, 38}};
+	assert(tab_contains(&tab, 100, -38));
+	assert(tab_contains(&tab, 42, -28));
+	assert(!tab_contains(&tab, 42, -38));
+	assert(!tab_contains(&tab, 181, -38));
+	assert(!tab_contains(&tab, 182, -24));
+	assert(!tab_contains(&tab, 100, 0));
+	tab.tabbed = false;
+	assert(!tab_contains(&tab, 100, -10));
 	assert(frame_edges(1, false, 400, 32, 180, 2) == 1);
 	assert(frame_edges(1, false, 400, 32, 180, 16) == 0);
 	assert(frame_edges(1, false, 400, 32, 1, 21) == 4);

@@ -57,6 +57,11 @@ void panel_read(void) {
 		static_spaces = wl_list_length(&wm.spaces);
 }
 
+unsigned tab_accent(void) {
+	json_object *value = json_object_object_get(preferences, "tab_accent");
+	return value ? json_object_get_int(value) & 0xffffff : 0xffcd69;
+}
+
 bool effect(const char *name) {
 	return panel_flag(preferences, "animations", true) &&
 	       panel_flag(json_object_object_get(preferences, "effects"), name, true);

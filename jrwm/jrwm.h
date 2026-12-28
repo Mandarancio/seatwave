@@ -164,6 +164,7 @@ struct Window {
 	struct Space *space;    // Non-null
 	unsigned group;
 	struct Rect pair_home, group_start;
+	struct Rect tab_rect; // Active tab relative to the client origin
 	bool pair_paused, tabbed, tab_hidden;
 	int strip_width, strip_order;
 	bool strip_saved;
@@ -322,6 +323,8 @@ bool camera_allowed(struct Seat *, struct Output *);
 // desktop.c
 struct _cairo;
 void frame_clip(struct _cairo *, int width, int height, int title, int shadow, int edge, int backing);
+bool tab_contains(struct Window *, int, int);
+unsigned tab_accent(void);
 int frame_edges(int edge, bool csd, int width, int height, int x, int y);
 const char *frame_cursor(int edges, bool button);
 // preview.c
