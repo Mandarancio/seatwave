@@ -19,6 +19,7 @@
 
 #include <stdio.h>
 #include <stdlib.h>
+#include <glib.h>
 #include "jrwm.h"
 
 // Private functions for window management and rendering
@@ -103,9 +104,40 @@ extern void replace_output(struct Output *output) {
 	}
 }
 
+void placement_origin(struct Window *window, struct Seat *seat) {
+	if (seat && seat->pointer && !canvas_grid && !mosaic && !scroll_mode) {
+		struct Rect src = window->source;
+		int x = src.width ? src.x+src.width/2 : seat->pointer_x;
+		int y = src.height ? src.y+src.height/2 : seat->pointer_y;
+		struct Output *o;
+		wl_list_for_each(o, &wm.outputs, link) {
+			struct Rect r = o->real;
+			if (o->active && x >= r.x && x < r.x+r.width && y >= r.y && y < r.y+r.height) {
+				window->space = o->active;
+				window->has_origin = true;
+				window->origin_x = x;
+				window->origin_y = y;
+				break;
+			}
+		}
+	}
+}
+
 // Find a Space for this Window to be in
 extern void place_window(struct Window *window) {
 	struct Seat *seat = wm.last_seat;
+	int64_t now = g_get_monotonic_time();
+	// Preserve the launching seat if someone else focused a window while
+	// the application was starting. River does not supply a launch token.
+	if (!canvas_grid && !scroll_mode && !mosaic) {
+		struct Seat *s, *pending = NULL;
+		wl_list_for_each(s, &wm.seats, link)
+			if (!s->offline && s->launch_time && now-s->launch_time < 2000000 &&
+			    (!pending || s->launch_time < pending->launch_time))
+				pending = s;
+		if (pending)
+			seat = pending;
+	}
 	if (!seat) {
 		// Prefer a connected pair over an offline configured seat.
 		struct Seat *candidate;
@@ -119,6 +151,14 @@ extern void place_window(struct Window *window) {
 	window->space = seat ? seat->focused : wl_container_of(wm.spaces.next, window->space, link);
 	if (canvas_grid && seat)
 		window->canvas_anchor = seat_window(seat);
+	if (scroll_mode)
+		scroll_insert(window, window->space->focused);
+	if (seat && seat->launch_time && now-seat->launch_time < 2000000) {
+		window->source = seat->launch_source;
+		seat->launch_time = 0;
+	}
+	placement_origin(window, seat);
+	window->origin_pending = window->has_origin && !window->source.width;
 	window->space->focused = window;
 	window->raise = true;
 	if (seat)
@@ -129,7 +169,7 @@ void float_window(struct Window *window) {
 	struct Output *output = active_on_output(window->space);
 	if (!output)
 		return;
-	struct Rect b = snap_rect(output->windowed, MAXIMIZE, window->csd);
+	struct Rect b = snap_rect(output->windowed, MAXIMIZE, window->csd && !window->tabbed);
 	struct Rect *r = &window->layout;
 	r->width = MIN(r->width, b.width);
 	r->height = MIN(r->height, b.height);
@@ -141,7 +181,7 @@ void replace_window(struct Window *window) {
 	struct Space *space = window->space;
 	struct Window *w, *replacement = NULL;
 	wl_list_for_each(w, &wm.windows, link) {
-		if (w != window && w->space == space && !w->minimized) {
+		if (w != window && w->space == space && !w->minimized && !w->tab_hidden) {
 			replacement = w;
 			break;
 		}
@@ -169,6 +209,15 @@ void replace_window(struct Window *window) {
 }
 
 void minimize_window(struct Window *w) {
+	struct Window *p;
+	wl_list_for_each(p, &wm.windows, link) {
+		if (p == w || !same_group(w, p) || p->minimized || w->desktop_hidden)
+			continue;
+		p->minimize_start = -1;
+		p->minimized = true;
+		replace_window(p);
+	}
+	w->minimize_start = w->desktop_hidden ? 0 : -1;
 	w->minimized = true;
 	w->exit_fullscreen = w->fullscreen;
 	replace_window(w);
@@ -218,6 +267,14 @@ static void join_tiles(struct Window *w, enum Snap side) {
 }
 
 void toggle_tile(struct Window *w) {
+	if (scroll_mode)
+		return;
+	unpair(w);
+	if (mosaic) {
+		set_snap(w, FREE);
+		w->detached = !w->detached;
+		return;
+	}
 	if (canvas_grid)
 		return;
 	w->exit_fullscreen = w->fullscreen || w->fake_fullscreen;
@@ -228,10 +285,21 @@ void toggle_tile(struct Window *w) {
 }
 
 void set_snap(struct Window *w, enum Snap snap) {
-	if (canvas_grid && snap != FREE && snap != MAXIMIZE)
+	unpair(w);
+	if ((canvas_grid || scroll_mode) && snap != FREE && snap != MAXIMIZE)
 		return;
 	w->exit_fullscreen = w->fullscreen || w->fake_fullscreen;
 	if (snap != FREE && snap != MAXIMIZE) {
+		if (mosaic) {
+			struct Window *other;
+			wl_list_for_each(other, &wm.windows, link)
+				if (other->space == w->space && other->snap != MAXIMIZE)
+					other->snap = FREE;
+			w->floating = true;
+			w->detached = false;
+			w->snap = snap;
+			return;
+		}
 		join_tiles(w, snap);
 		return;
 	}
@@ -500,21 +568,31 @@ extern void manage_window_deferred(struct Window *window) {
 // The window a seat's keyboard is focused on. Every seat keeps its own
 // focus, so two seats can type in different windows of the same Space.
 struct Window *seat_window(struct Seat *seat) {
-	if (seat->focused_window != NULL && seat->focused_window->space == seat->focused)
+	if (!seat->offline && seat->focused_window != NULL && !seat->focused_window->tab_hidden && seat->focused_window->space == seat->focused)
 		return seat->focused_window;
 	return NULL;
 }
 
 void seat_focus_window(struct Seat *seat, struct Window *window) {
-	if (window == NULL)
+	if (seat->offline || window == NULL)
 		return;
+	if (window->tab_hidden) {
+		struct Seat *other;
+		wl_list_for_each(other, &wm.seats, link)
+			if (same_group(window, other->op_window))
+				return;
+	}
 	wm.last_seat = seat;
 	seat->reveal_focus = canvas_grid != 0;
 	if (seat->focused_window != window || canvas_offscreen(window))
 		seat->warp = true;
 	record_focus(seat, window);
-	if (window->minimized)
+	if (window->minimized) {
+		window->source = window->task_button;
 		window->reveal_start = -1;
+	}
+	restore_group(window);
+	select_tab(window);
 	window->minimized = window->desktop_hidden = false;
 	window->raise = true;
 	seat->focused = window->space;
@@ -523,6 +601,12 @@ void seat_focus_window(struct Seat *seat, struct Window *window) {
 }
 
 extern void manage_seat_focus(struct Seat *seat) {
+	if (seat->offline) {
+		seat->focused_window = NULL;
+		seat->warp = seat->reveal_focus = false;
+		river_seat_v1_clear_focus(seat->obj);
+		return;
+	}
 	if (!seat->cursor_set && seat->index >= 0) {
 		char theme[32];
 		snprintf(theme, sizeof theme, "mpx-seat-%d", seat->index + 1);
@@ -537,7 +621,8 @@ extern void manage_seat_focus(struct Seat *seat) {
 	}
 	struct Window *focus = seat_window(seat);
 
-	if ((seat->warp || seat->reveal_focus) && focus && !seat->op_window && !wm.locked)
+	if ((seat->warp || seat->reveal_focus) && focus && !seat->op_window && !wm.locked &&
+	    camera_allowed(seat,active_on_output(focus->space)))
 		canvas_reveal(focus);
 	seat->reveal_focus = false;
 	// Never send typing to a window that has been panned completely away.
@@ -549,12 +634,17 @@ extern void manage_seat_focus(struct Seat *seat) {
 	// Propagate focus information to River
 	if (seat->focused->output != NULL)
 		river_layer_shell_output_v1_set_default(seat->focused->output->ls);
+	// A focus request here would cancel River's on-demand layer focus
+	// before a panel text entry could receive its first key.
 	if (desktop_focus_menu(seat)) {
 		seat->warp = false;
-	} else if (focus != NULL && active_on_output(focus->space) && !seat->op_started)
-		river_seat_v1_focus_window(seat->obj, focus->obj);
-	else if (seat->op_window == NULL)
-		river_seat_v1_clear_focus(seat->obj);
+	} else if (!seat->ls_focused || seat->reclaim_focus) {
+		if (focus != NULL && active_on_output(focus->space) && !seat->op_started)
+			river_seat_v1_focus_window(seat->obj, focus->obj);
+		else if (seat->op_window == NULL)
+			river_seat_v1_clear_focus(seat->obj);
+	}
+	seat->reclaim_focus = false;
 
 	// Un-fullscreen if there's a layer shell focused
 	if (focus != NULL && focus->fullscreen && seat->ls_focused) {
@@ -563,7 +653,7 @@ extern void manage_seat_focus(struct Seat *seat) {
 
 	// Warp the pointer to the focused window
 	if (pointer_follows_focus && seat->warp && !wm.locked && !seat->ls_focused &&
-	    !seat->op_window && focus && !(canvas_grid && focus->float_requested) && active_on_output(focus->space)) {
+	    !seat->op_window && focus && !(focus->float_requested && (canvas_grid || focus->has_origin)) && active_on_output(focus->space)) {
 		struct Rect r = focus->layout;
 		// New floating windows are centred after their first dimensions event.
 		if (focus->fullscreen || !r.width || !r.height)
@@ -586,18 +676,21 @@ struct Output *pointer_output(struct Seat *seat) {
 }
 
 void start_pointer_op(struct Seat *s, struct Window *w, uint32_t edges) {
-	if (!w || w->fullscreen || !valid_rect(w->layout) || s->op_started || s->op_pending)
+	if (!w || w->tab_hidden || w->fullscreen || !valid_rect(w->layout) || s->op_started || s->op_pending)
 		return;
 	struct Seat *other;
 	wl_list_for_each(other, &wm.seats, link)
-		if (other->op_window == w)
+		if (other->op_window == w || same_group(w, other->op_window))
 			return;
 	seat_focus_window(s, w);
 	s->warp = false;
 	w->reveal_start = 0;
 	if (w->space->output)
-		w->space->output->workspace_start = 0;
+		reset_slide(w->space->output);
 	w->zoom_dx = w->zoom_dy = 0;
+	w->activity_until = 0;
+	w->space->shift_start = 0;
+	s->op_title = false;
 	s->op_window = w;
 	s->op_dx = s->op_dy = 0;
 	s->edge_next = 0;
@@ -606,6 +699,11 @@ void start_pointer_op(struct Seat *s, struct Window *w, uint32_t edges) {
 	s->op_start_w = w->layout.width;
 	s->op_start_h = w->layout.height;
 	s->op_tile = w->tile;
+	s->aligned = false;
+	struct Window *p;
+	wl_list_for_each(p, &wm.windows, link)
+		if (same_group(w, p))
+			p->group_start = p->layout;
 	s->op_edges = edges;
 	s->op_pending = true;
 	s->dragged = false;
@@ -630,6 +728,8 @@ void manage_pointer_op(struct Seat *s) {
 	}
 	int dx = s->op_dx, dy = s->op_dy;
 	if (w && (s->dragged || abs(dx) >= 3 || abs(dy) >= 3)) {
+		if (!s->dragged)
+			history_begin(s);
 		if (s->op_edges && !w->floating) {
 			resize_tiles(s, w);
 			s->dragged = true;
@@ -652,21 +752,37 @@ void manage_pointer_op(struct Seat *s) {
 		struct Rect r = {s->op_start_x, s->op_start_y, s->op_start_w, s->op_start_h};
 		if (s->op_edges) {
 			w->layout = resize_rect(r, s->op_edges, dx, dy);
+			move_pair(s, w);
 		} else {
 			r.x += dx;
 			r.y += dy;
 			w->layout = r;
+			if (w->group && !w->pair_paused) {
+				move_pair(s, w);
+				goto finish;
+			}
+			s->aligned = magnet(w, true) != NULL;
 			struct Output *o = pointer_output(s);
 			if (s->op_release && o) {
 				if (w->space != o->active) {
+					unpair(w);
 					replace_window(w);
 					w->space = o->active;
+					if (scroll_mode)
+						scroll_insert(w, o->active->focused);
 					seat_focus_window(s, w);
 					s->warp = false;
 				}
-				if (canvas_grid)
+				if (canvas_grid || scroll_mode)
 					goto finish;
-				w->layout.y = MAX(r.y, o->windowed.y + (w->csd ? 0 : TITLE) + FRAME);
+				if (s->op_title) {
+					struct Window *target = tab_target(w, s);
+					if (target) {
+						stack_window(w, target);
+						goto finish;
+					}
+				}
+				w->layout.y = MAX(w->layout.y, o->windowed.y + (w->csd ? 0 : TITLE) + FRAME);
 				enum Snap target = snap_at(o->real, s->pointer_x, s->pointer_y);
 				if (target != FREE) {
 					w->layout = (struct Rect){s->op_start_x, s->op_start_y,
@@ -682,10 +798,23 @@ void manage_pointer_op(struct Seat *s) {
 	}
 finish:
 	if (s->op_release) {
+		if (w && in_strip(w) && s->dragged) {
+			if (s->op_edges)
+				w->strip_width = w->layout.width;
+			else
+				scroll_drop(w, s->pointer_x);
+		}
+		if (mosaic && w && s->dragged) {
+			if (s->op_edges)
+				w->preferred = w->layout;
+			else if (w->snap == FREE)
+				mosaic_drop(w, s->pointer_x, s->pointer_y);
+		}
 		if (w && s->dragged)
 			canvas_place(w, NULL);
 		if (w && canvas_grid && !s->op_edges)
 			s->reveal_focus = true;
+		history_end(s);
 		if (s->op_started)
 			river_seat_v1_op_end(s->obj);
 		s->op_window = NULL;
@@ -699,7 +828,9 @@ extern void manage_space(struct Space *space) {
 	if (output == NULL)
 		return;
 
-	if (!canvas_grid && space->layout != NULL)
+	if (scroll_mode)
+		scroll_layout(space, output->windowed);
+	else if (!mosaic && !canvas_grid && space->layout != NULL)
 		space->layout(space, output->windowed);
 
 	struct Window *window;
@@ -711,7 +842,7 @@ extern void manage_space(struct Space *space) {
 		if (window->fullscreen)
 			continue;
 		if (window->floating) {
-			if (window->snap != FREE)
+			if (window->snap != FREE && (!mosaic || window->snap == MAXIMIZE))
 				window->layout = snap_rect(output->windowed, window->snap, window->csd);
 			bool max = window->snap == MAXIMIZE;
 			if (max != window->maximized) {
@@ -726,13 +857,13 @@ extern void manage_space(struct Space *space) {
 		if (canvas_window(window)) {
 			window->layout.x = canvas_snap(window->layout.x);
 			window->layout.y = canvas_snap(window->layout.y);
-		} else if (window->floating && window->snap == FREE && !window->float_requested) {
+		} else if (!in_strip(window) && window->floating && window->snap == FREE && !window->float_requested) {
 			struct Seat *seat;
 			bool moving = false;
 			wl_list_for_each(seat, &wm.seats, link)
 				if (seat->op_window == window) moving = true;
 			if (!moving) {
-				struct Rect b = snap_rect(output->windowed, MAXIMIZE, window->csd);
+				struct Rect b = snap_rect(output->windowed, MAXIMIZE, window->csd && !window->tabbed);
 				struct Rect *r = &window->layout;
 				r->width = MIN(b.width, r->width);
 				r->height = MIN(b.height, r->height);
@@ -755,14 +886,55 @@ extern void manage_space(struct Space *space) {
 // Perform the main, per-Space, render sequence logic
 extern void render_space(struct Space *space) {
 	struct Output *output = active_on_output(space);
-	if (output == NULL)
-		return;
-
+	bool peer = !output;
+	if (peer) {
+		struct Output *o;
+		wl_list_for_each(o, &wm.outputs, link) {
+			if (space->uid && o->slide_peer == space->uid) {
+				output = o;
+				break;
+			}
+		}
+		if (!output)
+			return;
+	}
+	step_view(space);
+	int dx = output->swipe_x + (peer ? output->peer_x : 0);
+	int dy = output->swipe_y + (peer ? output->peer_y : 0);
+	struct Rect b = output->windowed;
+	// Clip each moving page to its own slice of the output. Offscreen
+	// strip windows cannot sneak onto the neighbouring page.
+	struct Rect clip = b;
+	if (output->slide_peer) {
+		clip.x += MAX(0, dx);
+		clip.y += MAX(0, dy);
+		clip.width -= abs(dx);
+		clip.height -= abs(dy);
+		if (clip.width <= 0 || clip.height <= 0)
+			return;
+	}
+	if (peer && space->output && space->output != output) {
+		dx += b.x-space->output->windowed.x;
+		dy += b.y-space->output->windowed.y;
+	}
 	struct Window *window;
 	wl_list_for_each(window, &wm.windows, link) {
-		if (window->space != space || window->minimized || !valid_rect(window->layout))
+		if (window->space != space || window->minimized || window->tab_hidden || !valid_rect(window->layout) ||
+		    (peer && window->fullscreen))
 			continue;
-		if (canvas_offscreen(window))
+		int x = window->layout.x, y = window->layout.y;
+		animate_position(window, &x, &y);
+		if (!window->fullscreen) {
+			x += dx;
+			y += dy;
+		}
+		if (canvas_window(window) || in_strip(window)) {
+			x += space->shift_x;
+			y += space->shift_y;
+		}
+		if (!window->fullscreen && (canvas_window(window) || in_strip(window) || output->slide_peer) &&
+		    (x+window->layout.width+FRAME <= clip.x || x-FRAME >= clip.x+clip.width ||
+		     y+window->layout.height+FRAME <= clip.y || y-TITLE-FRAME >= clip.y+clip.height))
 			continue;
 		if (window->raise && window->space->focused == window) {
 			river_node_v1_place_top(window->node);
@@ -772,15 +944,9 @@ extern void render_space(struct Space *space) {
 		river_window_v1_show(window->obj);
 		// Move the entire node, including decorations, without changing
 		// layout geometry or sending intermediate sizes to clients.
-		int x = window->layout.x, y = window->layout.y;
-		if (window->fullscreen)
-			window->reveal_start = 0;
-		int rise = (int)(18 * animation_step(&window->reveal_start));
-		if (!window->fullscreen && (canvas_window(window) || output->workspace_offset || rise)) {
-			struct Rect b = output->windowed;
-			x += output->workspace_offset;
-			y += rise;
-			river_window_v1_set_clip_box(window->obj, b.x-x, b.y-y, b.width, b.height);
+		bool moving = x != window->layout.x || y != window->layout.y;
+		if (!window->fullscreen && (canvas_window(window) || in_strip(window) || output->slide_peer || moving)) {
+			river_window_v1_set_clip_box(window->obj, clip.x-x, clip.y-y, clip.width, clip.height);
 			window->transition_clipped = true;
 		} else if (window->transition_clipped) {
 			river_window_v1_set_clip_box(window->obj, 0, 0, 0, 0);

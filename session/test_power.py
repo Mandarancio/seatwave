@@ -28,6 +28,89 @@ class PowerTest(unittest.TestCase):
         self.device("AC", type="Mains", online="1")
         self.assertEqual(power.source(self.root), "ac")
 
+    def test_alert_settings(self):
+        prefs = power.preferences({
+            "laptop": {"alerts": {"critical": 35, "low": 15, "critical_action": "oops"}},
+            "external": {"alerts": {"critical": 9, "low": 25, "low_action": "ignore"}},
+        })
+        self.assertEqual(prefs["laptop"]["alerts"], power.ALERT_DEFAULTS)
+        self.assertEqual(prefs["external"]["alerts"]["critical"], 9)
+        self.assertNotIn("alerts", prefs["desktop"])
+        alerts = prefs["external"]["alerts"]
+        for percent, severity in ((26, "normal"), (25, "low"), (10, "low"), (9, "critical"), (0, "critical")):
+            self.assertEqual(power.battery_level(alerts, percent), severity)
+
+    def test_remaining(self):
+        self.device("mouse", type="Battery", scope="Device", status="Discharging", capacity="0")
+        self.device("empty", type="Battery", present="0", capacity="0")
+        self.assertIsNone(power.remaining(self.root))
+        first = self.device("BAT0", type="Battery", capacity="4", status="Charging", energy_full="100")
+        self.assertIsNone(power.remaining(self.root))
+        (first / "status").write_text("Discharging")
+        self.assertEqual(power.remaining(self.root), 4)
+        second = self.device("BAT1", type="Battery", capacity="80", status="Full", energy_full="300")
+        self.assertEqual(power.remaining(self.root), 61)
+        (second / "capacity").write_text("unknown")
+        self.assertIsNone(power.remaining(self.root))
+
+    @patch.object(power, "apply_limits")
+    @patch.object(power, "current_profile", side_effect=["balanced", "power-saver"])
+    @patch.object(power.shutil, "which", return_value="notify-send")
+    @patch.object(power, "run")
+    @patch.object(power, "source", return_value="battery")
+    def test_battery_actions(self, source, run, which, profile, limits):
+        manager = self.manager()
+        prefs = power.preferences({})["laptop"]
+
+        def update(level, supply="battery", active=True):
+            manager.update(prefs, supply, active, False, level)
+            manager.prefs = prefs
+
+        update(4, active=False)
+        update(4, "ac")
+        update(21)
+        run.assert_not_called()
+        update(20)
+        update(19)
+        update(5)
+        update(4)
+        # Simulate PrepareForSleep(false) resetting the policy on wake.
+        manager.prefs = None
+        update(4)
+        update(4, "ac")
+        commands = [args[0][0] for args in run.call_args_list]
+        self.assertEqual([cmd for cmd in commands if cmd[0] == "systemctl"], [["systemctl", "suspend"]])
+        self.assertEqual([cmd[3] for cmd in commands if cmd[0] == "notify-send"],
+                         ["Low battery", "Critical battery"])
+        self.assertIn(["powerprofilesctl", "set", "power-saver"], commands)
+        self.assertEqual(commands[-1], ["powerprofilesctl", "set", "balanced"])
+        self.assertFalse(manager.triggered)
+
+    @patch.object(power, "apply_limits")
+    @patch.object(power.shutil, "which", return_value=None)
+    @patch.object(power, "run")
+    @patch.object(power, "source", return_value="battery")
+    def test_external_battery_actions(self, source, run, which, limits):
+        manager = self.manager()
+        prefs = power.preferences({"external": {"alerts": {
+            "low": 15, "critical": 7, "low_action": "ignore", "critical_action": "hibernate"}}})["external"]
+        manager.update(prefs, "battery", True, False, 12)
+        run.assert_not_called()
+        for level in (7, 6, 8, 7):
+            manager.update(prefs, "battery", True, False, level)
+        run.assert_called_once_with(["systemctl", "hibernate"])
+        manager.update(prefs, "ac", True, False)
+        manager.update(prefs, "battery", True, False, 6)
+        self.assertEqual(run.call_count, 2)
+
+    @patch.object(power, "source", return_value="ac")
+    @patch.object(power, "run")
+    def test_charger_returned_during_alert(self, run, source):
+        manager = self.manager()
+        manager.battery_alert(power.ALERT_DEFAULTS, 4)
+        self.assertNotIn(call(["systemctl", "suspend"]), run.call_args_list)
+        self.assertFalse(manager.triggered)
+
     def test_machine_type(self):
         lid = self.root / "lid"
         connector = self.root / "class/drm/card0-eDP-1"

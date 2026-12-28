@@ -1,0 +1,51 @@
+#!/usr/bin/env python3
+"""Restore panel visibility and positions on currently connected displays."""
+import json
+from pathlib import Path
+import subprocess
+import sys
+
+import appearance
+import displays
+
+
+def restore_heads(outputs, saved):
+    # Never turn off a newly connected screen or change its native mode.
+    positions = {key: {"x": value["x"], "y": value["y"]}
+                 for key, value in saved.items() if key in outputs and outputs[key]["enabled"]}
+    if not positions:
+        return outputs
+    return displays.restore(outputs, positions)
+
+
+def restore_panels(layouts, saved):
+    from copy import deepcopy
+    for name, head in saved.items():
+        if not head.get("bars"):
+            continue
+        layout = deepcopy(appearance.profile(layouts, name))
+        for bar, enabled in zip(layout["bars"], head["bars"]):
+            bar["enabled"] = bool(enabled)
+        if layout != appearance.profile(layouts, name):
+            layouts[name] = layout
+    return layouts
+
+
+def main(path):
+    saved = json.loads(path.read_text())["outputs"]
+    prefs = appearance.read()
+    layouts = restore_panels(appearance.profiles(prefs), saved)
+    if layouts != appearance.profiles(prefs):
+        appearance.update(panel_profiles=layouts)
+    try:
+        heads = displays.read()
+        previous = displays.profile(heads)
+        restore_heads(heads, saved)
+        if displays.profile(heads) != previous:
+            displays.apply(heads)
+    except (ValueError, OSError, subprocess.SubprocessError) as error:
+        print(f"Activity kept the current display arrangement. {error}", file=sys.stderr)
+
+
+if __name__ == "__main__":
+    main(Path(sys.argv[1]))

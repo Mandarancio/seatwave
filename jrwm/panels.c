@@ -37,8 +37,8 @@ void panel_read(void) {
 	preferences = next ? next : json_tokener_parse(
 	    "{\"panel_profiles\":{\"*\":{\"bars\":[{"
 	    "\"left\":[\"apps\",\"workspace\",\"pins\",\"tasks\"],\"center\":[],"
-	    "\"right\":[\"tray\",\"network\",\"pulseaudio\",\"battery\",\"custom/notifications\","
-	    "\"custom/settings\",\"custom/lock\",\"desktop\",\"clock\"]}]}}}");
+	    "\"right\":[\"tray\",\"network\",\"bluetooth\",\"brightness\",\"pulseaudio\",\"battery\",\"custom/notifications\","
+	    "\"quick\",\"custom/settings\",\"custom/lock\",\"desktop\",\"clock\"]}]}}}");
 	json_object *motion = json_object_object_get(preferences, "animations");
 	int speed = json_object_get_int(json_object_object_get(preferences, "animation_speed"));
 	animation_configure(!motion || json_object_get_boolean(motion), speed);
@@ -47,8 +47,19 @@ void panel_read(void) {
 	int grid = json_object_get_int(json_object_object_get(preferences, "canvas_grid"));
 	canvas_grid = json_object_get_boolean(json_object_object_get(preferences, "canvas")) ?
 	              (grid == 5 ? 5 : 10) : 0;
+	mosaic = !canvas_grid && json_object_get_boolean(json_object_object_get(preferences, "mosaic"));
+	scroll_mode = !canvas_grid && !mosaic && panel_flag(preferences, "scroll", false);
+	json_object *distance = json_object_object_get(preferences, "magnet_distance");
+	magnet_distance = distance ? CLAMP(json_object_get_int(distance), 0, 40) : 12;
 	if (canvas_grid)
 		static_spaces = 1;
+	else if (mosaic)
+		static_spaces = wl_list_length(&wm.spaces);
+}
+
+bool effect(const char *name) {
+	return panel_flag(preferences, "animations", true) &&
+	       panel_flag(json_object_object_get(preferences, "effects"), name, true);
 }
 
 json_object *panel_status(void) {
@@ -159,8 +170,8 @@ void canvas_publish(void) {
 		if (!canvas_grid || !o->connector)
 			continue;
 		json_object *view = json_object_new_object();
-		json_object_object_add(view, "x", json_object_new_int64(o->canvas_x));
-		json_object_object_add(view, "y", json_object_new_int64(o->canvas_y));
+		json_object_object_add(view, "x", json_object_new_int64(o->canvas_x - (o->active ? o->active->shift_x : 0)));
+		json_object_object_add(view, "y", json_object_new_int64(o->canvas_y - (o->active ? o->active->shift_y : 0)));
 		json_object_object_add(view, "scale", json_object_new_double(o->canvas_scale ?: 1.));
 		json_object_object_add(state, o->connector, view);
 	}

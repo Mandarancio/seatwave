@@ -55,6 +55,54 @@ def shortcuts(prefs, folder):
             yield shortcut(path.name, info.get_icon(), lambda p=path: launch("xdg-open", str(p)))
 
 
+def desktop_menu(overlay, folder, icons):
+    menu = Gtk.Popover(has_arrow=False, autohide=True, position=Gtk.PositionType.BOTTOM)
+    menu.add_css_class("desktop-menu")
+    menu.set_parent(overlay)
+    rows = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+    menu.set_child(rows)
+
+    def add(icon, title, action):
+        row = Gtk.Box(spacing=12)
+        row.append(Gtk.Image(icon_name=icon, pixel_size=16))
+        row.append(Gtk.Label(label=title, xalign=0, hexpand=True))
+        button = Gtk.Button(child=row)
+
+        def activate(_):
+            menu.popdown()
+            action()
+
+        button.connect("clicked", activate)
+        rows.append(button)
+
+    def open_folder():
+        folder.mkdir(parents=True, exist_ok=True)
+        launch("xdg-open", str(folder))
+
+    add("folder-open-symbolic", "Open Desktop Folder", open_folder)
+    add("view-grid-symbolic", "Hide Desktop Icons" if icons else "Show Desktop Icons",
+        lambda: style.update(icons=not icons))
+    rows.append(Gtk.Separator())
+    add("preferences-desktop-wallpaper-symbolic", "Change Wallpaper…",
+        lambda: launch("mpx-settings", "--desktop"))
+    add("video-display-symbolic", "Display Settings…", lambda: launch("mpx-settings", "--displays"))
+    add("view-restore-symbolic", "Window Modes…", lambda: launch("mpx-settings", "--canvas"))
+    add("preferences-system-symbolic", "MPX Settings…", lambda: launch("mpx-settings"))
+    rows.append(Gtk.Separator())
+    add("system-lock-screen-symbolic", "Lock Screen", lambda: launch("mpx-lock"))
+
+    def show(gesture, presses, x, y):
+        point = Gdk.Rectangle()
+        point.x, point.y, point.width, point.height = int(x), int(y), 1, 1
+        menu.set_pointing_to(point)
+        menu.popup()
+
+    context = Gtk.GestureClick(button=3)
+    context.connect("pressed", show)
+    overlay.add_controller(context)
+    overlay.connect("unrealize", lambda *_: menu.unparent())
+
+
 class Desktop:
     def __init__(self, app):
         self.app = app
@@ -85,6 +133,14 @@ class Desktop:
             self.watchers.append(watcher)
         css = Gtk.CssProvider()
         css.load_from_string("""
+            .desktop-menu contents { background: #161c2a; border: 1px solid #35435e;
+                border-radius: 12px; padding: 6px; box-shadow: 0 6px 20px rgba(0,0,0,0.35); }
+            .desktop-menu button { background: transparent; color: #eef4ff; border: none;
+                border-radius: 7px; padding: 8px 12px; min-width: 198px; box-shadow: none;
+                font-size: 13px; font-weight: 500; }
+            .desktop-menu button:hover { background: #284570; }
+            .desktop-menu image { color: #9dcaff; }
+            .desktop-menu separator { background: #35435e; margin: 4px 8px; }
             .shortcut { background: transparent; border: none; box-shadow: none; padding: 9px;
                         border-radius: 14px; color: white; text-shadow: 0 1px 3px #000;
                         font-size: 13px; font-weight: 600; }
@@ -153,10 +209,18 @@ class Desktop:
         drag = Gtk.GestureDrag(button=1)
         drag.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
         token = None
+        timer = None
+        last = None
+        velocity = (0, 0)
 
         def begin(gesture, x, y):
-            nonlocal token
+            nonlocal token, timer, last, velocity
+            if timer:
+                GLib.source_remove(timer)
+                timer = None
             token = None
+            last = (GLib.get_monotonic_time(), 0, 0)
+            velocity = (0, 0)
             target = overlay.pick(x, y, Gtk.PickFlags.DEFAULT)
             if target and (isinstance(target, Gtk.Button) or target.get_ancestor(Gtk.Button)):
                 gesture.set_state(Gtk.EventSequenceState.DENIED)
@@ -164,14 +228,48 @@ class Desktop:
             token = GLib.get_monotonic_time()
 
         def move(gesture, x, y):
+            nonlocal last, velocity
             if token is None:
                 return
+            now = GLib.get_monotonic_time()
+            dt = (now-last[0])/1000
+            if dt >= 5:
+                velocity = tuple(max(-2, min(2, d/dt)) for d in (x-last[1], y-last[2]))
+                last = (now, x, y)
             self.panels.canvas_drags[connector] = dict(id=token, x=round(x), y=round(y))
             self.panels.publish()
 
+        def finish(gesture, x, y):
+            nonlocal timer
+            if token is None:
+                return
+            vx, vy = velocity
+            age = GLib.get_monotonic_time()-last[0]
+            move(gesture, x, y)
+            if (not self.panels.animations or not self.panels.effects.get("momentum", True)
+                    or age > 65000 or abs(vx)+abs(vy) < 0.25):
+                return
+            stamp = GLib.get_monotonic_time()
+            duration = 260000 * 100 / max(50, self.panels.animation_speed)
+
+            def coast():
+                nonlocal timer
+                if not overlay.get_mapped() or not self.panels.animations:
+                    timer = None
+                    return False
+                t = min(1, (GLib.get_monotonic_time()-stamp)/duration)
+                distance = 90 * (1-(1-t)**3)
+                move(gesture, x+vx*distance, y+vy*distance)
+                if t >= 1:
+                    timer = None
+                    return False
+                return True
+
+            timer = GLib.timeout_add(16, coast)
+
         drag.connect("drag-begin", begin)
         drag.connect("drag-update", move)
-        drag.connect("drag-end", move)
+        drag.connect("drag-end", finish)
         overlay.add_controller(drag)
 
     def reload(self):
@@ -186,7 +284,8 @@ class Desktop:
         Gtk.Settings.get_default().set_property("gtk-enable-animations", prefs["animations"])
         self.panels.configure(layouts, prefs["pins"], prefs["calendar_app"],
                               prefs["animations"], prefs["animation_speed"], prefs["workspaces"],
-                              prefs["canvas"], prefs["canvas_grid"])
+                              prefs["canvas"], prefs["canvas_grid"], prefs["mosaic"],
+                              prefs["scroll"], prefs["magnet_distance"], prefs["effects"])
         lock_style = (prefs["accent"], prefs["wallpaper"], prefs["fit"])
         if lock_style != getattr(self, "lock_style", None):
             try:
@@ -214,9 +313,7 @@ class Desktop:
                 self.background_drag(overlay, monitor.get_connector())
             else:
                 overlay.set_child(background(prefs))
-            context = Gtk.GestureClick(button=3)
-            context.connect("pressed", lambda *_: launch("mpx-settings", "--desktop"))
-            overlay.add_controller(context)
+            desktop_menu(overlay, self.folder, prefs["icons"])
             if prefs["icons"]:
                 grid = Gtk.Grid(column_spacing=4, row_spacing=4, halign=Gtk.Align.START,
                                 valign=Gtk.Align.START, margin_start=15)

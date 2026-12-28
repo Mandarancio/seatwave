@@ -14,6 +14,7 @@ gi.require_version("GdkPixbuf", "2.0")
 from gi.repository import GdkPixbuf, Gio, GLib
 
 import appearance
+import power
 from displays import save_file
 
 
@@ -36,25 +37,14 @@ def pins(ids):
                        right=["mpx-settings", "--panel"])
 
 
-def supply_value(path, key):
-    try:
-        return (path / key).read_text().strip()
-    except OSError:
-        return ""
-
-
 def batteries(root=Path("/sys/class/power_supply")):
-    supplies = sorted(p for p in root.glob("*") if supply_value(p, "scope") != "Device")
-    plugged = any(supply_value(p, "online") == "1" for p in supplies)
-    for path in supplies:
-        if supply_value(path, "type") != "Battery" or supply_value(path, "present") == "0":
+    plugged = power.source(root) == "ac"
+    alerts = power.read()[power.context(power.laptop())].get("alerts", power.ALERT_DEFAULTS)
+    for path, capacity, state in power.battery_readings(root):
+        if capacity is None:
             continue
-        level = supply_value(path, "capacity")
-        if not level.isdigit() or int(level) > 100:
-            continue
-        capacity = int(level)
-        state = supply_value(path, "status")
-        limit = supply_value(path, "charge_control_end_threshold")
+        level = power.battery_level(alerts, capacity)
+        limit = power.supply_value(path, "charge_control_end_threshold")
         icon = ""[min(4, (capacity + 12) // 25)]
         if state == "Charging":
             icon = "󰂄"
@@ -64,8 +54,9 @@ def batteries(root=Path("/sys/class/power_supply")):
                 state = f"Plugged in · Charge limit {limit}%"
             else:
                 state = "Plugged in · " + (state or "On AC power")
+        warning = {"normal": "", "low": "Low battery · ", "critical": "Critical battery · "}[level]
         yield dict(short=icon, text=f"{icon} {capacity}%", width=68, click=["mpx-settings", "--power"],
-                   tip=f"{path.name} · {state} · {capacity}%")
+                   battery_level=level, tip=f"{warning}{path.name} · {state} · {capacity}%")
 
 
 def calendar_command(app_id):
@@ -88,13 +79,29 @@ def clocks(now, command=None):
 
 def sample(keys):
     status = {}
+    if "quick" in keys:
+        status["quick"] = [dict(text="", width=38, tip="Quick settings",
+                                click=["mpx-quick"], right=["mpx-settings"])]
     if "network" in keys:
         interfaces = [p.name for p in Path("/sys/class/net").glob("*") if p.name != "lo"
                       and connected(p)]
         wireless = any((Path("/sys/class/net") / name / "wireless").exists() for name in interfaces)
         status["network"] = [dict(text="" if wireless else "󰈀" if interfaces else "󰤭",
                                   tip=", ".join(interfaces) or "Disconnected",
-                                  click=["nm-connection-editor"])]
+                                  click=["mpx-devices", "network"], right=["nm-connection-editor"])]
+    if "bluetooth" in keys:
+        match = re.search(r"Powered: (yes|no)", command("bluetoothctl", "show"))
+        on = match and match[1] == "yes"
+        tip = "Bluetooth on" if on else "Bluetooth off" if match else "Bluetooth unavailable"
+        status["bluetooth"] = [dict(text="" if on else "󰂲", width=36, tip=tip,
+                                    click=["mpx-devices", "bluetooth"], right=["blueman-manager"])]
+    if "brightness" in keys:
+        level = re.search(r"\d+%", command("brightnessctl", "-c", "backlight", "-m"))
+        ctl = ["brightnessctl", "-c", "backlight", "-n", "set"]
+        status["brightness"] = [dict(text="󰃠", width=36, percent=level[0] if level else "",
+                                     tip="Brightness · " + level[0] if level else "Backlight unavailable",
+                                     click=["mpx-devices", "brightness"], right=["mpx-settings", "--displays"],
+                                     up=ctl+["+5%"], down=ctl+["5%-"])]
     if "battery" in keys:
         status["battery"] = list(batteries())
     if "pulseaudio" in keys:
@@ -255,10 +262,11 @@ class Panels:
         display = Path(os.getenv("WAYLAND_DISPLAY", "default")).name
         self.path = Path(GLib.get_user_runtime_dir()) / "mpx-panels" / display / "panels.json"
         self.last = None
+        self.scroll, self.magnet_distance, self.effects = False, 12, {}
         self.animations = True
         self.animation_speed = 100
         self.workspaces = 9
-        self.canvas, self.canvas_grid = False, 10
+        self.canvas, self.canvas_grid, self.mosaic = False, 10, False
         self.status = {"custom/notifications": [bell(0, False)]}
         self.busy = False
         self.count = 0
@@ -300,7 +308,11 @@ class Panels:
         self.publish()
 
     def configure(self, layouts, ids, calendar_app="", animations=True, animation_speed=100, workspaces=9,
-                  canvas=False, canvas_grid=10):
+                  canvas=False, canvas_grid=10, mosaic=False, scroll=False, magnet_distance=12, effects=None):
+        self.scroll = scroll and not (mosaic or canvas)
+        self.magnet_distance = magnet_distance
+        self.effects = effects or {}
+        self.mosaic = mosaic and not canvas
         self.canvas = canvas
         self.canvas_grid = 5 if canvas_grid == 5 else 10
         self.canvas_drags = {}
@@ -345,7 +357,8 @@ class Panels:
     def publish(self):
         data = json.dumps(dict(panel_profiles=self.layouts, status=self.status,
                                animations=self.animations, animation_speed=self.animation_speed,
-                               workspaces=self.workspaces, canvas=self.canvas,
+                               scroll=self.scroll, magnet_distance=self.magnet_distance, effects=self.effects,
+                               workspaces=self.workspaces, canvas=self.canvas, mosaic=self.mosaic,
                                canvas_grid=self.canvas_grid, canvas_drags=self.canvas_drags))
         if self.last != data:
             save_file(self.path, data)

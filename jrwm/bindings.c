@@ -67,14 +67,33 @@ static void activate_space(struct Seat *seat, struct Space *space) {
 				other->focused_window = NULL;
 			}
 		}
+		struct Output *o = space->output;
+		int direction = 1;
 		struct Space *candidate;
 		wl_list_for_each(candidate, &wm.spaces, link) {
 			if (candidate == tmp || candidate == space) {
-				space->output->workspace_direction = candidate == tmp ? 1 : -1;
+				direction = candidate == tmp ? 1 : -1;
 				break;
 			}
 		}
-		space->output->workspace_start = -1;
+		// Swapping the two pages changes their reference point, never
+		// their painted position. This also handles a rapid reversal.
+		int x = scroll_mode ? 0 : direction*o->windowed.width;
+		int y = scroll_mode ? direction*o->windowed.height : 0;
+		if (o->slide_peer == space_id(space) && o->slide_active == space_id(tmp)) {
+			x = o->peer_x;
+			y = o->peer_y;
+		} else {
+			reset_slide(o);
+		}
+		o->slide_active = space_id(space);
+		o->slide_peer = space_id(tmp);
+		o->peer_x = -x;
+		o->peer_y = -y;
+		o->swipe_origin_x = o->swipe_x += x;
+		o->swipe_origin_y = o->swipe_y += y;
+		o->swipe_seat = NULL;
+		o->settle_start = -1;
 		space->output->active = space;
 	}
 	seat->focused = space;
@@ -99,8 +118,12 @@ static void move_to_space(struct Window *window, struct Space *space) {
 	if (static_spaces == 1 || !window || !space || window->space == space)
 		return;
 
-	replace_window(window);  // Sensible?
+	unpair(window);
+	window->mosaic_home = NULL;
+	replace_window(window);
 	window->space = space;
+	if (scroll_mode)
+		scroll_insert(window, space->focused);
 	space->focused = window;
 }
 
@@ -139,6 +162,43 @@ static struct Space *nth_space(int n) {
 		if ((++i) == n)
 			return space;
 	return NULL;
+}
+
+bool overview_reorder(int from, int to) {
+	// Mosaic owns the last slot and keeps it available for new windows.
+	int last = static_spaces - (mosaic ? 1 : 0);
+	if (canvas_grid || from == to || from > last || to > last)
+		return false;
+	struct Space *source = nth_space(from), *dest = nth_space(to);
+	if (!source || !dest)
+		return false;
+	wl_list_remove(&source->link);
+	wl_list_insert(from < to ? &dest->link : dest->link.prev, &source->link);
+	return true;
+}
+
+bool overview_move(struct Seat *seat, struct Window *w, int number) {
+	struct Space *dest = nth_space(number);
+	if (canvas_grid || static_spaces <= 1 || !dest || !w || !w->space || w->space == dest)
+		return false;
+	struct Seat *other;
+	wl_list_for_each(other, &wm.seats, link)
+		if (other->op_window == w || (other != seat &&
+		    (other->view.drag == w || other->focused_window == w)))
+			return false;
+
+	// Preserve the destination's keyboard focus and the window's local position.
+	struct Window *focused = dest->focused;
+	struct Output *from = w->space->output, *to = dest->output;
+	if (from && to && w->floating && w->snap == FREE) {
+		w->layout.x += to->windowed.x - from->windowed.x;
+		w->layout.y += to->windowed.y - from->windowed.y;
+	}
+	w->exit_fullscreen = w->fullscreen || w->fake_fullscreen;
+	move_to_space(w, dest);
+	if (focused || w->minimized)
+		dest->focused = focused;
+	return true;
 }
 
 static struct Space *next_space(struct Space *space, bool (*filter)(struct Space *)) {
@@ -261,21 +321,69 @@ extern void binding_change_main_depth(struct Seat *seat, union Arg arg) {
 	change_main_depth(seat->focused, arg.i);
 }
 
-// Only consider tiles facing the requested edge. Prefer the closest edge,
-// then the greatest shared span when several rows border the same window.
+static struct Rect focus_bounds(struct Window *w) {
+	// A maximized canvas client still occupies its original place on the map.
+	if (canvas_grid && w->snap == MAXIMIZE && w->restore.width > 0)
+		return w->restore;
+	if (!canvas_grid && !w->floating && w->space->layout == tiled_layout && w->tile.width > 0)
+		return w->tile;
+	return w->layout;
+}
+
+static void focus_nearest(struct Seat *seat, int edge) {
+	struct Window *from = seat_window(seat), *other, *best = NULL;
+	struct Output *o = active_on_output(seat->focused);
+	if (!o)
+		return;
+	struct Rect a = from ? focus_bounds(from) : o->windowed;
+	bool horizontal = edge == RIVER_WINDOW_V1_EDGES_LEFT || edge == RIVER_WINDOW_V1_EDGES_RIGHT;
+	int64_t closest = G_MAXINT64;
+	wl_list_for_each(other, &wm.windows, link) {
+		if (other->tab_hidden || other == from || other->space != seat->focused || other->minimized ||
+		    other->fullscreen || other->float_requested)
+			continue;
+		struct Rect b = focus_bounds(other);
+		if (b.width <= 0 || b.height <= 0)
+			continue;
+		int64_t dx = b.x + b.width/2 - a.x - a.width/2;
+		int64_t dy = b.y + b.height/2 - a.y - a.height/2;
+		int64_t ahead = horizontal ? dx : dy, across = horizontal ? dy : dx;
+		if (edge == RIVER_WINDOW_V1_EDGES_LEFT || edge == RIVER_WINDOW_V1_EDGES_TOP)
+			ahead = -ahead;
+		// Different client sizes can shift centres even within the same column.
+		int span = horizontal ? a.width+b.width : a.height+b.height;
+		if (ahead <= 0 || (canvas_grid && from && 2*ahead < span))
+			continue;
+		int64_t score = ahead*ahead + 4*across*across;
+		if (score < closest) {
+			closest = score;
+			best = other;
+		}
+	}
+	if (best)
+		seat_focus_window(seat, best);
+}
+
+// Preserve shared-edge navigation within a tiled layout. Otherwise use
+// window centres so partially overlapping windows can also receive focus.
 void binding_focus_tile(struct Seat *seat, union Arg arg) {
-	if (canvas_grid) {
-		canvas_focus(seat, arg.i);
+	struct Window *from = seat_window(seat), *w, *best = NULL;
+	if (!seat->focused || (from && from->fullscreen))
+		return;
+	if (scroll_mode && (arg.i == RIVER_WINDOW_V1_EDGES_TOP || arg.i == RIVER_WINDOW_V1_EDGES_BOTTOM)) {
+		if (static_spaces > 1)
+			cycle_workspace(seat, arg.i == RIVER_WINDOW_V1_EDGES_TOP ? -1 : 1);
 		return;
 	}
-	struct Window *from = seat_window(seat), *w, *best = NULL;
-	if (!from || from->floating || from->fullscreen || from->space->layout != tiled_layout)
+	if (canvas_grid || !from || from->floating || from->space->layout != tiled_layout) {
+		focus_nearest(seat, arg.i);
 		return;
+	}
 	struct Rect a = from->tile;
 	bool horizontal = arg.i == RIVER_WINDOW_V1_EDGES_LEFT || arg.i == RIVER_WINDOW_V1_EDGES_RIGHT;
 	int best_gap = 0, best_span = 0;
 	wl_list_for_each(w, &wm.windows, link) {
-		if (w == from || w->space != from->space || w->floating || w->minimized)
+		if (w == from || w->space != from->space || w->floating || w->minimized || w->fullscreen)
 			continue;
 		struct Rect b = w->tile;
 		int gap;
@@ -297,6 +405,8 @@ void binding_focus_tile(struct Seat *seat, union Arg arg) {
 	}
 	if (best)
 		seat_focus_window(seat, best);
+	else
+		focus_nearest(seat, arg.i);
 }
 
 extern void binding_focus_next(struct Seat *seat, union Arg arg) {
@@ -354,9 +464,19 @@ static bool hidden_space(struct Space *space) {
 	return !active_on_output(space);
 }
 
+struct Space *workspace_neighbor(struct Space *space, int direction) {
+	return direction < 0 ? prev_space(space, hidden_space) : next_space(space, hidden_space);
+}
+
 void cycle_workspace(struct Seat *seat, int direction) {
-	struct Space *target = direction < 0 ? prev_space(seat->focused, hidden_space)
-	                                    : next_space(seat->focused, hidden_space);
+	struct Space *target = workspace_neighbor(seat->focused, direction);
+	struct Output *o = active_on_output(seat->focused);
+	if (target && o && !o->slide_peer) {
+		o->slide_active = space_id(o->active);
+		o->slide_peer = space_id(target);
+		o->peer_x = scroll_mode ? 0 : direction*o->windowed.width;
+		o->peer_y = scroll_mode ? direction*o->windowed.height : 0;
+	}
 	activate_space(seat, target);
 }
 
@@ -423,7 +543,21 @@ static void xkb_binding_handle_pressed(void *data, struct river_xkb_binding_v1 *
 	if (wm.locked)
 		return;
 	wm.last_seat = binding->seat;
+	if (binding->dispatch == binding_spawn)
+		launch_origin(binding->seat);
+	bool change = binding->dispatch == binding_toggle_floating || binding->dispatch == binding_snap ||
+	              (binding->dispatch == binding_tabs && !binding->arg.i) ||
+	              binding->dispatch == binding_pair || binding->dispatch == binding_move_to_space ||
+	              binding->dispatch == binding_move_to_next_space || binding->dispatch == binding_move_to_prev_space ||
+	              binding->dispatch == binding_move_to_next_idle_space || binding->dispatch == binding_move_next ||
+	              binding->dispatch == binding_move_prev;
+	if (change && binding->seat->op_window)
+		return;
+	if (change)
+		history_begin(binding->seat);
 	binding->dispatch(binding->seat, binding->arg);
+	if (change)
+		history_end(binding->seat);
 }
 
 static void xkb_binding_handle_released(void *data, struct river_xkb_binding_v1 *obj) {

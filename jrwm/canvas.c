@@ -102,6 +102,9 @@ void canvas_sync(int previous_grid) {
 	struct Seat *seat;
 	if (!canvas_grid && !previous_grid)
 		return;
+	if (!canvas_grid)
+		wl_list_for_each(seat,&wm.seats,link)
+			camera_release(seat);
 	wl_list_for_each(w, &wm.windows, link) {
 		if (!canvas_grid) {
 			w->zoom_dx = w->zoom_dy = 0;
@@ -176,38 +179,7 @@ void canvas_sync(int previous_grid) {
 	}
 }
 
-void canvas_focus(struct Seat *seat, int edge) {
-	struct Window *from = seat_window(seat), *other, *best = NULL;
-	struct Output *o = active_on_output(seat->focused);
-	if (!o)
-		return;
-	struct Rect a = from ? from->layout : o->windowed;
-	bool horizontal = edge == RIVER_WINDOW_V1_EDGES_LEFT || edge == RIVER_WINDOW_V1_EDGES_RIGHT;
-	int64_t closest = G_MAXINT64;
-	wl_list_for_each(other, &wm.windows, link) {
-		if (other == from || other->space != seat->focused || other->minimized || !canvas_window(other))
-			continue;
-		struct Rect b = other->layout;
-		int64_t dx = b.x + b.width/2 - a.x - a.width/2;
-		int64_t dy = b.y + b.height/2 - a.y - a.height/2;
-		int64_t ahead = horizontal ? dx : dy, across = horizontal ? dy : dx;
-		if (edge == RIVER_WINDOW_V1_EDGES_LEFT || edge == RIVER_WINDOW_V1_EDGES_TOP)
-			ahead = -ahead;
-		// Different client sizes can shift centres even within the same column.
-		int span = horizontal ? a.width+b.width : a.height+b.height;
-		if (ahead <= 0 || (from && 2*ahead < span))
-			continue;
-		int64_t score = ahead*ahead + 4*across*across;
-		if (score < closest) {
-			closest = score;
-			best = other;
-		}
-	}
-	if (best)
-		seat_focus_window(seat, best);
-}
-
-static void translate(struct Space *space, int dx, int dy, struct Window *held) {
+static void translate(struct Space *space, int dx, int dy, struct Window *held, bool smooth) {
 	if (!canvas_grid)
 		return;
 	struct Seat *seat;
@@ -218,6 +190,10 @@ static void translate(struct Space *space, int dx, int dy, struct Window *held) 
 	dy = canvas_snap(dy);
 	struct Output *o = active_on_output(space);
 	if (o) {
+		if (smooth)
+			shift_view(space, dx, dy);
+		else
+			space->shift_start = space->shift_x = space->shift_y = 0;
 		o->canvas_x += dx;
 		o->canvas_y += dy;
 	}
@@ -230,8 +206,18 @@ static void translate(struct Space *space, int dx, int dy, struct Window *held) 
 	}
 }
 
+static void pan(struct Space *space, int dx, int dy, bool smooth) {
+	translate(space, dx, dy, NULL, smooth);
+	struct Output *lead = active_on_output(space), *peer;
+	if (!lead || !lead->pilot || !lead->pilot->receive_windows || wm.locked)
+		return;
+	wl_list_for_each(peer,&wm.outputs,link)
+		if (peer->follow == lead && peer->active)
+			translate(peer->active, dx, dy, NULL, smooth);
+}
+
 void canvas_pan(struct Space *space, int dx, int dy) {
-	translate(space, dx, dy, NULL);
+	pan(space, dx, dy, false);
 }
 
 static int edge_step(int position, int size) {
@@ -252,7 +238,7 @@ bool canvas_edge_pan(struct Seat *s, int64_t now) {
 	    (!map && (!s->dragged || s->op_edges || s->op_release)))
 		return false;
 	struct Output *o = active_on_output(w->space);
-	if (!o || (map ? s->focused != w->space : pointer_output(s) != o))
+	if (!camera_allowed(s,o) || (map ? s->focused != w->space : pointer_output(s) != o))
 		return false;
 	struct Rect b = o->windowed;
 	int dx = edge_step(map ? s->x : s->pointer_x-b.x, b.width);
@@ -274,7 +260,7 @@ bool canvas_edge_pan(struct Seat *s, int64_t now) {
 		w->layout.x = x;
 		w->layout.y = y;
 	} else {
-		translate(w->space, dx, dy, w);
+		translate(w->space, dx, dy, w, false);
 	}
 	return true;
 }
@@ -294,7 +280,7 @@ void canvas_reveal(struct Window *w) {
 	else if (r.y+r.height > b.y+b.height)
 		dy = grid_up(r.y+r.height-b.y-b.height);
 	if (dx || dy)
-		canvas_pan(w->space, dx, dy);
+		pan(w->space, dx, dy, true);
 }
 
 // A normal Wayland wheel notch is 15 units on River. Using a logarithmic
@@ -320,7 +306,7 @@ void canvas_reset_zoom(struct Seat *seat) {
 	if (!canvas_grid || wm.locked || seat->op_window)
 		return;
 	struct Output *o = pointer_output(seat);
-	if (!o)
+	if (!camera_allowed(seat,o))
 		return;
 	// Reset is absolute, even over a panel or while wheel events are queued.
 	seat->pending_zoom = 0;
@@ -334,7 +320,7 @@ bool canvas_zoom_live(struct Seat *seat, double factor) {
 	if (!canvas_grid || wm.locked || seat->op_window || !isfinite(factor) || factor <= 0)
 		return false;
 	struct Output *o = pointer_output(seat);
-	if (!o || !o->active || (o->active->focused && o->active->focused->fullscreen))
+	if (!camera_allowed(seat,o) || !o->active || (o->active->focused && o->active->focused->fullscreen))
 		return false;
 	struct Rect b = o->windowed;
 	int x = seat->pointer_x, y = seat->pointer_y;
@@ -488,7 +474,7 @@ void canvas_arrange(struct Seat *seat) {
 }
 
 void binding_pan(struct Seat *seat, union Arg arg) {
-	if (!canvas_grid || wm.locked || !seat->focused || !active_on_output(seat->focused))
+	if (!canvas_grid || wm.locked || !seat->focused || !camera_allowed(seat,active_on_output(seat->focused)))
 		return;
 	struct Rect b = seat->focused->output->windowed;
 	int dx = arg.i == RIVER_WINDOW_V1_EDGES_RIGHT ? 1 : arg.i == RIVER_WINDOW_V1_EDGES_LEFT ? -1 : 0;
@@ -499,4 +485,60 @@ void binding_pan(struct Seat *seat, union Arg arg) {
 	} else if (!seat->view.mode) {
 		canvas_pan(seat->focused, dx*b.width/2, dy*b.height/2);
 	}
+}
+
+// A River output has a single scene. Pilots coordinate input on separate
+// displays, without intercepting or remapping physical pointer coordinates.
+bool camera_allowed(struct Seat *s, struct Output *o) {
+	return o && (!o->pilot || o->pilot == s) && (!s->camera || s->camera == o);
+}
+
+void camera_release(struct Seat *s) {
+	if (s->camera) {
+		struct Output *o;
+		wl_list_for_each (o, &wm.outputs, link)
+			if (o->follow == s->camera)
+				o->follow = NULL;
+		s->camera->pilot = NULL;
+		s->camera->follow = NULL;
+		s->camera = NULL;
+	}
+	s->receive_windows = false;
+}
+
+bool camera_link(struct Seat *s, struct Output *lead) {
+	if (wm.locked || !canvas_grid || !s->focused)
+		return false;
+	struct Output *o = active_on_output(s->focused);
+	if (!camera_allowed(s, o) || o == lead ||
+	    (lead && (!lead->pilot || lead->follow || !lead->pilot->receive_windows)))
+		return false;
+	struct Output *peer;
+	wl_list_for_each (peer, &wm.outputs, link)
+		if (peer->follow == o)
+			peer->follow = NULL;
+	o->pilot = s;
+	s->camera = o;
+	o->follow = lead;
+	return true;
+}
+
+bool handoff(struct Seat *from, struct Seat *to) {
+	struct Window *w = seat_window(from);
+	if (!canvas_grid || wm.locked || !to || to == from || !to->receive_windows || !to->camera ||
+	    !from->camera || to->op_window || from->op_window || !w || w->space != from->camera->active ||
+	    !canvas_window(w))
+		return false;
+	struct Seat *s;
+	wl_list_for_each (s, &wm.seats, link)
+		if (s->op_window == w || s->view.drag == w || (s != from && seat_window(s) == w))
+			return false;
+	history_begin(from);
+	replace_window(w);
+	w->space = to->camera->active;
+	float_window(w);
+	canvas_place(w, seat_window(to));
+	seat_focus_window(to, w);
+	history_end(from);
+	return true;
 }

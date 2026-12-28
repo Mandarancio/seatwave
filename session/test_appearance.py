@@ -26,6 +26,26 @@ class TestAppearance(unittest.TestCase):
         mock.start()
         self.addCleanup(mock.stop)
 
+    def test_window_modes_and_effects(self):
+        appearance.update(scroll=True, effects={"momentum": False}, magnet_distance=7)
+        prefs = appearance.read()
+        self.assertTrue(prefs["scroll"])
+        self.assertFalse(prefs["effects"]["momentum"])
+        self.assertTrue(prefs["effects"]["layout"])
+        self.assertEqual(prefs["magnet_distance"], 7)
+        appearance.update(canvas=True)
+        self.assertFalse(appearance.read()["scroll"])
+        appearance.update(scroll=True)
+        self.assertFalse(appearance.read()["canvas"])
+        appearance.update(mosaic=True, magnet_distance=-1)
+        self.assertFalse(appearance.read()["scroll"])
+        self.assertEqual(appearance.read()["magnet_distance"], 12)
+
+    def test_quick_settings_widget(self):
+        item, = panel_status.sample({"quick"})["quick"]
+        self.assertEqual(item["click"], ["mpx-quick"])
+        self.assertEqual(item["right"], ["mpx-settings"])
+
     def test_independent_pages(self):
         appearance.update(wallpaper="/tmp/My wallpaper.jpg", fit="contain", icons=False)
         appearance.update(position="bottom", shortcuts=["foot.desktop"])
@@ -100,7 +120,8 @@ class TestAppearance(unittest.TestCase):
         self.assertEqual(config["control-center-margin-bottom"], 104)
         self.assertFalse(config["layer-shell-cover-screen"])
 
-    def test_battery_charge_limit_and_peripherals(self):
+    @patch.object(panel_status.power, "read", return_value=panel_status.power.preferences({}))
+    def test_battery_charge_limit_and_peripherals(self, _read):
         with tempfile.TemporaryDirectory() as root:
             supplies = Path(root)
             for name, fields in {
@@ -124,6 +145,13 @@ class TestAppearance(unittest.TestCase):
             low, = panel_status.batteries(supplies)
             self.assertIn("10%", low["text"])
             self.assertNotIn("Plugged", low["tip"])
+            self.assertEqual(low["battery_level"], "low")
+            self.assertIn("Low battery", low["tip"])
+            (supplies / "BAT1/capacity").write_text("4")
+            critical, = panel_status.batteries(supplies)
+            self.assertEqual(critical["battery_level"], "critical")
+            self.assertIn("Critical battery", critical["tip"])
+            self.assertEqual(plugged["battery_level"], "normal")
 
     def test_touchpad_settings(self):
         with patch.object(touchpad, "PATH", appearance.PREFS.with_name("touchpad.conf")):
@@ -184,6 +212,27 @@ class TestAppearance(unittest.TestCase):
         for x in (-1000000, 1000000):
             dx, dy, _, _ = wallpaper.canvas_offsets(x, x, 1280, 720)
             self.assertTrue(0 <= dx <= 154 and 0 <= dy <= 86)
+
+    def test_mosaic_preferences(self):
+        self.assertFalse(appearance.read()["mosaic"])
+        appearance.update(canvas=True, workspaces=1)
+        appearance.update(mosaic=True)
+        prefs = appearance.read()
+        self.assertTrue(prefs["mosaic"])
+        self.assertFalse(prefs["canvas"])
+        panels = panel_status.Panels.__new__(panel_status.Panels)
+        panels.path = appearance.PREFS.with_name("panels.json")
+        panels.status, panels.last = {}, None
+        with patch.object(panels, "tick"), patch.object(panel_status, "calendar_command"):
+            panels.configure(appearance.profiles(prefs), [], mosaic=prefs["mosaic"],
+                             canvas=prefs["canvas"], workspaces=prefs["workspaces"])
+        panels.publish()
+        snapshot = json.loads(panels.path.read_text())
+        self.assertTrue(snapshot["mosaic"])
+        self.assertFalse(snapshot["canvas"])
+        appearance.update(canvas=True)
+        self.assertFalse(appearance.read()["mosaic"])
+        self.assertEqual(appearance.read()["workspaces"], 1)
 
     def test_canvas_preferences(self):
         self.assertFalse(appearance.read()["canvas"])

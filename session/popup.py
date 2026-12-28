@@ -33,6 +33,13 @@ def create_popup(namespace, connector, x, top, bottom, above):
                 padding: 6px; color: #eef4ff; font-size: 13px; }
         button { background: transparent; color: #eef4ff; box-shadow: none;
                  border: 0; border-radius: 7px; padding: 7px 10px; }
+        .choices { background: #101623; border-radius: 9px; padding: 3px; }
+        .choices button { font-size: 12px; padding: 4px 3px; min-height: 26px; }
+        .device { background: #202a3d; border-radius: 8px; padding: 6px; }
+        .device button { background: #284570; padding: 5px 8px; }
+        .device button:hover { background: #3169bb; }
+        .subtle { color: #aabbd6; font-size: 12px; }
+        entry { background: #101623; color: #eef4ff; border-radius: 7px; }
         button:hover, button:focus-visible { background: #284570; }
         button:checked { background: #3169bb; }
         button:disabled { color: #8793ab; }

@@ -22,6 +22,9 @@ CLOSE = {"system": "System default", "ignore": "Do nothing", "lock": "Lock scree
          **SLEEP, "external": "External screen only"}
 OPEN = {"ignore": "Do nothing", "lock": "Lock screen", "restore": "Restore display layout",
         "power": "Reapply power settings"}
+BATTERY_ACTIONS = {"ignore": "Status only", "notify": "Notify only", "power-saver": "Power saver",
+                   "lock": "Lock screen", **SLEEP}
+ALERT_DEFAULTS = dict(low=20, critical=5, low_action="power-saver", critical_action="suspend")
 SOURCE_DEFAULTS = dict(profile="keep", brightness=0, lock=10, idle=0, sleep="suspend", close="system")
 CONTEXTS = {"laptop": "Laptop", "external": "Laptop with external display", "desktop": "Desktop PC"}
 INTERNAL = ("eDP", "LVDS", "DSI")
@@ -74,7 +77,17 @@ def policy(data, name):
         row = row if isinstance(row, dict) else {}
         prefs[source] = {key: row[key] if type(row.get(key)) is type(default) and
                          row[key] in allowed[key] else default for key, default in SOURCE_DEFAULTS.items()}
-    if name == "desktop":
+    if name != "desktop":
+        alerts = data.get("alerts")
+        alerts = alerts if isinstance(alerts, dict) else {}
+        levels = prefs["alerts"] = ALERT_DEFAULTS.copy()
+        low, critical = alerts.get("low", levels["low"]), alerts.get("critical", levels["critical"])
+        if type(low) is int and type(critical) is int and 1 <= critical < low <= 100:
+            levels.update(low=low, critical=critical)
+        for key in ("low_action", "critical_action"):
+            if alerts.get(key) in tuple(BATTERY_ACTIONS):
+                levels[key] = alerts[key]
+    else:
         prefs["open"] = "ignore"
         prefs["ac"]["close"] = "system"
         prefs["limits"] = {}
@@ -88,19 +101,64 @@ def read():
         return preferences({})
 
 
+def supply_value(path, key):
+    try:
+        return (path / key).read_text().strip()
+    except OSError:
+        return ""
+
+
+def supplies(root):
+    return [p for p in sorted(root.glob("*")) if supply_value(p, "scope") != "Device"
+            and supply_value(p, "present") != "0"]
+
+
 def source(root=Path("/sys/class/power_supply")):
-    battery = False
-    for device in root.glob("*"):
-        try:
-            if (device / "scope").exists() and (device / "scope").read_text().strip() == "Device":
-                continue
-            if (device / "type").read_text().strip() == "Battery":
-                battery = True
-            elif (device / "online").read_text().strip() == "1":
-                return "ac"
-        except OSError:
+    devices = supplies(root)
+    if any(supply_value(d, "type") != "Battery" and supply_value(d, "online") == "1" for d in devices):
+        return "ac"
+    packs = [d for d in devices if supply_value(d, "type") == "Battery"]
+    if any(supply_value(d, "status") == "Charging" for d in packs):
+        return "ac"
+    return "battery" if packs else "ac"
+
+
+def battery_readings(root=Path("/sys/class/power_supply")):
+    for path in supplies(root):
+        if supply_value(path, "type") != "Battery":
             continue
-    return "battery" if battery else "ac"
+        level = supply_value(path, "capacity")
+        capacity = int(level) if level.isdecimal() and int(level) <= 100 else None
+        yield path, capacity, supply_value(path, "status")
+
+
+def remaining(root=Path("/sys/class/power_supply")):
+    # Never sleep because a peripheral or one of several packs is empty.
+    packs = list(battery_readings(root))
+    if not any(state == "Discharging" for _, _, state in packs):
+        return None
+    if any(level is None or state == "Charging" for _, level, state in packs):
+        return None
+    weights = [supply_value(path, "energy_full") for path, _, _ in packs]
+    if not all(weight.isdecimal() and int(weight) > 0 for weight in weights):
+        weights = [1] * len(packs)
+    total = sum(level * int(weight) for (_, level, _), weight in zip(packs, weights))
+    return round(total / sum(map(int, weights)))
+
+
+def battery_level(alerts, percent):
+    if percent is not None:
+        for level in ("critical", "low"):
+            if percent <= alerts[level]:
+                return level
+    return "normal"
+
+
+def current_profile():
+    try:
+        return subprocess.check_output(["powerprofilesctl", "get"], text=True, timeout=2).strip()
+    except ERRORS:
+        return None
 
 
 def idle_command(row):
@@ -177,6 +235,9 @@ class Manager:
         self.active = self.closed = self.saved_layout = None
         self.policy = self.prefs = self.session = None
         self.source = self.context = None
+        self.triggered = set()
+        self.saving = False
+        self.previous_profile = None
         self.portable = laptop()
         self.last_error = None
         self.refresh()
@@ -265,8 +326,62 @@ class Manager:
         elif action == "power":
             self.apply_energy(row)
 
-    def update(self, prefs, supply, active, closed):
+    def battery_profile(self, prefs, supply, percent):
+        alerts = prefs.get("alerts", {})
+        if supply == "ac":
+            self.triggered.clear()
+            percent = None
+        elif percent is None:
+            return
+
+        level = battery_level(alerts, percent)
+        saver = supply == "battery" and (
+            (level != "normal" and alerts["low_action"] == "power-saver") or
+            (level == "critical" and alerts["critical_action"] == "power-saver"))
+        if saver and not self.saving:
+            self.previous_profile = current_profile()
+            self.saving = True
+        elif not saver and self.saving:
+            if (prefs[supply]["profile"] == "keep" and self.previous_profile in PROFILES
+                    and self.previous_profile != "keep" and current_profile() == "power-saver"):
+                run(["powerprofilesctl", "set", self.previous_profile])
+            self.previous_profile = None
+            self.saving = False
+
+    def battery_alert(self, alerts, percent):
+        level = battery_level(alerts, percent)
+        for key in ("critical", "low"):
+            if percent >= alerts[key]+2:
+                self.triggered.discard(key)
+        if level == "normal" or level in self.triggered:
+            return
+        # Mark before requesting sleep. Resume refreshes the policy and
+        # must not immediately send the machine back to sleep.
+        self.triggered.add(level)
+        if level == "critical":
+            self.triggered.add("low")
+        action = alerts[level+"_action"]
+        if action == "ignore":
+            return
+        if shutil.which("notify-send"):
+            title = "Critical battery" if level == "critical" else "Low battery"
+            run(["notify-send", "-u", "critical" if level == "critical" else "normal",
+                 title, f"{percent}% remaining · {BATTERY_ACTIONS[action]}"])
+        if action == "lock":
+            run(["mpx-lock"])
+        elif action in SLEEP:
+            # AC can return while the notification service is responding.
+            if source() == "battery":
+                run(["systemctl", action])
+            else:
+                self.triggered.clear()
+
+    def update(self, prefs, supply, active, closed, percent=None):
         row = prefs[supply]
+        if active:
+            self.battery_profile(prefs, supply, percent)
+            if self.saving:
+                row = dict(row, profile="power-saver")
         if active and (not self.active or supply != self.source or self.prefs is None or
                        any(row[k] != self.policy[k] for k in ("profile", "brightness"))):
             self.apply_energy(row)
@@ -281,6 +396,8 @@ class Manager:
         if not active:
             self.release()
             return
+        if supply == "battery" and percent is not None:
+            self.battery_alert(prefs["alerts"], percent)
         # The default leaves ownership with logind. Never replay a close at
         # login, on a VT switch or when a preference changes.
         if row["close"] != "system" and self.inhibitor is None:
@@ -319,7 +436,7 @@ class Manager:
         try:
             if active and name != "external" and self.saved_layout:
                 self.restore()
-            self.update(prefs, supply, active, closed)
+            self.update(prefs, supply, active, closed, remaining() if active and supply == "battery" else None)
             self.last_error = None
         except ERRORS as exc:
             self.report(exc)
@@ -429,11 +546,16 @@ def editor(prefs, desktop, available):
     brightness = {0: "Unchanged", **{n: f"{n}%" for n in range(5, 101, 5)}}
 
     def choice(row, key, values):
-        if key in ("sleep", "close"):
+        if key in ("sleep", "close", "low_action", "critical_action"):
             values = {k: label for k, label in values.items()
                       if k not in SLEEP or k in available or k == row[key]}
             if row[key] in SLEEP and row[key] not in available:
                 values[row[key]] += " (unavailable)"
+        if key.endswith("_action") and not shutil.which("powerprofilesctl"):
+            if row[key] == "power-saver":
+                values["power-saver"] = "Power saver (unavailable)"
+            else:
+                values.pop("power-saver", None)
         keys = list(values)
         return options(list(values.values()), keys.index(row[key]), lambda i: row.update({key: keys[i]}))
 
@@ -499,6 +621,39 @@ def editor(prefs, desktop, available):
     hint.set_max_width_chars(64)
     energy.attach(hint, 0, len(devices)+3, 3, 1)
 
+    alerts = prefs["alerts"]
+    levels = Gtk.Grid(column_spacing=12, row_spacing=12)
+    levels.attach(text("Battery level"), 0, 0, 1, 1)
+    levels.attach(Gtk.Label(label="At or below"), 1, 0, 1, 1)
+    levels.attach(Gtk.Label(label="Action on battery"), 2, 0, 1, 1)
+    low = Gtk.SpinButton.new_with_range(2, 100, 1)
+    critical = Gtk.SpinButton.new_with_range(1, 99, 1)
+    low.set_value(alerts["low"])
+    critical.set_value(alerts["critical"])
+
+    def update_levels(*_):
+        alerts["low"] = low.get_value_as_int()
+        alerts["critical"] = critical.get_value_as_int()
+        low.set_range(alerts["critical"]+1, 100)
+        critical.set_range(1, alerts["low"]-1)
+
+    update_levels()
+    for i, (key, label, spin) in enumerate((("low", "Low", low), ("critical", "Critical", critical)), 1):
+        spin.connect("value-changed", update_levels)
+        levels.attach(text(label), 0, i, 1, 1)
+        percent = Gtk.Box(spacing=6)
+        percent.append(spin)
+        percent.append(Gtk.Label(label="%"))
+        levels.attach(percent, 1, i, 1, 1)
+        levels.attach(choice(alerts, key+"_action", BATTERY_ACTIONS), 2, i, 1, 1)
+    note = text("The panel turns red at low charge. Actions run once at each level while "
+                "discharging. Plugging in restores the normal power profile and resets both alerts.")
+    note.set_wrap(True)
+    note.set_max_width_chars(64)
+    note.add_css_class("hint")
+    levels.attach(note, 0, 3, 3, 1)
+    stack.add_titled(Gtk.ScrolledWindow(child=levels, hscrollbar_policy=Gtk.PolicyType.NEVER),
+                     "alerts", "Battery alerts")
     return box
 
 

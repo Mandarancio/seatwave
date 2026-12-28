@@ -5,7 +5,7 @@ It provides a stacking desktop with independent keyboard focus
 for up to six named mouse and keyboard pairs. Everyone shares the same applications,
 files, workspace layout and session lock. Use it with trusted participants.
 
-[Arch Linux](#arch-linux) · [Fedora](#fedora) · [Build and launch](#build-and-launch) · [X11 apps](#run-x11-apps) · [Panels](#configure-panels) · [Seats](#pair-devices) · [Displays](#arrange-displays)
+[Arch Linux](#arch-linux) · [Fedora](#fedora) · [Build and launch](#build-and-launch) · [X11 apps](#run-x11-apps) · [Panels](#configure-panels) · [Seats](#pair-devices) · [Displays](#arrange-displays) · [Roadmap](ROADMAP.md)
 
 ![Seats 1 and 2 focused on Settings and Foot side by side, with matching badges on the shared bottom panel](screenshots/two-seats.png)
 
@@ -179,7 +179,7 @@ from any custom preview wrapper and restart the session.
 | --- | --- |
 | Missing desktop or unsupported protocol | Check the selected compositor with `"${RIVER_BIN:-river}" -version` and read the startup output on the console. Use the MPX launcher. |
 | Missing GTK or Cairo imports | Run `python3 -c 'import gi, cairo'` with the distribution Python. Check the install commands for PyGObject, GTK 4.12+ and gtk4-layer-shell. |
-| Hidden panels or missing gear | Right-click empty desktop space, open **Panels**, select the display and turn on **Visible**. Choose **Apply panels**. |
+| Hidden panels or missing gear | Right-click empty desktop space, choose **MPX Settings → Panels**, select the display and turn on **Visible**. Choose **Apply panels**. |
 | Extra bars after upgrading | Check the selected display and **Shared defaults** in [Panels](#configure-panels). Customized layouts retain their bars. Remove any extra bar with the trash button and apply. |
 | Missing panel glyphs | Install the Nerd Font package for your distribution and restart the session. |
 | No display controls | Run `wlr-randr --json` inside MPX. The display editor needs JSON output. |
@@ -196,24 +196,77 @@ or use the arrow keys and **Enter**. **Backspace** removes a character and
 **Esc** closes the launcher. The badge in the search bar identifies the seat
 whose keyboard controls it. Click the field with another pointer to take over.
 
+Find **MPX Settings** under **System Tools** or search for `wm settings`.
+
 ![The Apps menu with All apps selected and Power next to Lock](screenshots/launcher.png)
+
+## Command palette
+
+Press **Meta+P** and type part of a window title, app, Settings page,
+desktop action or activity name. Each seat has its own search and recent
+selections. Use **↑** and **↓** to select a result, **Enter** to open it
+and **Esc** to go back or close. Actions such as locking the session and
+capturing every display ask for confirmation.
+
+Try `= 2*(3+4)` for arithmetic. Press **Enter** to keep the result in
+the search box. File search checks up to 256 visible entries directly
+inside each of Home, Documents, Downloads and Desktop.
+
+![Command palette with window, app and folder matches](screenshots/command-palette.png)
+
+## Window history and saved activities
+
+Press **Meta+Ctrl+Z** to undo a move, resize, snap, workspace transfer
+or grouping change. Each seat keeps up to 40 edits. Undo skips closed
+windows and respects later edits by other seats. Search for **Reopen**
+to launch the last closed app again if it has a matching desktop entry.
+Relaunching an app cannot recover unsaved work.
+
+1. Arrange your windows, open **Meta+P**, enter `save Design` and confirm.
+   Saving under the same name replaces the previous activity.
+2. Search for `Design` and select **Restore activity Design**. Review which
+   apps are open, need launching or are unavailable, then confirm. This
+   changes the desktop for all seats.
+3. Restore **Before activity** to return to the previous layout. Extra
+   apps stay open. **Before disconnect** holds the layout saved before a
+   display was removed from a multi-display session.
+
+Activities reuse open windows and can launch missing apps. They save
+window titles, app IDs, geometry, groups, workspaces, display positions and
+panel visibility under `$XDG_STATE_HOME/mpx-river/activities` (normally
+`~/.local/state/mpx-river/activities`). The current window mode still
+applies. Windows from missing displays move to available displays.
+Display modes and scaling stay unchanged. Apps handle their own documents.
+
+![Activity preview showing the saved windows and their availability](screenshots/activity-preview.png)
 
 ## Personalize the desktop
 
-Click the gear on the bottom panel or right-click empty desktop space.
+Click the gear on the panel or right-click the background and choose
+**MPX Settings**. The desktop menu also lets you open the Desktop folder,
+show or hide desktop icons, change wallpaper, configure displays, switch
+window modes and lock the screen.
+
+![Desktop menu with Window Modes highlighted](screenshots/desktop-menu.png)
+
 All seats share the desktop. Open **Appearance** to choose a colour preset
 or a local image. **Fill screen** crops the image, **Fit image** keeps the
 whole picture visible and **Stretch** fills the screen without cropping.
 Use **Apply wallpaper** to save wallpaper and desktop icon changes.
 **Desktop animations**, **Animation speed** and **Workspaces** take effect
 immediately. Choose a speed from 50% to 200%. The default is 100%.
+Open **Animation effects** to control launch and minimize motion, layout
+changes, overview transitions, swipe feedback and Canvas momentum separately.
+The global switch overrides all five. Minimize and restore use the task button
+when it is visible. Launches from Apps or a pinned icon use the pointer
+position as their starting point. Dragging a window interrupts its transition.
 
 Choose 1 to 9 workspaces (default 9). **1 (off)** hides workspace controls
 and disables workspace shortcuts and gestures. Each display keeps an active
 desktop. Reducing the count moves windows from removed workspaces onto a
 remaining desktop.
 
-![Appearance settings with desktop icons and desktop animations enabled](screenshots/desktop.png)
+![Appearance settings with the Animation effects menu open](screenshots/desktop.png)
 
 Open **Shortcuts** and search for an application. Check **Panel** to pin it
 or **Desktop** to add a shortcut. Use the arrows to reorder pinned apps,
@@ -238,7 +291,7 @@ Each display starts with **one bottom panel**. Right-click the gear or open
 | Default position | Widgets |
 | --- | --- |
 | Left | Applications menu, Workspace switcher, Pinned apps, Running windows |
-| Right | System tray, Network, Volume, Battery, Notifications, Settings, Lock, Show desktop, Date and time |
+| Right | System tray, Network, Bluetooth, Brightness, Volume, Battery, Notifications, Quick settings, Settings, Lock, Show desktop, Date and time |
 
 The number after **Apps** is the active workspace. Left-click for the next
 workspace, right-click for the previous one, or scroll in either direction.
@@ -272,6 +325,44 @@ This leaves your personal SwayNC configuration unchanged.
 
 ![Notification center with a Do Not Disturb switch and the bottom panel still visible](screenshots/notifications.png)
 
+### Quick Settings
+
+Click the sliders icon to open **Quick Settings** on that display.
+Right-click it for MPX Settings. On an existing panel, add **Quick settings**
+under **Settings → Panels** and apply the panel layout.
+
+The popup controls volume, output and microphone mute, backlight, Wi-Fi,
+Bluetooth, night light, notification quiet mode, power profile and window mode.
+It shows charge status, opens detailed settings and offers full-screen or
+region screenshots. Press **Esc** or click outside to dismiss it.
+
+Unavailable devices or services dim their controls. Audio uses `pactl`,
+Wi-Fi uses `nmcli`, Bluetooth uses `bluetoothctl`, and quiet mode uses
+`swaync-client`. Night light runs `gammastep` at 3700 K in a systemd user
+service named `mpx-night-light.service` and needs Wayland gamma control.
+The detailed sound, network and Bluetooth links use `pavucontrol`,
+`nm-connection-editor` and `blueman-manager`.
+
+![Quick Settings above a bottom panel](screenshots/quick-settings.png)
+
+Power profiles and window modes are selected directly inside Quick Settings.
+Use **Settings → Panels** to add these widgets to an existing bar.
+
+| Widget | Left click | Right click |
+| --- | --- | --- |
+| Network | Scan for Wi-Fi, connect or disconnect, toggle Wi-Fi or airplane mode | Network connection editor |
+| Bluetooth | Scan, pair, connect, disconnect or toggle Bluetooth | Blueman Manager |
+| Brightness | Adjust the backlight with a slider. Scroll on the icon for 5% steps. | Display settings |
+
+For a secured Wi-Fi network, enter the password or leave it blank to reuse
+a saved connection. Advanced network authentication and Bluetooth pairing
+that requires an external agent may need the full device manager.
+Airplane mode uses `rfkill` to block or unblock **all** radios, including
+Bluetooth input devices. It requires permission to control the radios.
+
+[Network](screenshots/network.png) · [Bluetooth](screenshots/bluetooth.png) · [Brightness](screenshots/brightness.png)
+The device screenshots use simulated hardware.
+
 ### Add a second panel
 
 To keep window controls at the bottom and move status widgets to the top,
@@ -294,8 +385,8 @@ You can repeat a widget on several panels. Panels on the same edge stack
 from the screen edge inward in numbered order. The arrows beside **+ Add
 panel** change that order. The trash button removes the selected panel
 when more than one exists. Turn off **Visible** to hide a panel and keep
-its layout. If every panel is hidden, right-click empty desktop space to
-reopen Settings.
+its layout. If every panel is hidden, right-click empty desktop space and
+choose **MPX Settings**.
 
 ### Display overrides and upgrades
 
@@ -323,7 +414,7 @@ The seat configurator reapplies them at login and when a touchpad connects.
   windows stay minimized.
 - Configure left, right, up, down, pinch and spread independently. Each
   can change workspace, show or hide the desktop, open the window overview
-  or canvas map, or do nothing. The canvas map requires **Settings → Canvas**
+  or canvas map, or do nothing. The canvas map requires **Settings → Window modes → Canvas**
   to be enabled.
   Choose three or four fingers for each gesture group, or turn it off.
   Two-finger pinch also controls zoom when the experimental canvas is enabled.
@@ -335,6 +426,10 @@ as touchpads and leaves gesture delivery to applications intact. River's
 touchpad settings still work when direct device access is unavailable.
 
 ## Pair devices
+
+Configured seats without any attached input devices do not receive keyboard
+focus or add a badge to a window. Their assignments remain available when
+you reconnect the devices.
 
 Open **Settings → Seats**. Give each mouse and its keyboard the same
 number, save, then log out and back in. Unmapped devices stay on River's
@@ -423,6 +518,32 @@ session reapplies selected limits at login, on resume and when the setup
 changes. Power profiles use `powerprofilesctl` and backlight brightness
 uses `brightnessctl`. Both tools are optional.
 
+### Low and critical battery
+
+Under **Settings → Power → Battery alerts**, set two percentages and
+choose an action for each one. The laptop and external-display setups have
+independent settings. Click **Apply power settings** to save.
+
+| Level | Default threshold | Default action |
+| --- | --- | --- |
+| Low | 20% | Switch to Power saver |
+| Critical | 5% | Suspend |
+
+The battery widget turns red at low charge, even with percentages hidden.
+The darker critical warning and the tooltip distinguish the two levels.
+Charging keeps the warning visible until the battery recovers. Automatic
+actions run only while discharging in the active session. With multiple
+batteries, the panel shows each pack and actions use their combined charge.
+
+Choose **Status only** for a visual warning or **Notify only** for a
+notification. Other choices include Power saver, Lock screen and supported
+sleep modes. Waking at the same critical level does not trigger another
+suspend. Plugging in resets both alerts and applies the plugged-in profile.
+If that profile is **Unchanged**, MPX restores the previous profile when
+it can and Power saver is still active.
+
+![Battery alerts and the red panel indicator at a simulated 17%](screenshots/battery-alerts.png)
+
 ## Lock screen
 
 Click the padlock or wait for the idle timeout set in **Power**. GTKlock shows
@@ -465,6 +586,12 @@ Meta is the Super or Windows key. Shortcuts act on the window focused by your se
 | Shortcut | Action |
 | --- | --- |
 | Meta+A | Open or close the Apps launcher. |
+| Meta+P | Open the command palette. |
+| Meta+G | Group aligned windows or leave a group. |
+| Meta+Shift+G | Pause or resume a magnetic group. |
+| Meta+Ctrl+G | Stack with the nearest eligible window or detach the current tab. |
+| Meta+Tab / Meta+Shift+Tab | Select the next or previous tab in a stack. |
+| Meta+Ctrl+Z | Undo a window layout change for this seat. |
 | Meta+W | Search all open windows across workspaces and displays. |
 | Meta+Z | Open the experimental canvas map or visit its centre. |
 | Meta+Scroll / Meta+Plus / Meta+Minus | Zoom the canvas around the pointer. |
@@ -474,7 +601,7 @@ Meta is the Super or Windows key. Shortcuts act on the window focused by your se
 | Meta+Ctrl+D / Meta+Shift+D | Show or hide the desktop. |
 | Meta+1…9 / Meta+Shift+1…9 | Select a configured workspace or send the focused window there. |
 | Meta+T | Toggle between tiled and floating. |
-| Meta+Arrow | Focus the neighboring tile or canvas window in that direction. |
+| Meta+Arrow | Focus a neighboring tiled, floating or maximized window on the current desktop. Adjacent tiles take priority. |
 | Meta+Shift+Left / Right | Tile on the left or right. |
 | Meta+Shift+Down | Tile across the bottom. |
 | Meta+M or Meta+Shift+Up | Maximize or restore. |
@@ -493,6 +620,13 @@ you want to use.
 
 ```ini
 Meta+A = launcher
+Meta+P = palette
+Meta+Ctrl+Z = undo-layout
+Meta+Ctrl+G = toggle-tab
+Meta+Tab = tab-next
+Meta+Shift+Tab = tab-previous
+Meta+G = toggle-group
+Meta+Shift+G = pause-group
 Meta+W = overview
 Meta+Z = canvas
 Meta+Ctrl+Left = pan-left
@@ -504,6 +638,13 @@ Alt+Shift+Tab = switch-previous
 Meta+Ctrl+D = show-desktop
 Meta+Shift+D = hide-desktop
 ```
+
+In **Standard** mode, new floating windows open in the closest free space
+to the launching seat’s cursor on its display. Existing windows stay in
+place. The cursor position is captured before focus moves. If there is no
+pointer, placement uses the center of the work area. If the requested size
+won’t fit, JrWM tries a smaller usable size. When the display is full,
+it chooses a position that reduces overlap. Dialogs keep their usual placement.
 
 Press Meta+T on one window to fill the work area. Focus a second window
 and press Meta+Shift+Left to put it on the left and move the first to the right.
@@ -518,19 +659,146 @@ top border to resize the windows above it together.
 
 ![Corner tiles on the left, a right column and a full-width bottom tile](screenshots/tiling.png)
 
+## Window tabs
+
+In **Standard** mode, drag a floating window by its MPX title bar onto
+another window’s title bar. Release when the [blue tab preview](screenshots/tab-drop.png)
+appears. Repeat with additional windows to make a stack of any size.
+Windows can belong to one stack or magnetic group at a time.
+
+![Four windows sharing one tab strip](screenshots/window-tabs.png)
+
+- Click a tab, scroll over the strip or press **Meta+Tab** and **Meta+Shift+Tab**.
+  When the strip fills, it follows the active tab and shows its position in the stack.
+- Drag the selected tab to move the stack. Resize a border or minimize to
+  affect the whole stack. Closing a tab leaves the other applications open.
+- **Meta+Ctrl+G** adds a floating window to the nearest eligible window or
+  stack. This also works for apps that draw their own title bars.
+- To separate a window, select its tab and press **Meta+Ctrl+G** or
+  right-click the strip and choose **Detach tab**. Tiling, maximizing
+  and fullscreen also detach the selected window.
+
+## Magnetic snapping and grouping
+
+In **Standard** mode, move a floating window close to a neighbor. A tint
+previews the alignment with an 8 px gap. Adjust the 12 px capture distance
+in **Settings → Window modes**, or set it to zero to disable snapping.
+
+Press **Meta+G** or right-click the aligned title bar and choose **Group
+with neighbor**. To add a third or subsequent window, align it with any
+active member and press **Meta+G** on the new window. A link icon marks
+each member. Drag any title bar to move the group. Resizing a shared
+edge adjusts the neighbors touching that divider. Minimize or restore
+the group from any member.
+
+- **Meta+Shift+G** pauses the group. Individual windows still snap to
+  nearby edges. Press it again to restore the saved positions and sizes.
+- **Meta+G** on a member removes that window. The other members stay
+  together if at least two remain.
+
+![Grouped editors with Pause group and Leave group in the title bar menu](screenshots/grouping.png)
+
+Floating frames use a 15 px inner corner radius to match GTK4 apps using
+libadwaita. The border follows the same curve. Tiled and maximized frames
+keep square edges. [See the GTK4 frame](screenshots/gtk4-frame.png).
+
+## Experimental Scroll
+
+Choose **Settings → Window modes → Scroll** or select **Scroll** in Quick
+Settings. Each workspace has a horizontal strip. New windows open to the
+right of the focused window. Focus moves the strip just enough to bring the
+window into view. Dialogs float above it.
+
+| Action | Keyboard | Touchpad |
+| --- | --- | --- |
+| Focus the previous or next window | Meta+Left / Right | Swipe right / left |
+| Previous or next workspace | Meta+Up / Down | Swipe down / up |
+
+Scroll uses the swipe finger count in **Settings → Touchpad** and overrides
+the directional actions while active. Set swipes to off to disable them.
+With one workspace, vertical navigation is disabled. Drag a window onto
+another to swap positions. Drag a side border to change its width.
+Return to Standard to restore the earlier window layout.
+
+![Scroll showing a terminal and a file manager beside the edge of Settings](screenshots/scroll.png)
+
 ## Window overview
 
 Press **Meta+W** to see all windows, including minimized windows. Each card
-shows the application icon, window title and workspace. Type part of a title
-or application ID to filter. Use the arrow keys to select a result and
-**Enter** to focus it, or click a card. Scroll or use **Page Up** and
-**Page Down** for more results. **Esc** closes the overview.
+shows a scaled live preview, application icon, title and workspace. Previews
+use River’s per-window capture support and leave the desktop zoom unchanged.
+Only visible cards request frames, up to five times per second. If capture is
+unavailable or the capture buffer budget is full, the card shows the app icon.
+Closing the overview or locking the session releases its previews.
+
+Type to search. Matching open windows appear first by title or application ID.
+Installed apps follow, ranked by name and keywords as in the Apps menu.
+Use the arrow keys and **Enter**, or click a result. Window cards focus the
+existing window. Cards marked **Launch app** start the application.
+Scroll or use **Page Up** and **Page Down** for more results.
+
+Middle-click a window card to enlarge its preview
+without resizing the window. **Space** does the same for the selected card
+when the search is empty. **Esc** returns to the grid, then closes the overview.
+
+Use the controls on a card to minimize, restore, maximize or close its window.
+Drag a card onto a workspace number to move it. Click a number to switch
+workspaces, or drag one number onto another to reorder them. In Mosaic, drop
+a card on **+** to use a new workspace. Canvas and single-workspace setups
+hide the workspace row.
+
+Visible windows move from their desktop positions into the grid and back
+when you close the overview. Minimized windows and windows on other
+workspaces fade in place. These transitions follow the desktop animation
+toggle and speed settings.
 
 ![Overview with four windows across three workspaces](screenshots/overview.png)
 
+![Overview search with an open Thunar window and installed apps](screenshots/overview-search.png)
+
+## Experimental Mosaic
+
+Choose **Settings → Window modes → Mosaic** to try automatic placement.
+Select **Standard** to return to manual window management and your saved
+workspace count. Canvas and Mosaic are separate modes.
+
+Mosaic centres the first window at its preferred size. New windows fit
+into open areas around it. For example, two smaller windows can stack
+beside a larger one. Mosaic considers each app’s initial size, minimum
+dimensions and any size you set by dragging a border. Windows grow back
+when neighbours close or minimize.
+
+![Settings beside a file manager and terminal in Mosaic](screenshots/mosaic.png)
+
+Mosaic first checks for a usable gap that preserves the positions and
+sizes of existing windows. It repacks the workspace if needed.
+When a new window won’t fit, it opens on the next workspace with room.
+Mosaic checks partially filled workspaces before creating a new one and
+skips workspaces visible on other displays. Focus follows the new window.
+**Meta+W** shows all workspaces. Mosaic keeps a spare workspace available
+and removes unused ones, so workspace numbers can change.
+
+![Overview showing three windows on workspace 1 and four on workspace 2](screenshots/mosaic-overflow.png)
+
+| Action | Control |
+| --- | --- |
+| Swap positions | Drag a window onto another window |
+| Reserve a half or corner | Drag to a side, bottom edge or corner |
+| Float a window or rejoin Mosaic | Meta+T |
+| Maximize or restore | Meta+M |
+| Toggle fullscreen | Meta+F |
+
+Maximized and fullscreen windows get a workspace to themselves. Restoring
+a window brings it back to its group. Dialogs float. Mosaic currently reserves
+one manually snapped region per workspace. The remaining windows use the
+space around it.
+
+This implementation draws on the [GNOME window management proposal](https://blogs.gnome.org/tbernard/2023/07/26/rethinking-window-management/)
+and [MosaicWM](https://github.com/CleoMenezesJr/MosaicWM).
+
 ## Experimental canvas
 
-Enable **Settings → Canvas → Infinite canvas** and choose a **5 px** or
+Enable **Settings → Window modes → Canvas** and choose a **5 px** or
 **10 px** grid. The feature starts off. Enabling it temporarily replaces
 workspaces and tiling with **one canvas per display**. The workspace
 switcher, workspace shortcuts, tiling commands and edge snapping turn off.
@@ -596,6 +864,25 @@ tiling for windows that were already open. Windows opened on the canvas
 stay on the active desktop. The canvas setting and grid size persist
 across logins. Window positions last for the current session.
 
+### Independent Canvas navigation on separate displays
+
+In this prototype, each seat can open **Meta+P** on its own display and
+choose **Claim Canvas display** to reserve keyboard pan and zoom there.
+
+To collaborate, the receiving seat chooses **Allow handoff and followers**.
+Another seat with a claimed display can then choose **Send window to**
+transfer its focused window, or **Follow** to link panning. Following
+moves each view by the same distance and keeps its own windows visible.
+Use **Stop following**, **Stop sharing Canvas** or **Release Canvas display**
+to disconnect. Locking, disconnecting a display or leaving Canvas clears
+the relevant claims.
+
+River provides per-seat focus and a shared scene for window positions
+and clipping. Seats on the same display still see one viewport. Background
+dragging operates on the display and claims provide no privacy isolation.
+
+![Claiming a Canvas display from the command palette](screenshots/canvas-seat.png)
+
 ## Screenshots
 
 Press **Print Screen** to capture all displays. Use **Shift+Print Screen**
@@ -609,13 +896,23 @@ argument selects the clipboard seat, for example `mpx-screenshot full seat-a`.
 
 ## Desktop transitions
 
-[Watch the workspace, launcher and restore transitions in slow motion](screenshots/transitions.webp)
+Scroll and Canvas move the viewport as a unit when focus reveals a hidden
+window. These transitions follow the layout animation toggle and speed.
+
+Workspace switching slides the outgoing windows off the display while
+the destination enters from the opposite edge. The panel stays in place.
+A three-finger swipe moves both workspaces together. Releasing early or
+canceling returns to the original workspace. In Scroll mode, swipe
+vertically for workspaces and horizontally for windows.
+
+![Two workspaces midway through a slide](screenshots/workspace-slide.png)
 
 Turn transitions on or off in **Settings → Appearance → Desktop animations**.
-Workspace changes slide in from the direction of travel. Opening or restoring
-a window lifts it into place, and the Apps menu, window menu and snap preview
-fade in. At 100% speed these transitions finish in 160 ms. Starting a drag gives the pointer
-immediate control. Restoring from Show desktop also returns keyboard focus to
+Use **Animation effects** to select individual transitions. Swapped
+windows slide to their new positions. Minimized windows move toward their
+task buttons. Canvas background drags coast briefly on release.
+At 100% speed, window transitions take 160 ms. Starting a drag gives the
+pointer immediate control. Restoring from Show desktop also returns keyboard focus to
 each seat’s previous window when it is still available.
 
 ## Mouse controls
@@ -626,11 +923,17 @@ each seat’s previous window when it is still available.
 | Drag the title bar | Move the window, including between outputs. Drag a border or corner to resize. |
 | Drop near a side, corner, top or bottom | Join the tiled layout at a side, corner or bottom edge. Drop at the top to maximize. |
 | Double-click the title or click the square | Maximize or restore. The other buttons minimize and close. |
-| Right-click a title or task | Pick a layout, restore, enter full screen, close or send to another desktop. Exit full screen at the top centre. |
+| Right-click a window frame or running task | Open the window menu beside the pointer. Hover a snap diagram to see its placement, or select a workspace number to move the window. |
+| Right-click the background | Open the desktop menu. |
 | Click Apps | Browse installed programs with the wheel or arrows. Click a number to change desktops. |
 | Click the monitor icon in Show desktop | Hide visible windows or bring them back. |
 | Click a tray icon | Left-click activates the app or opens its menu for menu-only icons. Right-click opens the app menu. |
 | Click Home, Settings, network, audio or Lock | Open the corresponding tool. Right-click audio to open the full mixer. |
+
+Use the arrow keys and **Enter** in the window menu. **Esc** or an outside
+click dismisses it. Canvas hides the tiling and workspace controls.
+
+![Window menu with a bottom-half snap preview](screenshots/window-menu.png)
 
 On JrWM window frames, the cursor shows the resize direction at each edge
 and corner. A pointing hand marks the minimize, maximize and close buttons.

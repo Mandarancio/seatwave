@@ -101,6 +101,13 @@ extern struct Space *create_space(void) {
 static void output_handle_removed(void *data, struct river_output_v1 *obj) {
 	struct Output *output = data;
 
+	checkpoint_outputs();
+	struct Output *peer;
+	wl_list_for_each(peer, &wm.outputs, link)
+		if (peer->follow == output)
+			peer->follow = NULL;
+	if (output->pilot)
+		camera_release(output->pilot);
 	desktop_remove_output(output);
 	if (output->display)
 		wl_output_release(output->display);
@@ -153,6 +160,15 @@ static void window_handle_closed(void *data, struct river_window_v1 *obj) {
 	wl_list_for_each(other, &wm.windows, link)
 		if (other->canvas_anchor == window)
 			other->canvas_anchor = NULL;
+	unpair(window);
+	struct Seat *seat;
+	wl_list_for_each(seat, &wm.seats, link) {
+		if (seat_window(seat) == window && window->app_id && !wm.locked) {
+			g_free(seat->closed_app);
+			seat->closed_app = g_strdup(window->app_id);
+		}
+	}
+	mosaic_closed(window);
 	desktop_remove_window(window);
 	replace_window(window);
 	river_node_v1_destroy(window->node);
@@ -178,6 +194,7 @@ static void window_handle_parent(void *data, struct river_window_v1 *obj, struct
 	// might be a dialog, file picker, or similar for the parent
 	// window.” Therefore, we treat such windows as floating.
 	struct Window *window = data;
+	window->dialog = parent != NULL;
 	if (parent != NULL)
 		window->floating = true;
 	if (window->floating && !window->layout.width)
@@ -192,6 +209,8 @@ static void window_handle_dimensions_hint(void *data, struct river_window_v1 *ob
 	// This logic was originally taken from the river-based kwm window manager.
 	// See <https://github.com/kewuaa/kwm/blob/v0.3.0/src/kwm/window.zig#L1087-L1095>.
 	struct Window *window = data;
+	window->min_width = min_width;
+	window->min_height = min_height;
 	bool is_fixed = max_width > 0 && max_height > 0 &&
 		max_width == min_width &&
 		max_height == min_height;
@@ -219,8 +238,21 @@ static void window_handle_dimensions(void *data, struct river_window_v1 *obj, in
 	window->layout.height = height;
 	// The first dimensions event gives us the footprint needed for placement.
 	if (window->float_requested && window->snap == FREE && !window->fullscreen) {
+		window->preferred = window->layout;
 		float_window(window);
+		if (o && !canvas_grid && !mosaic && !scroll_mode && !window->dialog)
+			place_floating(window, o->windowed);
+		if (scroll_mode || mosaic || width != window->layout.width || height != window->layout.height)
+			river_window_manager_v1_manage_dirty(window_manager_v1);
 		window->float_requested = false;
+		if (window->has_origin && pointer_follows_focus) {
+			struct Seat *seat;
+			wl_list_for_each(seat, &wm.seats, link)
+				if (seat_window(seat) == window)
+					seat->warp = true;
+			river_window_manager_v1_manage_dirty(window_manager_v1);
+		}
+		activity_pending(window);
 		if (canvas_grid) {
 			canvas_place(window, window->canvas_anchor);
 			window->canvas_anchor = NULL;
@@ -263,7 +295,10 @@ static void window_handle_decoration_hint(void *data, struct river_window_v1 *ob
 	w->csd = hint == RIVER_WINDOW_V1_DECORATION_HINT_ONLY_SUPPORTS_CSD ||
 		 hint == RIVER_WINDOW_V1_DECORATION_HINT_PREFERS_CSD;
 }
-static void window_handle_identifier(void *data, struct river_window_v1 *obj, const char *indentifier) {}
+static void window_handle_identifier(void *data, struct river_window_v1 *obj, const char *identifier) {
+	struct Window *w = data;
+	g_strlcpy(w->identifier, identifier, sizeof w->identifier);
+}
 static void window_handle_minimize_requested(void *data, struct river_window_v1 *obj) { minimize_window(data); }
 // Interactive pointer move/resize (Option A): map the river_seat_v1
 // object to our struct Seat, then defer the op to the manage sequence.
@@ -290,11 +325,7 @@ static void window_handle_pointer_resize_requested(void *data, struct river_wind
 static void window_handle_presentation_hint(void *data, struct river_window_v1 *obj, uint32_t hint) {}
 static void window_handle_show_window_menu_requested(void *data, struct river_window_v1 *obj, int32_t x, int32_t y) {
 	struct Window *w = data;
-	struct Output *o = active_on_output(w->space);
-	if (o) {
-		o->menu_window = w;
-		o->menu_open = true;
-	}
+	window_menu(w, wm.last_seat, w->layout.x+x, w->layout.y+y);
 }
 static void window_handle_title(void *data, struct river_window_v1 *obj, const char *title) {
 	struct Window *w = data;
@@ -331,6 +362,8 @@ static void seat_handle_removed(void *data, struct river_seat_v1 *obj) {
 	wl_list_for_each(o, &wm.outputs, link)
 		if (o->zoom_seat == seat)
 			o->zoom_seat = NULL;
+	camera_release(seat);
+	history_clear(seat);
 	desktop_remove_seat(seat);
 	remove_xkb_bindings(seat);
 	destroy_pointer_bindings(seat);
@@ -344,7 +377,8 @@ static void seat_handle_window_interaction(void *data, struct river_seat_v1 *obj
 	struct Seat *seat = data;
 	struct Window *window = river_window_v1_get_user_data(river_window);
 	// A decoration press also generates a River window_interaction.
-	if (!window->minimized) {
+	if (!window->minimized && !window->tab_hidden && active_on_output(window->space)) {
+		seat->reclaim_focus = true;
 		seat_focus_window(seat, window);
 		seat->warp = false;
 	}
@@ -444,7 +478,7 @@ static void pointer_binding_handle_pressed(void *data, struct river_pointer_bind
 		struct Window *w;
 		wl_list_for_each(w, &wm.windows, link) {
 			struct Rect r = w->layout;
-			if (o && w->space == o->active && !w->minimized &&
+			if (o && w->space == o->active && !w->minimized && !w->tab_hidden &&
 			    seat->pointer_x >= r.x-FRAME && seat->pointer_x < r.x+r.width+FRAME &&
 			    seat->pointer_y >= r.y-FRAME-(w->csd ? 0 : TITLE) && seat->pointer_y < r.y+r.height+FRAME) {
 				window = w;
@@ -573,7 +607,7 @@ static void wm_handle_window(void *data, struct river_window_manager_v1 *obj, st
 	river_window_v1_add_listener(window->obj, &river_window_listener, window);
 
 	// Canvas placement also waits for the initial client dimensions.
-	if (canvas_grid || default_floating) {
+	if (canvas_grid || mosaic || scroll_mode || default_floating) {
 		window->floating = true;
 		window->float_requested = true;
 	}
@@ -622,18 +656,28 @@ void reconcile_workspaces(void) {
 
 static void wm_handle_manage_start(void *data, struct river_window_manager_v1 *obj) {
 	static int previous_count, previous_grid;
-	canvas_sync(previous_grid);
-	if (!canvas_grid)
-		reconcile_workspaces();
-	if (previous_count != static_spaces || previous_grid != canvas_grid) {
-		struct Seat *seat;
-		wl_list_for_each(seat, &wm.seats, link) {
-			remove_xkb_bindings(seat);
-			init_xkb_bindings(seat);
+	// River may report pointer_position after the window event in this
+	// same batch. Read it before focus warping or initial sizing.
+	struct Seat *owner;
+	wl_list_for_each(owner, &wm.seats, link) {
+		struct Window *w = owner->focused_window;
+		if (!w || !w->origin_pending)
+			continue;
+		w->origin_pending = false;
+		struct Space *before = w->space;
+		placement_origin(w, owner);
+		if (before != w->space) {
+			if (before->focused == w)
+				before->focused = NULL;
+			owner->focused = w->space;
+			w->space->focused = w;
 		}
-		previous_count = static_spaces;
-		previous_grid = canvas_grid;
 	}
+	scroll_leave();
+	mosaic_leave();
+	canvas_sync(previous_grid);
+	if (!canvas_grid && !mosaic)
+		reconcile_workspaces();
 	struct Output *output;
 	wl_list_for_each(output, &wm.outputs, link)
 		canvas_viewport(output);
@@ -650,9 +694,23 @@ static void wm_handle_manage_start(void *data, struct river_window_manager_v1 *o
 	}
 
 	struct Window *window;
-	wl_list_for_each(window, &wm.windows, link)
+	wl_list_for_each(window, &wm.windows, link) {
+		if (window->group && (canvas_grid || mosaic || scroll_mode || window->enter_fullscreen))
+			unpair(window);
+		activity_pending(window);
 		manage_window_deferred(window);
+	}
 
+	mosaic_manage();
+	if (previous_count != static_spaces || previous_grid != canvas_grid) {
+		struct Seat *seat;
+		wl_list_for_each(seat, &wm.seats, link) {
+			remove_xkb_bindings(seat);
+			init_xkb_bindings(seat);
+		}
+		previous_count = static_spaces;
+		previous_grid = canvas_grid;
+	}
 	struct Space *space;
 	wl_list_for_each(space, &wm.spaces, link)
 		manage_space(space);
@@ -677,8 +735,9 @@ static void wm_handle_render_start(void *data, struct river_window_manager_v1 *w
 		if (canvas_edge_pan(seat, now))
 			schedule_frame();
 	struct Output *o;
-	wl_list_for_each(o, &wm.outputs, link)
-		o->workspace_offset = o->workspace_direction * (int)(48 * animation_step(&o->workspace_start));
+	wl_list_for_each(o, &wm.outputs, link) {
+		step_slide(o);
+	}
 	struct Window *window;
 	wl_list_for_each(window, &wm.windows, link)
 		river_window_v1_hide(window->obj);
@@ -689,6 +748,7 @@ static void wm_handle_render_start(void *data, struct river_window_manager_v1 *w
 
 	canvas_publish();
 	desktop_render();
+	preview_end();
 	river_window_manager_v1_render_finish(window_manager_v1);
 }
 
@@ -705,9 +765,12 @@ static void wm_handle_unavailable(void *data, struct river_window_manager_v1 *ob
 
 static void wm_handle_session_locked(void *data, struct river_window_manager_v1 *obj) {
 	wm.locked = true;
+	preview_end();
 	struct Seat *seat;
-	wl_list_for_each(seat, &wm.seats, link)
+	wl_list_for_each(seat, &wm.seats, link) {
+		camera_release(seat);
 		lock_xkb_bindings(seat);
+	}
 }
 
 static void wm_handle_session_unlocked(void *data, struct river_window_manager_v1 *obj) {
@@ -754,6 +817,7 @@ static void wm_init(void) {
 
 static void handle_global(void *data, struct wl_registry *registry, uint32_t name, const char *interface, uint32_t version) {
 	desktop_global(registry, name, interface, version);
+	preview_global(registry, name, interface);
 	if (strcmp(interface, river_window_manager_v1_interface.name) == 0 && version >= 4) {
 		window_manager_v1 = wl_registry_bind(registry, name, &river_window_manager_v1_interface, 4);
 	} else if (strcmp(interface, river_xkb_bindings_v1_interface.name) == 0) {
@@ -819,12 +883,13 @@ int main(int argc, char **argv) {
 				return 1;
 			fds[0].events |= POLLOUT;
 		}
-		if (poll(fds, sizeof fds / sizeof *fds, animation_timeout()) < 0) {
+		if (poll(fds, sizeof fds / sizeof *fds, preview_timeout(animation_timeout())) < 0) {
 			if (errno == EINTR)
 				continue;
 			return 1;
 		}
 		animation_tick();
+		preview_tick();
 		if (fds[3].revents & POLLIN)
 			dispatch_gestures();
 		if (fds[2].revents & POLLIN)

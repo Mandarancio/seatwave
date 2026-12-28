@@ -23,5 +23,16 @@ int main(void) {
 	assert(app_rank(app, "editor") == 2);
 	assert(app_rank(app, "true") == 2);
 	assert(app_rank(app, "unrelated") == -1);
+	struct App partial = {.name = "my text", .terms = "", .category = OFFICE};
+	struct App prefix = {.name = "text editor", .terms = "", .category = OFFICE};
+	g_autoptr(GPtrArray) apps = g_ptr_array_new();
+	g_ptr_array_add(apps, app);
+	g_ptr_array_add(apps, &partial);
+	g_ptr_array_add(apps, &prefix);
+	g_autoptr(GArray) results = app_matches(apps, ALL_APPS, " TeXT ");
+	assert(results->len == 3 && g_array_index(results, int, 0) == 2);
+	assert(g_array_index(results, int, 1) == 0 && g_array_index(results, int, 2) == 1);
+	g_autoptr(GArray) filtered = app_matches(apps, UTILITIES, "notes");
+	assert(filtered->len == 1 && g_array_index(filtered, int, 0) == 0);
 	app_free(app);
 }

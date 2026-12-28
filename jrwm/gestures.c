@@ -138,6 +138,88 @@ double pinch_zoom(struct Gesture *g, double scale) {
 	return scale / previous;
 }
 
+void swipe_motion(struct Seat *seat, struct Gesture g, bool end, bool cancel) {
+	if (g.is_pinch || g.swipe != g.fingers || g.fingers < 3 || !seat || wm.locked)
+		return;
+	struct Output *o = pointer_output(seat);
+	if (!o && seat->focused)
+		o = active_on_output(seat->focused);
+	// A mouse can cross displays while the touchpad is still moving.
+	struct Output *p;
+	wl_list_for_each(p, &wm.outputs, link) {
+		if (p->swipe_seat != seat || (p == o && !end))
+			continue;
+		p->swipe_seat = NULL;
+		p->swipe_origin_x = p->swipe_x;
+		p->swipe_origin_y = p->swipe_y;
+		p->settle_start = -1;
+	}
+	if (!o || seat->op_window || seat->view.mode || cancel ||
+	    (o->swipe_seat && o->swipe_seat != seat))
+		return;
+	bool horizontal = fabs(g.dx) > fabs(g.dy);
+	enum GestureAction action = horizontal ? (g.dx < 0 ? g.left : g.right) : (g.dy < 0 ? g.up : g.down);
+	if (!end) {
+		bool strip = scroll_mode && horizontal;
+		bool workspace = action == GESTURE_NEXT || action == GESTURE_PREV;
+		if (!effect("swipe") || (!scroll_mode && !workspace) ||
+		    (static_spaces == 1 && !strip)) {
+			if (o->swipe_seat == seat)
+				reset_slide(o);
+			return;
+		}
+		reset_slide(o);
+		if (strip) {
+			o->swipe_x = CLAMP(g.dx, -100, 100);
+		} else {
+			double delta = horizontal ? g.dx : g.dy;
+			int direction = scroll_mode ? (delta < 0 ? 1 : -1) : (action == GESTURE_NEXT ? 1 : -1);
+			struct Space *target = workspace_neighbor(o->active, direction);
+			if (!target)
+				return;
+			o->slide_active = space_id(o->active);
+			o->slide_peer = space_id(target);
+			double progress = CLAMP(delta/300., -1., 1.);
+			int sign = delta < 0 ? 1 : -1;
+			o->peer_x = horizontal ? sign*o->windowed.width : 0;
+			o->peer_y = horizontal ? 0 : sign*o->windowed.height;
+			o->swipe_x = horizontal ? progress*o->windowed.width : 0;
+			o->swipe_y = horizontal ? 0 : progress*o->windowed.height;
+		}
+		o->swipe_seat = seat;
+	} else if (!scroll_mode) {
+		apply_gesture(seat, gesture_action(g));
+	} else {
+		g.left = g.up = GESTURE_NEXT;
+		g.right = g.down = GESTURE_PREV;
+		action = gesture_action(g);
+		if (action != GESTURE_NONE) {
+			if (horizontal) {
+				if (seat->focused != o->active) {
+					seat->focused = o->active;
+					seat->focused_window = o->active->focused;
+				}
+				binding_focus_tile(seat, (union Arg){.i = g.dx < 0 ?
+				                   RIVER_WINDOW_V1_EDGES_RIGHT : RIVER_WINDOW_V1_EDGES_LEFT});
+			} else {
+				apply_gesture(seat, action);
+			}
+		}
+	}
+}
+
+static void dispatch_swipe(struct Pad *pad, bool end, bool cancel) {
+	const char *session = g_getenv("XDG_SESSION_ID");
+	if (session && sd_session_is_active(session) <= 0)
+		return;
+	struct Seat *seat;
+	wl_list_for_each(seat, &wm.seats, link)
+		if (!g_strcmp0(seat->name, pad->seat)) {
+			swipe_motion(seat, pad->gesture, end, cancel);
+			river_window_manager_v1_manage_dirty(window_manager_v1);
+		}
+}
+
 static void process(struct libinput_event *event) {
 	struct libinput_device *device = libinput_event_get_device(event);
 	struct Pad *pad = libinput_device_get_user_data(device);
@@ -151,6 +233,7 @@ static void process(struct libinput_event *event) {
 	if (!pad)
 		return;
 	if (type == LIBINPUT_EVENT_DEVICE_REMOVED) {
+		dispatch_swipe(pad, true, true);
 		g_free(pad->seat);
 		g_free(pad);
 		return;
@@ -174,6 +257,8 @@ static void process(struct libinput_event *event) {
 	case LIBINPUT_EVENT_GESTURE_SWIPE_UPDATE:
 		g->dx += libinput_event_gesture_get_dx(ev);
 		g->dy += libinput_event_gesture_get_dy(ev);
+		if (g->fingers >= 3 && g->fingers == g->swipe)
+			dispatch_swipe(pad, false, false);
 		break;
 	case LIBINPUT_EVENT_GESTURE_PINCH_UPDATE: {
 		double factor = pinch_zoom(g, libinput_event_gesture_get_scale(ev));
@@ -192,6 +277,9 @@ static void process(struct libinput_event *event) {
 		break;
 	}
 	case LIBINPUT_EVENT_GESTURE_SWIPE_END:
+		dispatch_swipe(pad, true, libinput_event_gesture_get_cancelled(ev));
+		g->fingers = 0;
+		break;
 	case LIBINPUT_EVENT_GESTURE_PINCH_END: {
 		enum GestureAction action = gesture_action(*g);
 		g->fingers = 0;

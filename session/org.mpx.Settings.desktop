@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=MPX Settings
+GenericName=Window Manager Settings
+Comment=Configure the desktop, window modes, panels and input devices
+Icon=preferences-system
+Exec=mpx-settings
+Terminal=false
+Categories=Settings;DesktopSettings;
+Keywords=WM Settings;River;Mosaic;Canvas;Panels;Workspaces;Displays;Seats;Touchpad;Power;Shortcuts;

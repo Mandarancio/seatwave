@@ -18,9 +18,10 @@ WIDGETS = {
     "apps": "Applications menu", "workspace": "Workspace switcher",
     "tasks": "Running windows", "desktop": "Show desktop",
     "pins": "Pinned apps", "clock": "Date and time", "tray": "System tray",
+    "brightness": "Brightness", "bluetooth": "Bluetooth",
     "network": "Network", "pulseaudio": "Volume", "battery": "Battery",
     "custom/notifications": "Notifications", "custom/lock": "Lock",
-    "custom/settings": "Settings",
+    "custom/settings": "Settings", "quick": "Quick settings",
 }
 LEGACY_BAR = {
     "left": ["pins", "custom/settings"], "center": ["clock"],
@@ -29,13 +30,15 @@ LEGACY_BAR = {
 }
 DEFAULT_BAR = {
     "left": ["apps", "workspace", "pins", "tasks"], "center": [],
-    "right": ["tray", "network", "pulseaudio", "battery", "custom/notifications",
-              "custom/settings", "custom/lock", "desktop", "clock"],
+    "right": ["tray", "network", "bluetooth", "brightness", "pulseaudio", "battery", "custom/notifications",
+              "quick", "custom/settings", "custom/lock", "desktop", "clock"],
     "height": 44, "position": "bottom", "clock12": False, "compact": False,
 }
 DEFAULTS = {
     "icons": True, "animations": True, "animation_speed": 100, "workspaces": 9,
-    "canvas": False, "canvas_grid": 10, "wallpaper": os.getenv("MPX_WALLPAPER", ""), "fit": "cover",
+    "scroll": False, "magnet_distance": 12,
+    "effects": {"windows": True, "layout": True, "overview": True, "swipe": True, "momentum": True},
+    "mosaic": False, "canvas": False, "canvas_grid": 10, "wallpaper": os.getenv("MPX_WALLPAPER", ""), "fit": "cover",
     "accent": "Ocean", "shortcuts": [], "calendar_app": "",
 }
 PALETTES = {
@@ -64,6 +67,15 @@ def read():
     count = result["workspaces"]
     if type(count) is not int or not 1 <= count <= 9:
         result["workspaces"] = 9
+    if result["canvas"]:
+        result["mosaic"] = False
+    if result["canvas"] or result["mosaic"]:
+        result["scroll"] = False
+    if type(result["magnet_distance"]) is not int or not 0 <= result["magnet_distance"] <= 40:
+        result["magnet_distance"] = 12
+    if not isinstance(result["effects"], dict):
+        result["effects"] = {}
+    result["effects"] = {key: bool(result["effects"].get(key, True)) for key in DEFAULTS["effects"]}
     return result
 
 
@@ -72,6 +84,14 @@ def update(**changes):
     if "panel_profiles" in changes:
         for key in LEGACY_BAR:
             prefs.pop(key, None)
+    if changes.get("scroll"):
+        changes.update(canvas=False, mosaic=False)
+    elif changes.get("mosaic") or changes.get("canvas"):
+        changes["scroll"] = False
+    if changes.get("mosaic"):
+        changes["canvas"] = False
+    elif changes.get("canvas"):
+        changes["mosaic"] = False
     prefs.update(changes)
     save_file(PREFS, json.dumps(prefs, indent=2) + "\n")
 

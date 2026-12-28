@@ -413,11 +413,14 @@ def open_settings(app):
         ("touchpad", "Touchpad", "input-touchpad-symbolic", touchpad.page),
         ("displays", "Displays", "video-display-symbolic", lambda: monitors),
         ("power", "Power", "battery-symbolic", power.page),
-        ("canvas", "Canvas", "zoom-fit-best-symbolic", personalize.Canvas),
+        ("canvas", "Window modes", "view-grid-symbolic", personalize.WindowModes),
         ("config", "Edit config", "document-edit-symbolic", config_editor),
     ]
     first = None
     target = sys.argv[1].removeprefix("--") if len(sys.argv) > 1 else "desktop"
+
+    if target in ("mosaic", "scroll"):
+        target = "canvas"
 
     def show(btn, key, title, create):
         if not btn.get_active():

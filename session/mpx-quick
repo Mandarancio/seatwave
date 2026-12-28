@@ -1,0 +1,239 @@
+#!/usr/bin/env python3
+"""Per-output quick settings. Keep all device queries off the GTK thread."""
+import os
+import re
+import shutil
+import subprocess
+import sys
+import threading
+from concurrent.futures import ThreadPoolExecutor
+
+from gi.repository import GLib
+import appearance
+from panel_status import batteries, command
+from popup import create_popup
+
+SINK = "@DEFAULT_SINK@"
+SOURCE = "@DEFAULT_SOURCE@"
+NIGHT = "mpx-night-light.service"
+MODES = ("Standard", "Mosaic", "Canvas", "Scroll")
+
+
+def state():
+    level = re.search(r"(\d+)%", command("pactl", "get-sink-volume", SINK))
+    light = re.search(r"(\d+)%", command("brightnessctl", "-c", "backlight", "-m"))
+    bluetooth = re.search(r"Powered: (yes|no)", command("bluetoothctl", "show"))
+    night = command("systemctl", "--user", "is-active", NIGHT)
+    if not night and shutil.which("gammastep") and command("systemctl", "--user", "is-active", "default.target") == "active":
+        night = "inactive"
+    wifi = command("nmcli", "radio", "wifi")
+    profile = command("powerprofilesctl", "get")
+    available = command("powerprofilesctl", "list")
+    profiles = [p for p in ("power-saver", "balanced", "performance") if p+":" in available or p == profile]
+    return dict(volume=int(level[1]) if level else None, brightness=int(light[1]) if light else None,
+                sound=command("pactl", "get-sink-mute", SINK).removeprefix("Mute: "),
+                mic=command("pactl", "get-source-mute", SOURCE).removeprefix("Mute: "),
+                wifi={"enabled": "yes", "disabled": "no"}.get(wifi),
+                bluetooth=bluetooth[1] if bluetooth else None,
+                night={"active": "yes", "inactive": "no"}.get(night),
+                dnd={"true": "yes", "false": "no"}.get(command("swaync-client", "-D")),
+                profile=profile, profiles=profiles, charge=" · ".join(b["tip"] for b in batteries()))
+
+
+def main(args):
+    connector, _, _, x, top, bottom, edge, *seat = args
+    Gtk, Gdk, _, loop, window, scroll = create_popup(
+        "mpx-quick", connector, int(x), int(top), int(bottom), edge == "bottom")
+    box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=5, margin_start=6,
+                  margin_end=6, margin_top=6, margin_bottom=6)
+    scroll.set_child(box)
+    message = Gtk.Label(label="Checking devices…", wrap=True, xalign=0)
+    actions = ThreadPoolExecutor(max_workers=1)
+    syncing = False
+    busy = False
+
+    def report(error):
+        message.set_label(error)
+        message.set_visible(True)
+        return False
+
+    def execute(argv):
+        try:
+            subprocess.run(argv, check=True, timeout=5, capture_output=True)
+        except (OSError, subprocess.SubprocessError):
+            GLib.idle_add(report, f"{argv[0]} could not apply the change.")
+
+    def row(*children):
+        line = Gtk.Box(spacing=4)
+        for child in children:
+            line.append(child)
+        box.append(line)
+
+    def title(name):
+        return Gtk.Label(label=name, xalign=0, hexpand=True)
+
+    def link(label, *argv):
+        button = Gtk.Button(label=label)
+        button.set_sensitive(bool(shutil.which(argv[0])))
+        if not button.get_sensitive():
+            button.set_tooltip_text(f"Requires {argv[0]}")
+        def launch(*_):
+            window.hide()
+            def start():
+                subprocess.Popen(argv)
+                loop.quit()
+                return False
+            GLib.timeout_add(200 if argv[0] == "mpx-screenshot" else 1, start)
+        button.connect("clicked", launch)
+        return button
+
+    row(title("Quick settings"), link("Settings", "mpx-settings"))
+    charge = Gtk.Label(wrap=True, xalign=0)
+    box.append(charge)
+    box.append(message)
+    sliders = {}
+    pending = {}
+    for key, name, cmd in (("volume", "Volume", ["pactl", "set-sink-volume", SINK]),
+                           ("brightness", "Brightness", ["brightnessctl", "-c", "backlight", "set"])):
+        slider = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, int(key == "brightness"), 100, 1)
+        slider.set_hexpand(True)
+        slider.set_sensitive(False)
+        value = Gtk.Label(width_chars=4)
+        def change(w, key=key, cmd=cmd, label=value):
+            if syncing:
+                return
+            level = f"{w.get_value():.0f}%"
+            label.set_label(level)
+            pending[key] = [*cmd, level]
+        slider.connect("value-changed", change)
+        sliders[key] = (slider, value)
+        row(Gtk.Label(label=name, width_chars=10, xalign=0), slider, value)
+
+    buttons = {}
+    def toggle(key, name, tool, action):
+        button = Gtk.ToggleButton(label=name, hexpand=True, sensitive=False)
+        def change(w):
+            if not syncing:
+                actions.submit(execute, action(w.get_active()))
+        button.connect("toggled", change)
+        buttons[key] = (button, tool, name)
+        return button
+
+    row(toggle("sound", "Mute sound", "pactl", lambda on: ["pactl", "set-sink-mute", SINK, str(int(on))]),
+        toggle("mic", "Mute mic", "pactl", lambda on: ["pactl", "set-source-mute", SOURCE, str(int(on))]))
+    row(toggle("wifi", "Wi-Fi", "nmcli", lambda on: ["nmcli", "radio", "wifi", "on" if on else "off"]),
+        toggle("bluetooth", "Bluetooth", "bluetoothctl", lambda on: ["bluetoothctl", "power", "on" if on else "off"]))
+    row(toggle("night", "Night light", "gammastep", lambda on: [
+        "systemd-run", "--user", "--collect", "--unit="+NIGHT,
+        "--setenv=WAYLAND_DISPLAY="+os.environ.get("WAYLAND_DISPLAY", "wayland-0"),
+        "gammastep", "-m", "wayland", "-l", "0:0", "-t", "3700:3700"] if on else
+        ["systemctl", "--user", "stop", NIGHT]),
+        toggle("dnd", "Quiet mode", "swaync-client", lambda on: ["swaync-client", "-dn" if on else "-df"]))
+    box.append(Gtk.Separator())
+    # Keep choices inside the panel so they cannot open across its edge.
+    def choices():
+        line = Gtk.Box(spacing=2, homogeneous=True)
+        line.add_css_class("choices")
+        box.append(line)
+        return line
+
+    def fill(line, labels, select):
+        while line.get_first_child():
+            line.remove(line.get_first_child())
+        buttons = []
+        for i, label in enumerate(labels):
+            button = Gtk.ToggleButton(label=label, hexpand=True)
+            if buttons:
+                button.set_group(buttons[0])
+            def changed(w, index=i):
+                if not syncing and w.get_active():
+                    select(index)
+            button.connect("toggled", changed)
+            buttons.append(button)
+            line.append(button)
+        return buttons
+
+    row(title("Power"), link("Power settings", "mpx-settings", "--power"))
+    profile = choices()
+    profiles = None
+    profile_buttons = []
+    row(title("Windows"), link("Window settings", "mpx-settings", "--canvas"))
+    modes = fill(choices(), MODES, lambda i: appearance.update(mosaic=i == 1, canvas=i == 2, scroll=i == 3))
+    def devices(kind):
+        return ("mpx-devices", kind, connector, "0", "0", x, top, bottom, edge)
+    row(link("Sound", "pavucontrol"), link("Network", *devices("network")),
+        link("Bluetooth", *devices("bluetooth")))
+    row(link("Displays", "mpx-settings", "--displays"), link("Notifications", "swaync-client", "-t"))
+    row(title("Capture"), link("Screen", "mpx-screenshot", "full", *seat),
+        link("Region", "mpx-screenshot", "region", *seat))
+
+    def apply(data):
+        nonlocal syncing, busy, profiles, profile_buttons
+        syncing = True
+        if message.get_label() == "Checking devices…":
+            message.set_label("")
+        message.set_visible(bool(message.get_label()))
+        charge.set_label(data["charge"])
+        charge.set_visible(bool(data["charge"]))
+        for key, (slider, label) in sliders.items():
+            n = data[key]
+            slider.set_sensitive(n is not None)
+            slider.set_tooltip_text(None if n is not None else "No " + ("audio output" if key == "volume" else "backlight"))
+            if key not in pending and not slider.get_state_flags() & Gtk.StateFlags.ACTIVE:
+                slider.set_value(n or 0)
+                label.set_label(f"{n}%" if n is not None else "—")
+        for key, (button, tool, name) in buttons.items():
+            enabled = data[key] in ("yes", "no")
+            button.set_sensitive(enabled)
+            button.set_active(data[key] == "yes")
+            button.set_tooltip_text(name if enabled else f"No device or service available through {tool}")
+        names = data["profiles"]
+        if profiles != names:
+            profiles = names
+            labels = {"power-saver": "Saver", "balanced": "Balanced", "performance": "Performance"}
+            profile_buttons = fill(profile, [labels[n] for n in names] or ["Unavailable"],
+                                   lambda i: actions.submit(execute, ["powerprofilesctl", "set", names[i]]))
+        profile.set_sensitive(data["profile"] in names)
+        if data["profile"] in names:
+            profile_buttons[names.index(data["profile"])].set_active(True)
+        profile.set_tooltip_text(None if names else "Requires a running power-profiles service")
+        prefs = appearance.read()
+        modes[next((i for i, name in enumerate(MODES) if prefs.get(name.lower())), 0)].set_active(True)
+        syncing = busy = False
+        return False
+
+    def poll():
+        try:
+            GLib.idle_add(apply, state())
+        except (ValueError, OSError, KeyError) as error:
+            GLib.idle_add(report, str(error))
+
+    def refresh():
+        nonlocal busy
+        if not busy:
+            busy = True
+            threading.Thread(target=poll, daemon=True).start()
+        return True
+
+    def flush():
+        for cmd in pending.values():
+            actions.submit(execute, cmd)
+        pending.clear()
+        return True
+
+    keys = Gtk.EventControllerKey()
+    keys.connect("key-pressed", lambda controller, key, *_: key == Gdk.KEY_Escape and (loop.quit() or True))
+    window.add_controller(keys)
+    window.connect("close-request", lambda *_: loop.quit())
+    window.present()
+    refresh()
+    GLib.timeout_add(80, flush)
+    GLib.timeout_add(1500, refresh)
+    loop.run()
+    flush()
+    actions.shutdown(wait=False)
+    window.destroy()
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])

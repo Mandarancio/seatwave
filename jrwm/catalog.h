@@ -17,3 +17,4 @@ enum Category app_category(const char *categories);
 struct App *app_new(GAppInfo *info);
 void app_free(void *data);
 int app_rank(const struct App *app, const char *query);
+GArray *app_matches(GPtrArray *apps, enum Category category, const char *query);

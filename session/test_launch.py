@@ -1,5 +1,6 @@
 """Check app activation without connecting to a session bus or opening windows."""
 from pathlib import Path
+import os
 import runpy
 import tempfile
 import unittest
@@ -8,6 +9,19 @@ from unittest.mock import Mock, patch
 from gi.repository import Gio, GLib
 
 launch = runpy.run_path(str(Path(__file__).with_name("mpx-launch")))["launch"]
+
+
+class TestSettingsEntry(unittest.TestCase):
+    def test_settings_is_searchable(self):
+        session = Path(__file__).resolve().parent
+        factory = launch.__globals__["GioUnix"].DesktopAppInfo
+        with patch.dict(os.environ, PATH=str(session) + os.pathsep + os.environ["PATH"]):
+            app = factory.new_from_filename(str(session / "org.mpx.Settings.desktop"))
+        self.assertTrue(app.should_show())
+        self.assertEqual(app.get_executable(), "mpx-settings")
+        self.assertEqual(app.get_display_name(), "MPX Settings")
+        self.assertIn("Settings", app.get_categories().split(";"))
+        self.assertIn("WM Settings", app.get_keywords())
 
 
 class TestLaunch(unittest.TestCase):

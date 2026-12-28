@@ -53,10 +53,16 @@ struct Rect resize_rect(struct Rect, uint32_t edges, int dx, int dy);
 // Space for everything else to point at, and there SHOULD be at least one Space
 // per Output.
 struct Space {
+	uint64_t uid;
 	struct wl_list link;    // WindowManager.spaces
 	struct Output *output;  // May be null
 	struct Window *focused; // May be null
 
+	int strip_offset;
+	int shift_x, shift_y, from_x, from_y;
+	int64_t shift_start;
+	struct Rect packed_bounds;
+	int packed_count;
 	float tiled_splitratio, bottom_split;
 	int tiled_max_depth;
 
@@ -81,7 +87,7 @@ struct Output {
 	struct wl_output *display;
 	char *connector;
 	struct Panel *panels;
-	int panel_count, menu_panel, menu_x;
+	int panel_count, menu_panel, menu_x, menu_y;
 	double canvas_scale, anchor_x, anchor_y, residual_x, residual_y;
 	int64_t canvas_x, canvas_y, zoom_time;
 	struct Rect viewport;
@@ -91,10 +97,11 @@ struct Output {
 	double ui_scale;
 	int64_t cover_until, cover_stamp;
 	struct Surface *cover;
-	struct Seat *zoom_seat;
+	struct Seat *zoom_seat, *pilot;
+	struct Output *follow;
 	int64_t pan_id;
 	int pan_x, pan_y;
-	struct Surface *menu, *unzoom, *tip;
+	struct Surface *menu, *unzoom, *tip, *dismiss;
 	int app_page;
 	int category, selection, columns, page_size;
 	char query[128];
@@ -102,18 +109,27 @@ struct Output {
 	bool menu_open, confirm_exit;
 	struct Window *menu_window;
 
-	int64_t workspace_start;
-	int workspace_direction, workspace_offset;
+	struct Seat *swipe_seat;
+	int swipe_x, swipe_y, swipe_origin_x, swipe_origin_y;
+	int64_t settle_start;
+	uint64_t slide_active, slide_peer;
+	int peer_x, peer_y;
 	struct Space *active;   // Non-null
 };
 
 // A Window is a rectangle under management.
 struct Window {
+	uint64_t uid, revision;
+	struct Rect activity_anchor;
+	bool has_origin, origin_pending;
+	int origin_x, origin_y;
+	int64_t activity_until;
 	struct wl_list link;    // WindowManager.windows
 	struct river_window_v1 *obj;
 	struct river_node_v1 *node;
 
 	char *title, *app_id;
+	char identifier[33];
 	struct Surface *frame[4];
 	bool csd; // Client owns the header and its controls.
 	struct Rect restore;
@@ -137,14 +153,27 @@ struct Window {
 	bool exit_fullscreen;   // window_v1.inform_not_fullscreen
 	bool enter_fake_fullscreen;
 
-	int64_t reveal_start;
+	int64_t reveal_start, minimize_start, move_start;
+	struct Surface *minimize_surface;
+	struct Rect task_button, source, previous, move_from, painted;
 	bool transition_clipped;
 
 	// Information for the render sequence
 	struct Rect layout;
 
 	struct Space *space;    // Non-null
+	unsigned group;
+	struct Rect pair_home, group_start;
+	bool pair_paused, tabbed, tab_hidden;
+	int strip_width, strip_order;
+	bool strip_saved;
 	struct Window *canvas_anchor;
+	struct Rect preferred, manual_layout;
+	enum Snap manual_snap;
+	bool manual_floating, manual_return;
+	int min_width, min_height;
+	bool dialog, detached, packed;
+	struct Space *mosaic_home;
 	int zoom_dx, zoom_dy;
 	struct Space *home;
 	struct Rect home_layout, home_restore;
@@ -152,27 +181,33 @@ struct Window {
 	bool home_floating, home_return;
 };
 
-enum ViewMode { VIEW_NONE, VIEW_OVERVIEW, VIEW_CANVAS };
+enum ViewMode { VIEW_NONE, VIEW_OVERVIEW, VIEW_CANVAS, VIEW_PALETTE };
 
 struct Navigation {
 	enum ViewMode mode;
 	struct Surface *surface;
 	struct Window *drag;
-	bool pressed, moved;
+	bool pressed, moved, enlarged;
+	int64_t transition;
 	int start_x, start_y, origin_x, origin_y;
-	int selection, columns, page_size;
+	int selection, columns, page_size, drag_space;
 	double scale, x, y; // Map centre in layout coordinates
 	char query[128];
 };
 
 // A Seat is a collection of input devices.
 struct Seat {
+	struct _GList *undo, *favorites;
+	struct Edit *edit;
+	char *closed_app;
+	bool receive_windows;
+	struct Output *camera;
 	struct wl_list link;    // WindowManager.seats
 	struct river_seat_v1 *obj;
 	struct river_layer_shell_seat_v1 *ls;
 	struct wl_list xkb_bindings;  // XkbBinding
 
-	bool keyboard;
+	bool keyboard, offline;
 	struct wl_seat *input;
 	char *name;  // Wayland seat name for clipboard selection
 	struct wl_pointer *pointer;
@@ -185,7 +220,8 @@ struct Seat {
 	struct Surface *hover, *preview, *scroll_surface;
 	bool canvas_meta;
 	double pending_zoom;
-	int64_t zoom_reset;
+	int64_t zoom_reset, launch_time;
+	struct Rect launch_source;
 	int x, y;
 	uint32_t last_click;
 	struct Window *last_title;
@@ -201,7 +237,7 @@ struct Seat {
 	bool moved;             // The pointer has moved since last manage
 	struct Window *entered; // This window has been entered
 
-	bool ls_focused;        // Layer shell surface has focus
+	bool ls_focused, reclaim_focus;        // Layer shell surface has focus
 	struct Space *focused;  // Non-null
 	int index;             // Stable seat name suffix, or -1 for default
 	bool cursor_set;        // Cursor theme has been sent to the compositor
@@ -213,7 +249,9 @@ struct Seat {
 	int32_t op_start_x, op_start_y;      // Window layout origin at op start
 	int32_t op_start_w, op_start_h;      // Window size at op start
 	struct Rect op_tile;
+	bool aligned;
 	uint32_t op_edges;         // RIVER_WINDOW_V1_EDGES_* for resize, else 0
+	bool op_title;
 	bool op_pending;           // op_start_pointer request deferred to manage
 	bool op_started;           // op_start_pointer has been sent
 
@@ -267,9 +305,34 @@ extern struct Space *create_space(void);
 void reconcile_workspaces(void);
 
 
+// history.c and activities.c
+uint64_t window_id(struct Window *);
+struct Window *find_window(uint64_t);
+void history_begin(struct Seat *);
+void history_end(struct Seat *);
+void history_clear(struct Seat *);
+void binding_undo(struct Seat *, union Arg);
+void checkpoint_outputs(void);
+void activity_pending(struct Window *);
+void camera_release(struct Seat *);
+bool camera_link(struct Seat *, struct Output *);
+bool handoff(struct Seat *, struct Seat *);
+bool camera_allowed(struct Seat *, struct Output *);
+
 // desktop.c
+struct _cairo;
+void frame_clip(struct _cairo *, int width, int height, int title, int shadow, int edge, int backing);
 int frame_edges(int edge, bool csd, int width, int height, int x, int y);
 const char *frame_cursor(int edges, bool button);
+// preview.c
+double preview_scale(int width, int height, int max_width, int max_height);
+void preview_global(struct wl_registry *, uint32_t, const char *);
+struct _cairo_surface *preview_update(struct _cairo_surface *, void *, int, int, uint32_t);
+struct _cairo_surface *preview_get(const char *, struct wl_shm *);
+void preview_end(void);
+int preview_timeout(int timeout);
+void preview_tick(void);
+
 void desktop_global(struct wl_registry *, uint32_t, const char *, uint32_t);
 bool desktop_ready(void);
 bool desktop_focus_menu(struct Seat *);
@@ -282,7 +345,6 @@ void canvas_pan(struct Space *, int, int);
 void canvas_reveal(struct Window *);
 void canvas_place(struct Window *, struct Window *);
 void canvas_sync(int previous_grid);
-void canvas_focus(struct Seat *, int edge);
 void canvas_reflow(struct Output *);
 void canvas_viewport(struct Output *);
 void canvas_publish(void);
@@ -312,6 +374,7 @@ void desktop_remove_seat(struct Seat *);
 void desktop_remove_output(struct Output *);
 void desktop_remove_window(struct Window *);
 void desktop_render(void);
+void window_menu(struct Window *, struct Seat *, int x, int y);
 void render_frame(struct Window *);
 void toggle_tile(struct Window *);
 void set_snap(struct Window *, enum Snap);
@@ -328,6 +391,7 @@ extern void monocle_layout(struct Space *, struct Rect);
 
 // Called on creation of objects to manage internal pointers
 extern void place_output(struct Output *);
+void placement_origin(struct Window *, struct Seat *);
 extern void place_window(struct Window *);
 extern void float_window(struct Window *);
 extern void place_seat(struct Seat *);
@@ -354,9 +418,14 @@ extern void render_space(struct Space *);
 
 
 // animation.c. Negative timestamps start a transition on its first visible frame.
+bool effect(const char *);
+void shift_view(struct Space *, int, int);
+void step_view(struct Space *);
+void animate_position(struct Window *, int *, int *);
 void animation_configure(bool enabled, int speed);
 int64_t animation_frame(void);
 void schedule_frame(void);
+struct Rect overview_rect(struct Rect card, struct Rect window, struct Rect bounds, double progress);
 double animation_remaining(int64_t elapsed_us);
 double animation_step(int64_t *start);
 int animation_timeout(void);
@@ -373,6 +442,7 @@ struct Gesture {
 };
 double pinch_zoom(struct Gesture *, double scale);
 enum GestureAction gesture_action(struct Gesture);
+void swipe_motion(struct Seat *, struct Gesture, bool end, bool cancel);
 bool apply_gesture(struct Seat *, enum GestureAction);
 void set_desktop_visible(struct Output *, bool);
 int init_gestures(void);
@@ -388,6 +458,7 @@ extern struct Binddef *active_binds;
 // bindings.c
 
 // Binding functions which may be called from Binddefs
+void launch_origin(struct Seat *);
 extern void binding_spawn(struct Seat *, union Arg);
 extern void binding_exit(struct Seat *, union Arg);
 extern void binding_close(struct Seat *, union Arg);
@@ -410,6 +481,10 @@ extern void binding_move_prev(struct Seat *, union Arg);
 // Bindings for relative movement around spaces
 // A "busy" space is one with any windows.  An "idle" space is one which has no
 // windows and is not active on any output.
+uint64_t space_id(struct Space *);
+struct Space *workspace_neighbor(struct Space *, int);
+void reset_slide(struct Output *);
+void step_slide(struct Output *);
 void cycle_workspace(struct Seat *, int direction);
 extern void binding_activate_next_space(struct Seat *, union Arg);
 extern void binding_activate_prev_space(struct Seat *, union Arg);
@@ -424,6 +499,8 @@ extern void binding_move_to_next_idle_space(struct Seat *, union Arg);
 
 // Bindings for statically-numbered spaces
 extern void binding_activate_space(struct Seat *, union Arg);
+bool overview_reorder(int, int);
+bool overview_move(struct Seat *, struct Window *, int);
 extern void binding_move_to_space(struct Seat *, union Arg);
 
 // Functions used to manage bindings
@@ -442,6 +519,34 @@ extern void manage_pointer_bindings(struct Seat *);
 // config.c
 
 extern int static_spaces;
+extern bool mosaic;
+extern bool scroll_mode;
+extern int magnet_distance;
+void pause_pair(struct Window *);
+void toggle_pair(struct Window *);
+void binding_pair(struct Seat *, union Arg);
+void unpair(struct Window *);
+struct Window *tab_neighbor(struct Window *, int);
+struct Window *tab_target(struct Window *, struct Seat *);
+void select_tab(struct Window *);
+void stack_window(struct Window *, struct Window *);
+void binding_tabs(struct Seat *, union Arg);
+void join_group(struct Window *, struct Window *);
+bool same_group(struct Window *, struct Window *);
+void restore_group(struct Window *);
+struct Window *magnet(struct Window *, bool);
+void move_pair(struct Seat *, struct Window *);
+void scroll_insert(struct Window *, struct Window *);
+void scroll_leave(void);
+bool in_strip(struct Window *);
+void scroll_layout(struct Space *, struct Rect);
+void scroll_drop(struct Window *, int);
+void mosaic_leave(void);
+void mosaic_manage(void);
+void place_floating(struct Window *, struct Rect);
+void mosaic_drop(struct Window *, int x, int y);
+void mosaic_closed(struct Window *);
+
 extern void (*default_layout)(struct Space *, struct Rect);
 extern bool default_floating;  // New windows are floating by default (config)
 

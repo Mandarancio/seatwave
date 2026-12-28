@@ -89,6 +89,8 @@ static void screenshot(struct Seat *seat, union Arg arg) {
 // The key codes of the form XKB_KEY_* are declared in xkbcommon.h
 // The binding functions are declared in jrwm.h and defined in bindings.c
 struct Binddef binds[] = {
+	{super, XKB_KEY_p, binding_view, {.i = VIEW_PALETTE}, "palette"},
+	{super|ctrl, XKB_KEY_z, binding_undo, {0}, "undo-layout"},
 	{super, XKB_KEY_w, binding_view, {.i = VIEW_OVERVIEW}, "overview"},
 	{super, XKB_KEY_z, binding_view, {.i = VIEW_CANVAS}, "canvas"},
 	{super|ctrl, XKB_KEY_Left, binding_pan, {.i = RIVER_WINDOW_V1_EDGES_LEFT}, "pan-left"},
@@ -116,6 +118,11 @@ struct Binddef binds[] = {
 	{super|shift, XKB_KEY_f, binding_toggle_fullscreen,      {0}, "fullscreen"},
 	{super|ctrl,  XKB_KEY_m, binding_toggle_monocle,         {0}, "monocle"},
 	{super|shift, XKB_KEY_m, binding_toggle_fake_fullscreen, {0}, "toggle-fake-fullscreen"},
+	{super|ctrl,  XKB_KEY_g, binding_tabs, {0}, "toggle-tab"},
+	{super,       XKB_KEY_Tab, binding_tabs, {.i = 1}, "tab-next"},
+	{super|shift, XKB_KEY_Tab, binding_tabs, {.i = -1}, "tab-previous"},
+	{super|shift, XKB_KEY_g, binding_pair,                  {.i = 1}, "pause-group"},
+	{super,       XKB_KEY_g, binding_pair,                  {0}, "toggle-group"},
 	{super,       XKB_KEY_t, binding_toggle_floating,       {0}, "toggle-tile"},
 	{super,       XKB_KEY_space, binding_toggle_floating,   {0}, "toggle-tile"},
 

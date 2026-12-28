@@ -62,22 +62,79 @@ class Page(Gtk.Box):
         self.append(line(self.status, button))
 
 
-class Canvas(Page):
+class WindowModes(Page):
     def __init__(self):
         super().__init__()
-        enabled = Gtk.Switch(active=self.prefs["canvas"], valign=Gtk.Align.CENTER)
+        index = 1 if self.prefs["mosaic"] else 2 if self.prefs["canvas"] else 3 if self.prefs["scroll"] else 0
+        selector = options(["Standard", "Mosaic (experimental)", "Canvas (experimental)", "Scroll (experimental)"],
+                           index, self.set_mode)
+        self.append(line(text("Window management"), selector))
+        self.append(Gtk.Separator())
+        self.details = Gtk.Stack(vexpand=True)
+        self.details.set_vhomogeneous(False)
+        scroll = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER, vexpand=True)
+        scroll.set_child(self.details)
+        self.append(scroll)
+        standard = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+        standard.append(text("Standard"))
+        note = text("Place and resize floating windows freely. Use Meta + T to tile a window "
+                    "or return it to floating. Set the workspace count in Appearance.")
+        note.set_wrap(True)
+        note.add_css_class("hint")
+        standard.append(note)
+        distance = Gtk.SpinButton.new_with_range(0, 40, 1)
+        distance.set_value(self.prefs["magnet_distance"])
+        distance.connect("value-changed", lambda w: self.change("magnet_distance", w.get_value_as_int()))
+        standard.append(line(text("Magnetic distance in pixels (0 disables)"), distance))
+        standard.append(line(text("Group or ungroup aligned windows"), Gtk.Label(label="Meta + G")))
+        standard.append(line(text("Pause or restore a group"), Gtk.Label(label="Meta + Shift + G")))
+        note = text("Bring two edges together, then use the title bar menu to group the windows. "
+                    "Drag the shared edge to resize both. Ungroup to move one independently.")
+        note.set_wrap(True)
+        note.add_css_class("hint")
+        standard.append(note)
+        self.details.add_named(standard, "standard")
+        strip = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+        self.details.add_named(strip, "scroll")
+        strip.append(text("Scroll"))
+        note = text("Open windows beside the current one. The strip moves just enough to show "
+                    "the focused window. Switch back to Standard to restore your previous layout.")
+        note.set_wrap(True)
+        note.add_css_class("hint")
+        strip.append(note)
+        for label, keys in (("Move focus", "Meta + ← / →"), ("Switch workspaces", "Meta + ↑ / ↓"),
+                            ("Reorder windows", "Drag onto another window"),
+                            ("Change column width", "Drag a side border"),
+                            ("Navigate by touch", "Swipe left, right, up or down")):
+            strip.append(line(text(label), Gtk.Label(label=keys)))
+        mosaic = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+        self.details.add_named(mosaic, "mosaic")
+        mosaic.append(text("Mosaic"))
+        note = text("Windows fit around each other using their preferred sizes. If a new window "
+                    "won’t fit, it opens on the next workspace with room. Mosaic creates "
+                    "workspaces as needed. Maximized and fullscreen apps get their own workspace.")
+        note.set_wrap(True)
+        note.add_css_class("hint")
+        mosaic.append(note)
+        mosaic.append(line(text("Swap two windows"), Gtk.Label(label="Drag one onto the other")))
+        mosaic.append(line(text("Float or rejoin Mosaic"), Gtk.Label(label="Meta + T")))
+        mosaic.append(line(text("See all workspaces"), Gtk.Label(label="Meta + W")))
+        mosaic.append(line(text("Reserve a half or corner"), Gtk.Label(label="Drag to an edge or corner")))
+        mosaic.append(line(text("Maximize or restore"), Gtk.Label(label="Meta + M")))
+        mosaic.append(line(text("Toggle fullscreen"), Gtk.Label(label="Meta + F")))
+        canvas = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+        self.details.add_named(canvas, "canvas")
+        canvas.append(text("Infinite canvas"))
         self.grid = options(["5 px", "10 px"], 0 if self.prefs["canvas_grid"] == 5 else 1,
                             lambda i: self.change("canvas_grid", (5, 10)[i]))
-        self.grid.set_sensitive(enabled.get_active())
-        enabled.connect("notify::active", lambda w, _: self.change("canvas", w.get_active()))
-        self.append(line(text("Infinite canvas  ·  Experimental"), enabled))
-        self.append(line(text("Snap windows to grid"), self.grid))
+        self.grid.set_sensitive(index == 2)
+        canvas.append(line(text("Snap windows to grid"), self.grid))
         note = text("One canvas per display replaces workspaces and tiling. New windows open "
                     "beside the focused window. Turn this off to restore your previous layout.")
         note.set_wrap(True)
         note.add_css_class("hint")
-        self.append(note)
-        self.append(Gtk.Separator())
+        canvas.append(note)
+        canvas.append(Gtk.Separator())
         for keys, description in (
                 ("Meta + arrows", "Focus the nearest window"),
                 ("Meta + scroll  /  two-finger pinch", "Zoom the canvas"),
@@ -89,8 +146,17 @@ class Canvas(Page):
                 ("Drag the background", "Pan the desktop or map"),
                 ("G  /  0", "Arrange in a grid or fit all windows"),
                 ("Enter  /  Esc", "Visit map centre or close")):
-            self.append(line(text(description), Gtk.Label(label=keys)))
+            canvas.append(line(text(description), Gtk.Label(label=keys)))
+        self.details.set_visible_child_name(("standard", "mosaic", "canvas", "scroll")[index])
         self.append(self.status)
+
+    def set_mode(self, index):
+        self.details.set_visible_child_name(("standard", "mosaic", "canvas", "scroll")[index])
+        self.prefs["canvas"] = index == 2
+        self.prefs["mosaic"] = index == 1
+        self.grid.set_sensitive(index == 2)
+        self.prefs["scroll"] = index == 3
+        self.save("canvas", "mosaic", "scroll")
 
     def change(self, key, value):
         self.prefs[key] = value
@@ -135,6 +201,17 @@ class Wallpaper(Page):
         self.spaces = spaces = options(["1 (off)", *map(str, range(2, 10))], self.prefs["workspaces"]-1,
                          lambda i: self.set_workspaces(i+1))
         self.append(line(text("Animation speed"), self.speed, text("Workspaces"), spaces))
+        effects = Gtk.MenuButton(label="Animation effects")
+        popup = Gtk.Popover()
+        rows = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        for key, name in (("windows", "Launch and minimize"), ("layout", "Layout changes"),
+                          ("overview", "Overview"), ("swipe", "Swipe feedback"), ("momentum", "Canvas momentum")):
+            check = Gtk.CheckButton(label=name, active=self.prefs["effects"][key])
+            check.connect("toggled", self.set_effect, key)
+            rows.append(check)
+        popup.set_child(rows)
+        effects.set_popover(popup)
+        self.append(effects)
         self.footer("Apply wallpaper", lambda: self.save("wallpaper", "fit", "accent", "icons"))
         self.refresh()
 
@@ -142,14 +219,20 @@ class Wallpaper(Page):
         prefs = style.read()
         canvas = prefs["canvas"]
         self.syncing_spaces = True
-        self.spaces.set_selected(0 if canvas else prefs["workspaces"]-1)
+        model = self.spaces.get_model()
+        if prefs["mosaic"] and model.get_n_items() == 9:
+            model.append("Automatic")
+        elif not prefs["mosaic"] and model.get_n_items() == 10:
+            model.remove(9)
+        self.spaces.set_selected(9 if prefs["mosaic"] else 0 if canvas else prefs["workspaces"]-1)
         self.syncing_spaces = False
-        self.spaces.set_sensitive(not canvas)
-        self.spaces.set_tooltip_text("Workspaces are suspended while Canvas is enabled." if canvas else
+        self.spaces.set_sensitive(not canvas and not prefs["mosaic"])
+        self.spaces.set_tooltip_text("Mosaic manages workspaces automatically." if prefs["mosaic"] else
+                                     "Workspaces are suspended while Canvas is enabled." if canvas else
                                      "Windows on removed workspaces move to a remaining workspace.")
 
     def set_workspaces(self, count):
-        if self.syncing_spaces:
+        if self.syncing_spaces or count > 9:
             return
         self.prefs["workspaces"] = count
         self.save("workspaces")
@@ -157,6 +240,10 @@ class Wallpaper(Page):
     def set_speed(self, rate):
         self.prefs["animation_speed"] = rate
         self.save("animation_speed")
+
+    def set_effect(self, check, key):
+        self.prefs["effects"][key] = check.get_active()
+        self.save("effects")
 
     def set_motion(self, switch, enabled):
         try:

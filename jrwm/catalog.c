@@ -50,3 +50,17 @@ int app_rank(const struct App *app, const char *query) {
 		return 1;
 	return strstr(app->terms, query) ? 2 : -1;
 }
+
+GArray *app_matches(GPtrArray *apps, enum Category category, const char *query) {
+	GArray *indices = g_array_new(false, false, sizeof(int));
+	g_autofree char *q = g_utf8_casefold(query, -1);
+	g_strstrip(q);
+	for (int rank = 0; rank < (*q ? 3 : 1); rank++) {
+		for (int i = 0; i < apps->len; i++) {
+			struct App *app = apps->pdata[i];
+			if ((!category || category == app->category) && app_rank(app, q) == rank)
+				g_array_append_val(indices, i);
+		}
+	}
+	return indices;
+}
