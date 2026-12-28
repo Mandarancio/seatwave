@@ -2,6 +2,7 @@
 """MPX desktop surfaces and live panel preferences."""
 from pathlib import Path
 import subprocess
+import json
 
 # Layer-shell must interpose Wayland symbols before GTK is loaded.
 import ctypes
@@ -13,7 +14,8 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Gdk", "4.0")
 from gi.repository import Gtk4LayerShell as Layer, Gtk, Gdk, Gio, GLib, Pango
 import appearance as style
-from wallpaper import background, lock_background
+from wallpaper import background, lock_background, CanvasBackground
+from canvas import Zoom
 from panel_status import Panels
 from notifications import Notifications
 
@@ -60,6 +62,16 @@ class Desktop:
         self.buttons = []
         self.pending = None
         self.panels = Panels()
+        self.zoom = Zoom()
+        self.zoom_timer = None
+        self.zoom_target = {}
+        self.backgrounds = {}
+        self.view_path = self.panels.path.parent / "canvas" / "view.json"
+        self.view_path.parent.mkdir(parents=True, exist_ok=True)
+        self.view_monitor = Gio.File.new_for_path(str(self.view_path.parent)).monitor_directory(
+            Gio.FileMonitorFlags.NONE)
+        self.view_monitor.connect("changed", self.view_changed)
+        self.view_pending = False
         self.notifications = Notifications(self.panels.path.parent)
         self.monitors = Gdk.Display.get_default().get_monitors()
         self.monitors.connect("items-changed", self.queue)
@@ -83,6 +95,52 @@ class Desktop:
         Gtk.StyleContext.add_provider_for_display(Gdk.Display.get_default(), css, 600)
         self.reload()
 
+    def view_changed(self, watcher, file, other, event):
+        if not self.view_pending:
+            self.view_pending = True
+            GLib.timeout_add(12, self.refresh_canvas)
+
+    def refresh_canvas(self):
+        self.view_pending = False
+        try:
+            views = json.loads(self.view_path.read_text()) if self.backgrounds else {}
+        except (OSError, ValueError):
+            return False
+        for name, area in self.backgrounds.items():
+            view = views.get(name)
+            if view:
+                area.move(view["x"], view["y"])
+        # A scale change reconfigures the output and all of its clients.
+        # Apply the final value of a scroll burst, never each intermediate frame.
+        target = {name: {"scale": v["scale"]} for name, v in views.items() if v["scale"] != 1}
+        if target != self.zoom_target:
+            self.zoom_target = target
+            if self.zoom_timer:
+                GLib.source_remove(self.zoom_timer)
+            self.zoom_timer = GLib.timeout_add(85 if target else 1, self.prepare_zoom)
+        return False
+
+    def prepare_zoom(self):
+        # The atomic rename wakes JrWM's panel watcher. Let the cover reach
+        # River before a smaller layer-shell allocation can expose black edges.
+        for name, area in self.backgrounds.items():
+            target = self.zoom_target.get(name, {}).get("scale", 1)
+            if self.zoom.requested.get(name, 1) != target and area.get_width() and area.get_height():
+                try:
+                    area.save_frame(self.panels.path.parent / (Path(name).name + ".rgb"))
+                except (OSError, ValueError, RuntimeError) as error:
+                    print(f"Canvas wallpaper unavailable: {error}", flush=True)
+        self.zoom_timer = GLib.timeout_add(40, self.apply_zoom)
+        return False
+
+    def apply_zoom(self):
+        self.zoom_timer = None
+        try:
+            self.zoom.update(self.zoom_target)
+        except (OSError, ValueError, subprocess.SubprocessError) as error:
+            print(f"Canvas zoom unavailable: {error}", flush=True)
+        return False
+
     def config_changed(self, watcher, file, other, event):
         if any(f and f.get_path() == str(style.PREFS) for f in (file, other)):
             self.queue()
@@ -90,6 +148,31 @@ class Desktop:
     def queue(self, *_):
         if not self.pending:
             self.pending = GLib.timeout_add(180, self.reload)
+
+    def background_drag(self, overlay, connector):
+        drag = Gtk.GestureDrag(button=1)
+        drag.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
+        token = None
+
+        def begin(gesture, x, y):
+            nonlocal token
+            token = None
+            target = overlay.pick(x, y, Gtk.PickFlags.DEFAULT)
+            if target and (isinstance(target, Gtk.Button) or target.get_ancestor(Gtk.Button)):
+                gesture.set_state(Gtk.EventSequenceState.DENIED)
+                return
+            token = GLib.get_monotonic_time()
+
+        def move(gesture, x, y):
+            if token is None:
+                return
+            self.panels.canvas_drags[connector] = dict(id=token, x=round(x), y=round(y))
+            self.panels.publish()
+
+        drag.connect("drag-begin", begin)
+        drag.connect("drag-update", move)
+        drag.connect("drag-end", move)
+        overlay.add_controller(drag)
 
     def reload(self):
         # A GTK click completes on release. Keep its widget alive until then.
@@ -112,6 +195,7 @@ class Desktop:
             except (OSError, GLib.Error, ValueError, RuntimeError) as error:
                 print(f"Lock wallpaper unavailable: {error}")
         old, self.windows = self.windows, []
+        self.backgrounds.clear()
         for monitor in self.monitors:
             window = Gtk.ApplicationWindow(application=self.app)
             Layer.init_for_window(window)
@@ -122,7 +206,14 @@ class Desktop:
             Layer.set_exclusive_zone(window, -1)
             for edge in (Layer.Edge.TOP, Layer.Edge.BOTTOM, Layer.Edge.LEFT, Layer.Edge.RIGHT):
                 Layer.set_anchor(window, edge, True)
-            overlay = Gtk.Overlay(child=background(prefs))
+            overlay = Gtk.Overlay()
+            if prefs["canvas"]:
+                area = CanvasBackground(prefs)
+                self.backgrounds[monitor.get_connector()] = area
+                overlay.set_child(area)
+                self.background_drag(overlay, monitor.get_connector())
+            else:
+                overlay.set_child(background(prefs))
             context = Gtk.GestureClick(button=3)
             context.connect("pressed", lambda *_: launch("mpx-settings", "--desktop"))
             overlay.add_controller(context)
@@ -139,6 +230,7 @@ class Desktop:
             window.set_child(overlay)
             window.present()
             self.windows.append(window)
+        self.refresh_canvas()
         for window in old:
             window.destroy()
         return False

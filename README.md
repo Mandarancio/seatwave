@@ -78,7 +78,7 @@ sudo dnf install git gcc make pkgconf-pkg-config rust cargo wayland-devel \
    ```sh
    river -version
    cargo --version
-   pkg-config --modversion wayland-client xkbcommon json-c gtk+-3.0 pangocairo gio-unix-2.0 libinput libudev libsystemd
+   pkg-config --modversion wayland-client wayland-cursor xkbcommon json-c gtk+-3.0 pangocairo gio-unix-2.0 libinput libudev libsystemd
    ```
 
 2. Run the tests and install as your regular user. The first Cargo build
@@ -196,7 +196,7 @@ or use the arrow keys and **Enter**. **Backspace** removes a character and
 **Esc** closes the launcher. The badge in the search bar identifies the seat
 whose keyboard controls it. Click the field with another pointer to take over.
 
-![The Apps menu with Internet selected and seat 1 ready to search](screenshots/launcher.png)
+![The Apps menu with All apps selected and Power next to Lock](screenshots/launcher.png)
 
 ## Personalize the desktop
 
@@ -326,7 +326,8 @@ The seat configurator reapplies them at login and when a touchpad connects.
   or canvas map, or do nothing. The canvas map requires **Settings → Canvas**
   to be enabled.
   Choose three or four fingers for each gesture group, or turn it off.
-  Two-finger scrolling and zoom remain available to apps.
+  Two-finger pinch also controls zoom when the experimental canvas is enabled.
+  Applications that handle pinch themselves may respond at the same time.
 
 Global gestures require read access to the touchpad device and use libinput
 on the seat assigned in **Settings → Seats**. JrWM opens only devices marked
@@ -384,9 +385,47 @@ The session restores confirmed layouts from `~/.config/river/outputs.json`
 `[x, y]` entries are supported. New connectors go to the right of known ones.
 To reset a bad profile, rename that file before starting River.
 
+## Power management
+
+Open **Settings → Power**, choose **Power** in the Apps menu or click the
+panel battery. The **Active** label follows the hardware. Use the selector
+to edit any setup in advance, then click **Apply power settings** to save
+all three in `~/.config/river/power.json`.
+
+| Automatic selection | Settings |
+| --- | --- |
+| Laptop | Separate plugged-in and battery settings for idle lock, sleep, lid close, brightness and power profile. |
+| Laptop with external display | Independent plugged-in and battery settings while at least one external display is connected. |
+| [Desktop PC](screenshots/power-desktop.png) | One set of lock, sleep, brightness and power profile settings, without lid or battery controls. |
+
+![Power settings showing plugged-in and battery choices](screenshots/power.png)
+
+Use **Sleep now** to suspend, hibernate or suspend then hibernate after
+confirmation. Availability depends on systemd-logind and system sleep
+configuration. The default locks after ten idle minutes, leaves automatic
+sleep off and lets the system handle lid closure.
+
+On laptops, choose a lid-close action for each power source. **External
+screen only** turns off the built-in panel if another display is active.
+Otherwise it locks the session. Opening the lid or unplugging the last
+external screen restores the panel. Each laptop setup also has a lid-open
+action to lock, restore the saved display layout, reapply energy settings
+or do nothing. These actions run when the system is awake or resumes.
+Firmware controls whether opening the lid wakes the computer.
+
+![Battery charge limit, power profiles and brightness](screenshots/power-battery.png)
+
+**Battery and profiles** offers a charge limit per supported battery and
+laptop setup. **Unchanged** keeps the current hardware value, including
+a limit set in another setup. Choose **100%** to allow a full charge.
+The driver must expose a writable `charge_control_end_threshold`. The
+session reapplies selected limits at login, on resume and when the setup
+changes. Power profiles use `powerprofilesctl` and backlight brightness
+uses `brightnessctl`. Both tools are optional.
+
 ## Lock screen
 
-Click the padlock or leave the session idle for ten minutes. GTKlock shows
+Click the padlock or wait for the idle timeout set in **Power**. GTKlock shows
 the signed-in username above a masked password field on a dimmed copy of
 your wallpaper. Enter your password and press **Enter** or click **Unlock**
 to return to the shared session.
@@ -428,12 +467,14 @@ Meta is the Super or Windows key. Shortcuts act on the window focused by your se
 | Meta+A | Open or close the Apps launcher. |
 | Meta+W | Search all open windows across workspaces and displays. |
 | Meta+Z | Open the experimental canvas map or visit its centre. |
+| Meta+Scroll / Meta+Plus / Meta+Minus | Zoom the canvas around the pointer. |
+| Meta+0 | Restore the display’s original scale. |
 | Meta+Ctrl+Arrow | Pan the canvas by half a screen. |
 | Alt+Tab / Alt+Shift+Tab | Cycle forward or backward through windows. |
 | Meta+Ctrl+D / Meta+Shift+D | Show or hide the desktop. |
 | Meta+1…9 / Meta+Shift+1…9 | Select a configured workspace or send the focused window there. |
 | Meta+T | Toggle between tiled and floating. |
-| Meta+Arrow | Focus the neighboring tile in that direction. |
+| Meta+Arrow | Focus the neighboring tile or canvas window in that direction. |
 | Meta+Shift+Left / Right | Tile on the left or right. |
 | Meta+Shift+Down | Tile across the bottom. |
 | Meta+M or Meta+Shift+Up | Maximize or restore. |
@@ -490,38 +531,70 @@ or application ID to filter. Use the arrow keys to select a result and
 ## Experimental canvas
 
 Enable **Settings → Canvas → Infinite canvas** and choose a **5 px** or
-**10 px** grid. The feature starts off. For a single canvas per display,
-set **Settings → Appearance → Workspaces** to **1 (off)**. Otherwise each
-workspace has its own canvas.
+**10 px** grid. The feature starts off. Enabling it temporarily replaces
+workspaces and tiling with **one canvas per display**. The workspace
+switcher, workspace shortcuts, tiling commands and edge snapping turn off.
+Your saved workspace count stays intact.
 
 ![Experimental canvas settings and controls](screenshots/canvas-settings.png)
 
-Floating windows can move beyond the display edges. Drag their title bars
-as usual or use **Meta+Ctrl+Arrow** to pan. Tiled and maximized windows stay
-in place. To move a tiled window onto the canvas, press **Meta+T**.
+New windows open beside the focused window with a gap between their frames.
+If those edges are occupied, the desktop finds a nearby empty spot. Drag a
+title bar to reposition a window. Hold the pointer near an edge or corner
+to scroll the viewport while dragging. Moving closer to the edge speeds
+up scrolling. This also works when dragging a window on the map. On
+release the window snaps to an open grid position.
+
+Use **Meta+Arrow** to focus the nearest window in that direction. The
+viewport pans just enough to reveal the window and its title bar. Drag an
+empty part of the wallpaper to pan directly, or use **Meta+Ctrl+Arrow** to
+move half a screen at a time. Panning affects only that display. The light
+dots track the canvas while the wallpaper moves more slowly behind them.
+Desktop shortcuts stay in place.
+
+Hold **Meta** and scroll up to zoom in or down to zoom out. On a touchpad,
+spread two fingers to zoom in or pinch them together to zoom out. Zoom
+follows the pointer from 50% to 200% of the original display scale.
+**Meta+Plus** (or **Meta+=**) and **Meta+Minus** zoom one step at a time.
+**Meta+0** resets the display under the pointer to its original scale,
+including a fractional scale. Custom shortcuts take priority. While holding
+Meta, the percentage next to the pointer previews the zoom level. Rapid
+scrolls and pinch updates are grouped into one scale change when input pauses.
+
+Live zoom uses `wlr-randr` to change River’s output scale temporarily.
+Application text, graphics and desktop icons scale together. The panels,
+Apps menu and tooltips keep their original visual size. Applications may redraw
+at the new pixel density. Neighboring displays keep their own scales and
+can shift in logical coordinates to accommodate the new viewport. Turning
+Canvas off restores the original scale. Reset zoom before saving a new
+display layout in Settings.
+
+![Settings and a terminal zoomed out over the dotted canvas](screenshots/canvas-zoom.png)
 
 Press **Meta+Z** to see a map of floating windows. The blue outline marks
 the current display area. The map scales window footprints, icons and
-titles. Applications remain at native size when you work in them.
+titles. Zooming the map leaves the live window sizes unchanged.
 
 ![Canvas map showing four windows with the current viewport outlined](screenshots/canvas.png)
 
 | Map control | Action |
 | --- | --- |
-| Scroll or + / − | Zoom at the pointer or the centre of the map. |
+| Scroll, pinch or + / − | Zoom at the pointer or the centre of the map. |
 | Drag a window | Move it on the grid. |
-| Drag the background or use arrows | Pan the map. Middle-drag also works over a window. |
+| Drag the background | Pan the desktop immediately. Middle-drag also works over a window. |
+| Arrow keys | Explore the map before visiting its centre. |
 | G | Spread floating windows into a grid without resizing them. |
 | 0 | Fit the display area and all floating windows on the map. |
 | Click a window | Focus and reveal it. |
 | Click empty space | Centre the desktop there. |
 | Enter or Meta+Z | Visit the centre of the map. |
-| Esc or right-click | Close without travelling. Window moves and grid arrangements are kept. |
+| Esc or right-click | Close the map. Drags and grid arrangements are kept. |
 
 Use **Meta+W** to find a window even if it is completely off-screen.
-Turning off the experiment brings floating windows back within their
-display bounds. The canvas setting and grid size persist across logins.
-Window positions last for the current session.
+Turning the canvas off restores the previous workspace assignments and
+tiling for windows that were already open. Windows opened on the canvas
+stay on the active desktop. The canvas setting and grid size persist
+across logins. Window positions last for the current session.
 
 ## Screenshots
 
@@ -557,7 +630,11 @@ each seat’s previous window when it is still available.
 | Click Apps | Browse installed programs with the wheel or arrows. Click a number to change desktops. |
 | Click the monitor icon in Show desktop | Hide visible windows or bring them back. |
 | Click a tray icon | Left-click activates the app or opens its menu for menu-only icons. Right-click opens the app menu. |
-| Click Home, Settings, network, audio or Lock | Open the corresponding tool. Right-click audio to mute. |
+| Click Home, Settings, network, audio or Lock | Open the corresponding tool. Right-click audio to open the full mixer. |
+
+On JrWM window frames, the cursor shows the resize direction at each edge
+and corner. A pointing hand marks the minimize, maximize and close buttons.
+Applications that draw their own title bars control the cursor there.
 
 The desktop visible on an output is shared.
 Two seats can drag different windows at once. The first drag owns that window

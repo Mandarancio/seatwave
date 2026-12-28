@@ -12,7 +12,7 @@ CFLAGS	?= -g -O2 -Wall
 CFLAGS	+= -I. -I$(PROTODIR)
 #CFLAGS	+= -std=c99 -pedantic -D_POSIX_C_SOURCE=200112L
 LDFLAGS	?= -flto
-LDFLAGS	+= -lwayland-client -lxkbcommon
+LDFLAGS	+= -lwayland-client -lwayland-cursor -lxkbcommon -lm
 
 CONFIG = config-mpx.c
 CFILES	= jrwm.c layout.c canvas.c animation.c geometry.c panels.c catalog.c desktop.c bindings.c gestures.c keyconfig.c $(CONFIG) $(PROTOC)
@@ -23,7 +23,7 @@ PROTODIR = ./protocol
 
 # Generated file variables.
 
-PROTOS	= $(PROTODIR)/river-layer-shell-v1.xml $(PROTODIR)/river-window-management-v1.xml $(PROTODIR)/river-xkb-bindings-v1.xml
+PROTOS	= $(PROTODIR)/river-layer-shell-v1.xml $(PROTODIR)/river-window-management-v1.xml $(PROTODIR)/river-xkb-bindings-v1.xml $(PROTODIR)/viewporter.xml
 PROTOC	= $(PROTOS:.xml=.c)
 PROTOH	= $(PROTOS:.xml=.h)
 
@@ -35,7 +35,7 @@ jrwm	: $(OFILES)
 $(OFILES)	: $(HFILES)
 
 test_wm.o: jrwm.c $(HFILES)
-	$(CC) $(CFLAGS) -Dmain=jrwm_main -c jrwm.c -o $@
+	$(CC) $(CFLAGS) $(shell pkg-config --cflags glib-2.0) -Dmain=jrwm_main -c jrwm.c -o $@
 
 test_seats: test_seats.o test_wm.o $(filter-out jrwm.o,$(OFILES))
 	$(CC) -o $@ $^ $(LDFLAGS) $(shell pkg-config --libs pangocairo gio-unix-2.0 gtk+-3.0 json-c libinput libudev libsystemd)

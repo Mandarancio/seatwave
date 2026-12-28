@@ -3,6 +3,7 @@ import unittest
 from unittest.mock import patch
 
 import displays
+import canvas
 
 
 class TestDisplays(unittest.TestCase):
@@ -10,6 +11,69 @@ class TestDisplays(unittest.TestCase):
         self.heads = {name: dict(enabled=True, x=0, y=0, mode="1920x1080",
                                  modes=["1920x1080"], transform="normal", scale=1)
                       for name in ("DP-1", "DP-2", "HDMI-A-1")}
+
+    def test_canvas_multi_monitor_zoom(self):
+        displays.arrange(self.heads, 2)
+        result = canvas.layout(self.heads, {"DP-1": 0.5})
+        self.assertEqual(result["DP-2"]["x"], 3840)
+        self.assertEqual(result["HDMI-A-1"]["y"], 2160)
+        self.assertEqual(self.heads["DP-1"]["scale"], 1)
+        self.assertEqual(result["DP-2"]["scale"], 1)
+        self.assertEqual(canvas.layout(self.heads, {}), self.heads)
+
+    @patch("displays.run")
+    @patch("displays.read")
+    def test_zoom_relative_to_existing_scale(self, read, run):
+        base = {"DP-1": dict(self.heads["DP-1"], scale=1.5)}
+        read.side_effect = [base, canvas.layout(base, {"DP-1": 0.5})]
+        zoom = canvas.Zoom()
+        zoom.update({"DP-1": {"scale": 0.5}})
+        run.assert_called_once_with("--output", "DP-1", "--scale", "0.75", "--pos", "0,0")
+        zoom.update({"DP-1": {"scale": 0.5, "x": 100}})
+        self.assertEqual(run.call_count, 1)
+        zoom.update({})
+        run.assert_called_with("--output", "DP-1", "--scale", "1.5", "--pos", "0,0")
+        self.assertIsNone(zoom.base)
+
+    @patch("displays.run")
+    @patch("displays.read")
+    def test_zoom_reset_after_unplug(self, read, run):
+        displays.arrange(self.heads, 3)
+        zoom = canvas.Zoom()
+        read.return_value = self.heads
+        zoom.update({"DP-1": {"scale": 0.5}})
+        read.return_value = {"DP-1": dict(self.heads["DP-1"], scale=0.5)}
+        zoom.update({})
+        run.assert_called_with("--output", "DP-1", "--scale", "1", "--pos", "0,0")
+
+    @patch("displays.run")
+    @patch("displays.read")
+    def test_zoom_reset_after_connect(self, read, run):
+        zoom = canvas.Zoom()
+        read.return_value = {"DP-1": self.heads["DP-1"]}
+        zoom.update({"DP-1": {"scale": 0.5}})
+        read.return_value = {"DP-1": dict(self.heads["DP-1"], scale=0.5),
+                             "DP-2": dict(self.heads["DP-2"], x=3840)}
+        zoom.update({})
+        run.assert_called_with("--output", "DP-1", "--scale", "1.0", "--pos", "0,0",
+                               "--output", "DP-2", "--scale", "1", "--pos", "1920,0")
+
+    @patch("displays.run")
+    @patch("displays.read")
+    def test_intermediate_scale_never_becomes_reset_scale(self, read, run):
+        base = dict(self.heads["DP-1"], scale=1.5)
+        read.side_effect = [{"DP-1": dict(base, scale=n)} for n in (1.5, 1.625, 0.8125)]
+        zoom = canvas.Zoom()
+        zoom.update({"DP-1": {"scale": 1.25}})
+        zoom.update({"DP-1": {"scale": 0.5}})
+        run.assert_called_with("--output", "DP-1", "--scale", "0.75", "--pos", "0,0")
+        zoom.update({"DP-1": {"scale": 1}})
+        run.assert_called_with("--output", "DP-1", "--scale", "1.5", "--pos", "0,0")
+
+    def test_zoom_three_in_a_row(self):
+        displays.arrange(self.heads, 3)
+        result = canvas.layout(self.heads, {"DP-2": 2})
+        self.assertEqual(result["HDMI-A-1"]["x"], 2880)
 
     def test_logical_grid(self):
         first = self.heads["DP-1"]

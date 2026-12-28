@@ -20,6 +20,7 @@
 // Copyright 2026 Isaac Freund, 2026 Jack Conger.  All rights reserved.
 
 #include <string.h>
+#include <glib.h>
 #include <signal.h>
 #include <stdlib.h>
 #include <stdio.h>
@@ -148,6 +149,10 @@ const struct river_layer_shell_output_v1_listener ls_output_listener = {
 static void window_handle_closed(void *data, struct river_window_v1 *obj) {
 	struct Window *window = data;
 
+	struct Window *other;
+	wl_list_for_each(other, &wm.windows, link)
+		if (other->canvas_anchor == window)
+			other->canvas_anchor = NULL;
 	desktop_remove_window(window);
 	replace_window(window);
 	river_node_v1_destroy(window->node);
@@ -202,23 +207,44 @@ static void window_handle_dimensions(void *data, struct river_window_v1 *obj, in
 	struct Window *window = data;
 	if (window->fullscreen)
 		return;
-	if (width < window->layout.width)
+	struct Output *o = active_on_output(window->space);
+	bool scaling = o && canvas_window(window) && o->zoom_time &&
+	               g_get_monotonic_time()-o->zoom_time < 1000000;
+	if (!scaling && width < window->layout.width)
 		window->layout.x += (window->layout.width - width)/2;
-	if (height < window->layout.height)
+	if (!scaling && height < window->layout.height)
 		window->layout.y += (window->layout.height - height)/2;
+	bool resized = width != window->layout.width || height != window->layout.height;
 	window->layout.width = width;
 	window->layout.height = height;
-	// A newly-created floating window has no valid layout until its first
-	// dimensions event; place it now so it appears centred on its output.
+	// The first dimensions event gives us the footprint needed for placement.
 	if (window->float_requested && window->snap == FREE && !window->fullscreen) {
 		float_window(window);
 		window->float_requested = false;
+		if (canvas_grid) {
+			canvas_place(window, window->canvas_anchor);
+			window->canvas_anchor = NULL;
+			struct Seat *seat;
+			wl_list_for_each(seat, &wm.seats, link)
+				if (seat_window(seat) == window) {
+					canvas_reveal(window);
+					seat->warp = true;
+				}
+			river_window_manager_v1_manage_dirty(window_manager_v1);
+		}
+	} else if (resized && scaling) {
+		o->zoom_reflow = true;
+	} else if (resized && canvas_window(window)) {
+		window->zoom_dx = window->zoom_dy = 0;
+		canvas_place(window, NULL);
 	}
 }
 
 static void window_handle_maximize_requested(void *data, struct river_window_v1 *obj) {
 	struct Window *window = data;
-	set_snap(window, MAXIMIZE);
+	// A client starting maximized would bypass canvas placement.
+	if (!canvas_grid || window->layout.width > 0)
+		set_snap(window, MAXIMIZE);
 }
 
 static void window_handle_unmaximize_requested(void *data, struct river_window_v1 *obj) {
@@ -301,6 +327,10 @@ const struct river_window_v1_listener river_window_listener = {
 static void seat_handle_removed(void *data, struct river_seat_v1 *obj) {
 	struct Seat *seat = data;
 
+	struct Output *o;
+	wl_list_for_each(o, &wm.outputs, link)
+		if (o->zoom_seat == seat)
+			o->zoom_seat = NULL;
 	desktop_remove_seat(seat);
 	remove_xkb_bindings(seat);
 	destroy_pointer_bindings(seat);
@@ -408,6 +438,21 @@ static void pointer_binding_handle_pressed(void *data, struct river_pointer_bind
 	// The window under the pointer is the target. seat->entered is tracked on
 	// pointer_enter (focus_follows_pointer); fall back to the focused window.
 	struct Window *window = seat->entered;
+	// The Meta wheel target may be covering the client under the pointer.
+	if (seat->scroll_surface) {
+		struct Output *o = pointer_output(seat);
+		struct Window *w;
+		wl_list_for_each(w, &wm.windows, link) {
+			struct Rect r = w->layout;
+			if (o && w->space == o->active && !w->minimized &&
+			    seat->pointer_x >= r.x-FRAME && seat->pointer_x < r.x+r.width+FRAME &&
+			    seat->pointer_y >= r.y-FRAME-(w->csd ? 0 : TITLE) && seat->pointer_y < r.y+r.height+FRAME) {
+				window = w;
+				if (w == seat_window(seat))
+					break;
+			}
+		}
+	}
 	if (window == NULL)
 		window = seat_window(seat);
 	if (window == NULL)
@@ -527,10 +572,8 @@ static void wm_handle_window(void *data, struct river_window_manager_v1 *obj, st
 	place_window(window);
 	river_window_v1_add_listener(window->obj, &river_window_listener, window);
 
-	// New windows are floating (stacking) by default. The initial size is
-	// unknown until the dimensions event arrives; float_window() then
-	// centres the window on its output.
-	if (default_floating) {
+	// Canvas placement also waits for the initial client dimensions.
+	if (canvas_grid || default_floating) {
 		window->floating = true;
 		window->float_requested = true;
 	}
@@ -579,7 +622,9 @@ void reconcile_workspaces(void) {
 
 static void wm_handle_manage_start(void *data, struct river_window_manager_v1 *obj) {
 	static int previous_count, previous_grid;
-	reconcile_workspaces();
+	canvas_sync(previous_grid);
+	if (!canvas_grid)
+		reconcile_workspaces();
 	if (previous_count != static_spaces || previous_grid != canvas_grid) {
 		struct Seat *seat;
 		wl_list_for_each(seat, &wm.seats, link) {
@@ -591,11 +636,18 @@ static void wm_handle_manage_start(void *data, struct river_window_manager_v1 *o
 	}
 	struct Output *output;
 	wl_list_for_each(output, &wm.outputs, link)
+		canvas_viewport(output);
+	wl_list_for_each(output, &wm.outputs, link)
 		panel_layout(output);
 
 	struct Seat *op;
 	wl_list_for_each(op, &wm.seats, link)
 		manage_pointer_op(op);
+	wl_list_for_each(op, &wm.seats, link) {
+		if (op->pending_zoom)
+			canvas_zoom_live(op, op->pending_zoom);
+		op->pending_zoom = 0;
+	}
 
 	struct Window *window;
 	wl_list_for_each(window, &wm.windows, link)
@@ -615,7 +667,15 @@ static void wm_handle_manage_start(void *data, struct river_window_manager_v1 *o
 }
 
 static void wm_handle_render_start(void *data, struct river_window_manager_v1 *window_manager_v1) {
-	animation_frame();
+	int64_t now = animation_frame();
+	struct Output *changed;
+	wl_list_for_each(changed, &wm.outputs, link)
+		if (changed->zoom_reflow)
+			canvas_reflow(changed);
+	struct Seat *seat;
+	wl_list_for_each(seat, &wm.seats, link)
+		if (canvas_edge_pan(seat, now))
+			schedule_frame();
 	struct Output *o;
 	wl_list_for_each(o, &wm.outputs, link)
 		o->workspace_offset = o->workspace_direction * (int)(48 * animation_step(&o->workspace_start));
@@ -627,6 +687,7 @@ static void wm_handle_render_start(void *data, struct river_window_manager_v1 *w
 	wl_list_for_each(space, &wm.spaces, link)
 		render_space(space);
 
+	canvas_publish();
 	desktop_render();
 	river_window_manager_v1_render_finish(window_manager_v1);
 }

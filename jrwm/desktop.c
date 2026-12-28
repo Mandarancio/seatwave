@@ -2,16 +2,22 @@
 #define _GNU_SOURCE
 #include <gio/gdesktopappinfo.h>
 #include <gtk/gtk.h>
+#include <math.h>
 #include <json-c/json.h>
 #include <pango/pangocairo.h>
 #include <sys/mman.h>
+#include <sys/stat.h>
+#include <fcntl.h>
 #include <unistd.h>
 #include "jrwm.h"
+#include "viewporter.h"
+#include <wayland-cursor.h>
 #include "catalog.h"
 #include <xkbcommon/xkbcommon.h>
 
 static struct wl_compositor *compositor;
 static struct wl_shm *shm;
+static struct wp_viewporter *viewporter;
 static struct wl_registry *globals;
 static GPtrArray *apps;
 
@@ -33,6 +39,7 @@ enum Action {
 	CATEGORY,
 	LAUNCH,
 	LOCK,
+	POWER,
 	LOGOUT,
 	CANCEL,
 	SNAP,
@@ -50,12 +57,14 @@ struct Button {
 
 struct Surface {
 	struct wl_surface *wl;
+	struct wp_viewport *viewport;
+	int dest_width, dest_height;
 	struct river_decoration_v1 *decoration;
 	struct river_shell_surface_v1 *shell;
 	struct river_node_v1 *node;
 	struct Output *output;
 	struct Window *window;
-	int width, height, count, edge;
+	int width, height, count, edge, zoom_percent;
 	uint32_t seats;
 	char *caption;
 	bool maximized, csd;
@@ -83,6 +92,8 @@ static void drop(struct Surface **slot) {
 		river_shell_surface_v1_destroy(s->shell);
 	if (s->decoration)
 		river_decoration_v1_destroy(s->decoration);
+	if (s->viewport)
+		wp_viewport_destroy(s->viewport);
 	wl_surface_destroy(s->wl);
 	g_clear_pointer(&s->cards, g_array_unref);
 	free(s->caption);
@@ -148,6 +159,10 @@ void desktop_remove_output(struct Output *o) {
 			seat->view.mode = VIEW_NONE;
 			drop(&seat->view.surface);
 		}
+	wl_list_for_each(seat, &wm.seats, link)
+		if (seat->scroll_surface && seat->scroll_surface->output == o)
+			drop(&seat->scroll_surface);
+	drop(&o->cover);
 	drop(&o->unzoom);
 	drop(&o->tip);
 	desktop_resize_panels(o, 0);
@@ -156,6 +171,8 @@ void desktop_remove_output(struct Output *o) {
 
 void desktop_global(struct wl_registry *registry, uint32_t id, const char *name, uint32_t version) {
 	globals = registry;
+	if (!strcmp(name, "wp_viewporter"))
+		viewporter = wl_registry_bind(registry, id, &wp_viewporter_interface, 1);
 	if (!strcmp(name, "wl_compositor"))
 		compositor = wl_registry_bind(registry, id, &wl_compositor_interface, 1);
 	if (!strcmp(name, "wl_shm"))
@@ -186,6 +203,26 @@ static struct Surface *surface(struct Surface **slot, struct Window *w, struct O
 	}
 	*slot = s;
 	return s;
+}
+
+// Shell controls are drawn in the original UI pixels. Map their buffers
+// to the corresponding logical rectangle, including fractional output zoom.
+static void destination(struct Surface *s, int width, int height) {
+	if (!viewporter)
+		return;
+	if (!s->viewport)
+		s->viewport = wp_viewporter_get_viewport(viewporter, s->wl);
+	s->dest_width = MAX(1, width);
+	s->dest_height = MAX(1, height);
+	wp_viewport_set_destination(s->viewport, s->dest_width, s->dest_height);
+}
+
+static int logical(struct Output *o, int size) {
+	return round(size/(o->ui_scale ?: 1.));
+}
+
+static int pixels(struct Output *o, int size) {
+	return round(size*(o->ui_scale ?: 1.));
 }
 
 static void release(void *data, struct wl_buffer *buffer) { wl_buffer_destroy(buffer); }
@@ -253,7 +290,7 @@ static void commit(struct Surface *s, cairo_t *cr) {
 	else
 		river_decoration_v1_sync_next_commit(s->decoration);
 	wl_surface_attach(s->wl, buffer, 0, 0);
-	wl_surface_damage(s->wl, 0, 0, s->width, s->height);
+	wl_surface_damage(s->wl, 0, 0, INT32_MAX, INT32_MAX);
 	wl_surface_commit(s->wl);
 }
 
@@ -662,9 +699,11 @@ static void render_launcher(struct Output *o, struct Surface *s, struct Rect b) 
 	if (o->selection < first || o->selection >= MIN(total, first+o->page_size))
 		o->selection = first;
 
-	river_node_v1_set_position(s->node, b.x + CLAMP(o->menu_x-width/2, 0, b.width-width),
-	                           o->menu_panel < 0 ? b.y + (b.height-height)/2 :
-	                           o->panels[o->menu_panel].top ? b.y : b.y + b.height - height);
+	destination(s, logical(o, width), logical(o, height));
+	int menu_y = o->menu_panel < 0 ? (b.height-height)/2 :
+	        o->panels[o->menu_panel].top ? 0 : b.height-height;
+	river_node_v1_set_position(s->node, b.x + logical(o, CLAMP(o->menu_x-width/2, 0, b.width-width)),
+	                           b.y + logical(o, menu_y));
 	river_node_v1_place_top(s->node);
 	cairo_t *cr = begin(s, width, height, 0x151d2e);
 	cairo_set_operator(cr, CAIRO_OPERATOR_CLEAR);
@@ -761,7 +800,7 @@ static void render_launcher(struct Output *o, struct Surface *s, struct Rect b) 
 	}
 
 	int bottom = height-43;
-	int limit = width-194;
+	int limit = width-270;
 	if (width >= 520 && static_spaces > 1)
 		label(cr, "Desktops", 20, bottom+16, 75, 0xaebed8, false);
 	int start = width >= 520 ? 96 : 10;
@@ -775,6 +814,7 @@ static void render_launcher(struct Output *o, struct Surface *s, struct Rect b) 
 		button(s, cr, start+(i-1)*slot, bottom, slot, n, WORKSPACE, NULL, i,
 		       space == o->active ? 0x3169bb : 0x232f46);
 	}
+	button(s, cr, width-264, bottom, 74, "Power", POWER, NULL, 0, 0x283850);
 	button(s, cr, width-188, bottom, 66, "Lock", LOCK, NULL, 0, 0x283850);
 	button(s, cr, width-120, bottom, 108, o->confirm_exit ? "End session?" : "Log out",
 	       LOGOUT, NULL, 0, o->confirm_exit ? 0x913d50 : 0x493040);
@@ -786,26 +826,35 @@ static void render_menu(struct Output *o) {
 	if (!s->width)
 		s->fade_start = -1;
 	struct Rect b = o->windowed;
+	b.width = pixels(o, b.width);
+	b.height = pixels(o, b.height);
 	struct Window *w = o->menu_window;
 	if (!w) {
 		render_launcher(o, s, b);
 		return;
 	}
-	int width = MIN(480, b.width), height = static_spaces == 1 ? 184 : 248;
-	river_node_v1_set_position(s->node, b.x + CLAMP(o->menu_x-width/2, 0, b.width-width),
-	                           o->menu_panel >= 0 && o->panel_count && o->panels[o->menu_panel].top ? b.y : b.y + b.height - height);
+	int width = MIN(480, b.width), height = canvas_grid ? 114 : static_spaces == 1 ? 184 : 248;
+	destination(s, logical(o, width), logical(o, height));
+	int y = o->menu_panel >= 0 && o->panel_count && o->panels[o->menu_panel].top ? 0 : b.height-height;
+	river_node_v1_set_position(s->node, b.x + logical(o, CLAMP(o->menu_x-width/2, 0, b.width-width)),
+	                           b.y + logical(o, y));
 	river_node_v1_place_top(s->node);
 	cairo_t *cr = begin(s, width, height, 0x141b2a);
 	label(cr, title(w), 14, 20, width - 66, 0xe5f0ff, false);
 	button(s, cr, width - 44, 4, 40, "×", CANCEL, NULL, 0, 0x304157);
 	const char *labels[] = {"Restore",  "Left",	 "Right",      "Maximize",   "Bottom",
 				"Top left", "Top right", "Lower left", "Lower right"};
-	for (int i = 0; i < 9; i++)
-		button(s, cr, 6 + i % 3 * ((width - 12) / 3), 42 + i / 3 * 34, (width - 12) / 3,
-		       labels[i], SNAP, w, i, 0x304157);
-	button(s, cr, 6, 146, width / 3 - 4, "Minimize", MINIMIZE, w, 0, 0x304157);
-	button(s, cr, width / 3 + 2, 146, width / 3 - 4, "Full screen", FULL, w, 0, 0x304157);
-	button(s, cr, 2 * width / 3 - 2, 146, width / 3 - 4, "Close", CLOSE, w, 0, 0x913d50);
+	if (canvas_grid) {
+		button(s, cr, 6, 42, width-12, w->snap == MAXIMIZE ? "Restore" : "Maximize", ZOOM, w, 0, 0x304157);
+	} else {
+		for (int i = 0; i < 9; i++)
+			button(s, cr, 6 + i % 3 * ((width - 12) / 3), 42 + i / 3 * 34, (width - 12) / 3,
+			       labels[i], SNAP, w, i, 0x304157);
+	}
+	int row = canvas_grid ? 76 : 146;
+	button(s, cr, 6, row, width / 3 - 4, "Minimize", MINIMIZE, w, 0, 0x304157);
+	button(s, cr, width / 3 + 2, row, width / 3 - 4, "Full screen", FULL, w, 0, 0x304157);
+	button(s, cr, 2 * width / 3 - 2, row, width / 3 - 4, "Close", CLOSE, w, 0, 0x913d50);
 	if (static_spaces == 1) {
 		commit(s, cr);
 		return;
@@ -867,7 +916,7 @@ struct Widget {
 
 static void render_panel(struct Output *o, int index) {
 	struct Panel *bar = &o->panels[index];
-	int width = o->windowed.width;
+	int width = pixels(o, o->windowed.width);
 	if (width < 1 || !bar->height) {
 		drop(&bar->surface);
 		return;
@@ -879,8 +928,9 @@ static void render_panel(struct Output *o, int index) {
 	s->status = json_object_get(panel_status());
 	river_node_v1_set_position(s->node, o->windowed.x, bar->y);
 	river_node_v1_place_top(s->node);
-	cairo_t *cr = begin(s, width, bar->height, 0x0f1522);
-	int y = (bar->height - 32) / 2;
+	destination(s, o->windowed.width, bar->height);
+	cairo_t *cr = begin(s, width, bar->draw_height, 0x0f1522);
+	int y = (bar->draw_height - 32) / 2;
 	const char *sides[] = {"left", "center", "right"};
 	struct Widget widgets[128];
 	int count = 0, fixed = 0, task_side = -1;
@@ -1031,9 +1081,10 @@ static void render_tip(struct Output *o) {
 			width = MIN(s->width, width+24);
 			height += 16;
 			struct Rect r = o->windowed;
+			destination(tip, logical(o, width), logical(o, height));
 			river_node_v1_set_position(tip->node,
-			    r.x + CLAMP(b.rect.x+(b.rect.width-width)/2, 0, r.width-width),
-			    o->panels[i].top ? r.y+4 : r.y+r.height-height-4);
+			    r.x + logical(o, CLAMP(b.rect.x+(b.rect.width-width)/2, 0, s->width-width)),
+			    o->panels[i].top ? r.y+4 : r.y+r.height-logical(o, height)-4);
 			river_node_v1_place_top(tip->node);
 			cairo_t *cr = begin(tip, width, height, 0x20293c);
 			cairo_move_to(cr, 12, 8);
@@ -1212,7 +1263,7 @@ static void draw_overview(struct Seat *seat, cairo_t *cr, struct Surface *s) {
 	v->selection = CLAMP(v->selection, 0, MAX(0, n-1));
 	int first = v->selection/page*page;
 	char heading[128];
-	snprintf(heading, sizeof heading, "All workspaces    ·    %d window%s", n, n == 1 ? "" : "s");
+	snprintf(heading, sizeof heading, "%s    ·    %d window%s", canvas_grid ? "Canvas" : "All workspaces", n, n == 1 ? "" : "s");
 	label(cr, heading, 36, 36, s->width/2-36, 0xe7efff, false);
 	box(cr, s->width/2, 16, s->width/2-36, 40, 12, 0x222f46);
 	label(cr, *v->query ? v->query : "Type to find a window", s->width/2+16, 36, s->width/2-64,
@@ -1230,7 +1281,11 @@ static void draw_overview(struct Seat *seat, cairo_t *cr, struct Surface *s) {
 		box(cr, x, y, width, height, 15, selected ? seat_rgb(seat) : 0x354763);
 		box(cr, x+2, y+2, width-4, height-4, 13, selected ? 0x243f65 : 0x1b273d);
 		char tag[64];
-		snprintf(tag, sizeof tag, "Workspace %d%s", card.workspace, w->minimized ? "   ·   Minimized" : "");
+		if (canvas_grid)
+			snprintf(tag, sizeof tag, "%s%s", w->space->output && w->space->output->connector ?
+			         w->space->output->connector : "Canvas", w->minimized ? "   ·   Minimized" : "");
+		else
+			snprintf(tag, sizeof tag, "Workspace %d%s", card.workspace, w->minimized ? "   ·   Minimized" : "");
 		label(cr, tag, x+16, y+21, width-32, 0xb6cff6, false);
 		app_icon(cr, x+width/2-24, y+height/2-22, w->app_id, NULL, 48);
 		label(cr, title(w), x+12, y+height-22, width-24, 0xf1f6ff, true);
@@ -1298,7 +1353,7 @@ static void draw_canvas(struct Seat *seat, cairo_t *cr, struct Surface *s) {
 	box(cr, 16, 12, 360, 38, 12, 0x263855);
 	label(cr, header, 32, 31, 332, 0xe4efff, false);
 	if (!count)
-		label(cr, "Move a floating window here or use Meta+T to untile one", 0, height/2, width, 0xd7e9ff, true);
+		label(cr, "Open a window to start using the canvas", 0, height/2, width, 0xd7e9ff, true);
 	box(cr, width/2-350, height-52, 700, 38, 12, 0x263855);
 	label(cr, "Scroll to zoom   ·   Drag to move or pan   ·   G to arrange   ·   0 to fit   ·   Enter to visit   ·   Esc to close",
 	      0, height-33, width, 0xe4efff, true);
@@ -1366,13 +1421,15 @@ static void view_press(struct Seat *seat, uint32_t code, uint32_t state) {
 		v->drag = w;
 		v->start_x = seat->x;
 		v->start_y = seat->y;
-		v->origin_x = w ? w->layout.x : v->x;
-		v->origin_y = w ? w->layout.y : v->y;
+		v->origin_x = w ? w->layout.x : 0;
+		v->origin_y = w ? w->layout.y : 0;
 	} else if (v->pressed) {
 		v->pressed = false;
 		struct Window *w = v->drag;
 		v->drag = NULL;
-		if (!v->moved && w) {
+		if (v->moved && w) {
+			canvas_place(w, NULL);
+		} else if (!v->moved && w) {
 			close_view(seat);
 			focus_from_overview(seat, w);
 		} else if (!v->moved && code == BTN_LEFT) {
@@ -1390,9 +1447,13 @@ static void view_motion(struct Seat *seat) {
 		return;
 	v->moved = true;
 	if (!v->drag) {
-		v->x = CLAMP(v->origin_x - dx/v->scale, -1e8, 1e8);
-		v->y = CLAMP(v->origin_y - dy/v->scale, -1e8, 1e8);
+		int x = canvas_snap(CLAMP(dx/v->scale, -1e8, 1e8));
+		int y = canvas_snap(CLAMP(dy/v->scale, -1e8, 1e8));
+		canvas_pan(seat->focused, v->origin_x-x, v->origin_y-y);
+		v->origin_x = x;
+		v->origin_y = y;
 	} else if (canvas_window(v->drag) && v->drag->space == seat->focused) {
+		v->drag->zoom_dx = v->drag->zoom_dy = 0;
 		v->drag->layout.x = canvas_snap(CLAMP(v->origin_x + dx/v->scale, -1e8, 1e8));
 		v->drag->layout.y = canvas_snap(CLAMP(v->origin_y + dy/v->scale, -1e8, 1e8));
 	}
@@ -1446,9 +1507,100 @@ static void view_key(struct Seat *seat, xkb_keysym_t sym, uint32_t code) {
 	}
 }
 
+// River pointer bindings cover buttons only. While Meta is down, collect
+// wheel events on a small transparent surface surrounding this seat's pointer.
+enum { SCROLL_RADIUS = 96 };
+static void render_scroll_target(struct Seat *seat) {
+	struct Output *o = pointer_output(seat);
+	if (!canvas_grid || !seat->canvas_meta || wm.locked || seat->view.mode ||
+	    seat->op_window || !o || o->menu_open || (o->active->focused && o->active->focused->fullscreen)) {
+		drop(&seat->scroll_surface);
+		return;
+	}
+	struct Surface *s = surface(&seat->scroll_surface, NULL, o);
+	s->output = o;
+	river_node_v1_set_position(s->node, seat->pointer_x-SCROLL_RADIUS, seat->pointer_y-SCROLL_RADIUS);
+	river_node_v1_place_top(s->node);
+	int percent = seat == o->zoom_seat && o->zoom_time && (s->zoom_percent ||
+	              g_get_monotonic_time()-o->zoom_time < 250000) ? round(100*o->canvas_scale) : 0;
+	if (!s->width || s->zoom_percent != percent) {
+		cairo_t *cr = begin(s, 2*SCROLL_RADIUS, 2*SCROLL_RADIUS, 0);
+		cairo_set_operator(cr, CAIRO_OPERATOR_CLEAR);
+		cairo_paint(cr);
+		s->zoom_percent = percent;
+		if (percent) {
+			char text[16];
+			snprintf(text, sizeof text, "%d%%", percent);
+			int x = seat->pointer_x+90 < o->real.x+o->real.width ? SCROLL_RADIUS+18 : 8;
+			int y = seat->pointer_y+60 < o->real.y+o->real.height ? SCROLL_RADIUS+20 : 44;
+			cairo_set_operator(cr, CAIRO_OPERATOR_OVER);
+			box(cr, x, y, 68, 32, 9, 0x3e6089);
+			box(cr, x+1, y+1, 66, 30, 8, 0x182338);
+			label(cr, text, x, y+16, 68, 0xeef4ff, true);
+		}
+		commit(s, cr);
+	}
+}
+
+// Layer-shell resizes asynchronously. Carry the last wallpaper frame
+// through the output commit below all clients, with an empty input region.
+static void render_canvas_cover(struct Output *o) {
+	if (o->warp_after)
+		schedule_frame();
+	int64_t now = g_get_monotonic_time();
+	if (!viewporter || !o->connector || wm.locked || !canvas_grid ||
+	    (now >= o->cover_until && now-o->zoom_time > 1000000)) {
+		drop(&o->cover);
+		return;
+	}
+	g_autofree char *path = canvas_frame_path(o);
+	struct stat st;
+	if (stat(path, &st) < 0) {
+		drop(&o->cover);
+		return;
+	}
+	int64_t stamp = st.st_mtim.tv_sec*1000000000LL + st.st_mtim.tv_nsec;
+	if (stamp != o->cover_stamp)
+		o->cover_until = now+220000;
+	if (now >= o->cover_until) {
+		drop(&o->cover);
+		return;
+	}
+	schedule_frame();
+	if (o->cover && stamp == o->cover_stamp && o->cover->dest_width == o->real.width &&
+	    o->cover->dest_height == o->real.height)
+		return;
+	int fd = open(path, O_RDWR|O_CLOEXEC|O_NOFOLLOW);
+	if (fd < 0)
+		return;
+	o->cover_stamp = stamp;
+	uint32_t size[2];
+	if (fstat(fd, &st) || !S_ISREG(st.st_mode) || read(fd, size, sizeof size) != sizeof size ||
+	    !size[0] || !size[1] || size[0] > 16384 || size[1] > 16384 ||
+	    st.st_size != sizeof size + 4ULL*size[0]*size[1]) {
+		close(fd);
+		return;
+	}
+	struct Surface *s = surface(&o->cover, NULL, NULL);
+	struct wl_shm_pool *pool = wl_shm_create_pool(shm, fd, st.st_size);
+	struct wl_buffer *buffer = wl_shm_pool_create_buffer(pool, sizeof size, size[0], size[1],
+	                                                    4*size[0], WL_SHM_FORMAT_XRGB8888);
+	wl_buffer_add_listener(buffer, &listener, NULL);
+	wl_shm_pool_destroy(pool);
+	close(fd);
+	destination(s, o->real.width, o->real.height);
+	river_node_v1_set_position(s->node, o->real.x, o->real.y);
+	river_node_v1_place_bottom(s->node);
+	river_shell_surface_v1_sync_next_commit(s->shell);
+	wl_surface_attach(s->wl, buffer, 0, 0);
+	wl_surface_damage(s->wl, 0, 0, INT32_MAX, INT32_MAX);
+	wl_surface_commit(s->wl);
+}
+
 void desktop_render(void) {
 	struct Output *o;
 	wl_list_for_each(o, &wm.outputs, link) {
+		render_canvas_cover(o);
 		if (o->active->focused && o->active->focused->fullscreen) {
 			if (o->menu_window)
 				o->menu_open = false;
@@ -1480,10 +1632,11 @@ void desktop_render(void) {
 	}
 	struct Seat *seat;
 	wl_list_for_each(seat, &wm.seats, link) {
+		render_scroll_target(seat);
 		render_switcher(seat);
 		render_view(seat);
 		o = pointer_output(seat);
-		enum Snap snap = o && seat->dragged && !seat->op_edges
+		enum Snap snap = !canvas_grid && o && seat->dragged && !seat->op_edges
 				     ? snap_at(o->real, seat->pointer_x, seat->pointer_y)
 				     : FREE;
 		if (snap == FREE) {
@@ -1635,6 +1788,9 @@ static void click(struct Seat *seat, struct Output *o, struct Button b, bool rig
 	case LOCK:
 		binding_spawn(seat, (union Arg){.v = (char *[]){"mpx-lock", NULL}});
 		break;
+	case POWER:
+		binding_spawn(seat, (union Arg){.v = (char *[]){"mpx-settings", "--power", NULL}});
+		break;
 	case LOGOUT:
 		if (o->confirm_exit)
 			binding_exit(seat, (union Arg){0});
@@ -1661,7 +1817,7 @@ void binding_launcher(struct Seat *seat, union Arg arg) {
 	finish_switch(seat, false);
 	// A keyboard-only layout has no Apps button to anchor the drawer to.
 	o->menu_panel = -1;
-	o->menu_x = o->windowed.width/2;
+	o->menu_x = pixels(o, o->windowed.width)/2;
 	for (int i = 0; i < o->panel_count && o->menu_panel < 0; i++) {
 		struct Surface *s = o->panels[i].surface;
 		for (int j = 0; s && j < s->count; j++) {
@@ -1691,6 +1847,74 @@ static int hover_index(struct Seat *seat) {
 	return -1;
 }
 
+// Use one hit test for both the cursor and the actual resize operation.
+// Coordinates exclude shadows. The upper strip includes the title bar.
+int frame_edges(int edge, bool csd, int width, int height, int x, int y) {
+	if (edge == 1 || edge == 2) {
+		if (edge == 1 && !csd && y >= FRAME) {
+			if (x >= FRAME && x < width-FRAME)
+				return 0;
+			if (y >= 16)
+				return x < FRAME ? 4 : 8;
+		}
+		if (x < 16)
+			return edge | 4;
+		if (x >= width-16)
+			return edge | 8;
+	} else if (y >= height-16) {
+		return edge | 2;
+	} else if (csd && y < 16) {
+		return edge | 1;
+	}
+	return edge;
+}
+
+static int resize_edges(struct Surface *s, int x, int y) {
+	return frame_edges(s->edge, s->csd, s->width-2*s->shadow, s->height,
+	                   x-s->shadow, s->edge == 1 ? y-s->shadow : y);
+}
+
+const char *frame_cursor(int edges, bool button) {
+	if (button)
+		return "pointer";
+	switch (edges) {
+	case 1: case 2: return "ns-resize";
+	case 4: case 8: return "ew-resize";
+	case 5: case 10: return "nwse-resize";
+	case 6: case 9: return "nesw-resize";
+	default: return "default";
+	}
+}
+
+static void update_cursor(struct Seat *seat) {
+	struct Surface *s = seat->hover;
+	if (!s || !seat->pointer || !shm || !compositor)
+		return;
+	if (!seat->cursor_theme) {
+		char theme[32];
+		snprintf(theme, sizeof theme, "mpx-seat-%d", seat->index + 1);
+		seat->cursor_theme = wl_cursor_theme_load(seat->index < 0 ? g_getenv("XCURSOR_THEME") : theme, 24, shm);
+		if (!seat->cursor_theme)
+			return;
+	}
+	int edges = s->window ? resize_edges(s, seat->x, seat->y) : 0;
+	const char *name = frame_cursor(edges, hover_index(seat) >= 0);
+	struct wl_cursor *cursor = wl_cursor_theme_get_cursor(seat->cursor_theme, name);
+	if (!cursor || !cursor->image_count || cursor == seat->cursor)
+		return;
+	struct wl_cursor_image *image = cursor->images[0];
+	struct wl_buffer *buffer = wl_cursor_image_get_buffer(image);
+	if (!buffer)
+		return;
+	if (!seat->cursor_surface)
+		seat->cursor_surface = wl_compositor_create_surface(compositor);
+	seat->cursor = cursor;
+	wl_pointer_set_cursor(seat->pointer, seat->enter_serial, seat->cursor_surface, image->hotspot_x, image->hotspot_y);
+	wl_surface_attach(seat->cursor_surface, buffer, 0, 0);
+	wl_surface_damage(seat->cursor_surface, 0, 0, image->width, image->height);
+	wl_surface_commit(seat->cursor_surface);
+}
+
 static void refresh_hover(struct Surface *s) {
 	if (s && s->count) {
 		g_clear_pointer(&s->caption, free);
@@ -1701,10 +1925,15 @@ static void refresh_hover(struct Surface *s) {
 static void motion(void *data, struct wl_pointer *p, uint32_t time, wl_fixed_t x, wl_fixed_t y) {
 	struct Seat *seat = data;
 	int old = hover_index(seat);
-	seat->x = wl_fixed_to_int(x);
-	seat->y = wl_fixed_to_int(y);
+	struct Surface *s = seat->hover;
+	seat->x = s && s->dest_width ? wl_fixed_to_double(x)*s->width/s->dest_width : wl_fixed_to_int(x);
+	seat->y = s && s->dest_height ? wl_fixed_to_double(y)*s->height/s->dest_height : wl_fixed_to_int(y);
 	if (seat->view.mode == VIEW_CANVAS && seat->hover == seat->view.surface && !wm.locked)
 		view_motion(seat);
+	if (seat->scroll_surface && seat->hover == seat->scroll_surface &&
+	    (abs(seat->x-SCROLL_RADIUS) > 32 || abs(seat->y-SCROLL_RADIUS) > 32))
+		river_window_manager_v1_manage_dirty(window_manager_v1);
+	update_cursor(seat);
 	if (old != hover_index(seat))
 		refresh_hover(seat->hover);
 }
@@ -1712,6 +1941,8 @@ static void motion(void *data, struct wl_pointer *p, uint32_t time, wl_fixed_t x
 static void enter(void *data, struct wl_pointer *p, uint32_t serial, struct wl_surface *wl,
 		  wl_fixed_t x, wl_fixed_t y) {
 	struct Seat *seat = data;
+	seat->cursor = NULL;
+	seat->enter_serial = serial;
 	seat->hover = wl ? wl_surface_get_user_data(wl) : NULL;
 	motion(data, p, 0, x, y);
 	refresh_hover(seat->hover);
@@ -1719,6 +1950,8 @@ static void enter(void *data, struct wl_pointer *p, uint32_t serial, struct wl_s
 
 static void leave(void *data, struct wl_pointer *p, uint32_t serial, struct wl_surface *wl) {
 	struct Seat *seat = data;
+	if (seat->scroll_surface && seat->hover == seat->scroll_surface)
+		river_window_manager_v1_manage_dirty(window_manager_v1);
 	refresh_hover(seat->hover);
 	seat->hover = NULL;
 }
@@ -1739,8 +1972,8 @@ static void status_click(struct Seat *seat, json_object *item, const char *event
 		struct Output *o = s->output;
 		struct Panel *bar = &o->panels[s->index];
 		int top = o->windowed.y - o->real.y;
-		int values[] = {o->windowed.x + seat->x, bar->y + seat->y,
-		                o->windowed.x + seat->x - o->real.x, top,
+		int values[] = {o->windowed.x + logical(o, seat->x), bar->y + logical(o, seat->y),
+		                o->windowed.x + logical(o, seat->x) - o->real.x, top,
 		                o->real.height - top - o->windowed.height};
 		argv[n++] = o->connector ? o->connector : "";
 		for (size_t i = 0; i < G_N_ELEMENTS(values); i++) {
@@ -1795,9 +2028,8 @@ static void pressed(void *data, struct wl_pointer *p, uint32_t serial, uint32_t 
 		}
 		return;
 	}
-	int edge = s->edge;
-	int margin = s->shadow + FRAME;
-	if (edge == 1 && !w->csd && y >= margin && x >= margin && x < s->width - margin) {
+	int edge = resize_edges(s, x, y);
+	if (!edge) {
 		if (seat->last_title == w && time - seat->last_click < 350) {
 			seat->last_title = NULL;
 			click(seat, NULL, (struct Button){.action = ZOOM, .window = w}, false);
@@ -1805,16 +2037,7 @@ static void pressed(void *data, struct wl_pointer *p, uint32_t serial, uint32_t 
 		}
 		seat->last_title = w;
 		seat->last_click = time;
-		edge = 0;
-	} else if (edge == 1 || edge == 2) {
-		if (x < s->shadow + 16)
-			edge |= 4;
-		if (x >= s->width - s->shadow - 16)
-			edge |= 8;
-	} else if (y >= s->height - 16)
-		edge |= 2;
-	else if (w->csd && y < 16)
-		edge |= 1;
+	}
 	start_pointer_op(seat, w, edge);
 }
 
@@ -1823,6 +2046,15 @@ static void axis(void *data, struct wl_pointer *p, uint32_t time, uint32_t axis,
 	struct Surface *s = seat->hover;
 	if (!s || !s->output || !v)
 		return;
+	if (s == seat->scroll_surface) {
+		if (seat->canvas_meta && axis == WL_POINTER_AXIS_VERTICAL_SCROLL) {
+			if (g_get_monotonic_time()-seat->zoom_reset < 180000)
+				return;
+			seat->pending_zoom = (seat->pending_zoom ?: 1.) * canvas_scroll_factor(wl_fixed_to_double(v));
+			river_window_manager_v1_manage_dirty(window_manager_v1);
+		}
+		return;
+	}
 	if (s->cards) {
 		struct Navigation *nav = &seat->view;
 		if (s != nav->surface || nav->pressed || wm.locked)
@@ -2029,6 +2261,7 @@ void desktop_seat(struct Seat *seat, uint32_t id) {
 }
 
 void desktop_remove_seat(struct Seat *seat) {
+	drop(&seat->scroll_surface);
 	drop(&seat->view.surface);
 	drop(&seat->switcher);
 	g_list_free(seat->recent);
@@ -2044,6 +2277,10 @@ void desktop_remove_seat(struct Seat *seat) {
 		}
 	}
 	release_keys(seat);
+	if (seat->cursor_surface)
+		wl_surface_destroy(seat->cursor_surface);
+	if (seat->cursor_theme)
+		wl_cursor_theme_destroy(seat->cursor_theme);
 	drop(&seat->preview);
 	if (seat->pointer)
 		wl_pointer_release(seat->pointer);

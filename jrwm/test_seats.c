@@ -47,11 +47,65 @@ static void test_panels(void) {
 	start = -1;
 	animation_frame();
 	assert(animation_step(&start) == 1);
+	// Preserve the bar's physical dimensions and reserve the logical height.
+	output.ui_scale = 2.;
+	second.ui_scale = 0.5;
+	assert(g_file_set_contents(path, "{\"panel_profiles\":{\"*\":{\"bars\":[{}]}}}", -1, NULL));
+	panel_read();
+	panel_layout(&output);
+	panel_layout(&second);
+	assert(output.panels[0].draw_height == PANEL && output.panels[0].height == PANEL/2);
+	assert(second.panels[0].draw_height == PANEL && second.panels[0].height == PANEL*2);
+	assert(output.windowed.height == 680-PANEL/2 && second.windowed.height == 1080-PANEL*2);
+	output.ui_scale = 1.;
 	desktop_remove_output(&second);
+
+	// Reading a drag snapshot again must not repeat the pan.
+	struct Space space = {.output = &output};
+	struct Window window = {.space = &space, .floating = true, .layout = {-900, 200, 320, 200}};
+	output.active = &space;
+	wl_list_init(&wm.windows);
+	wl_list_insert(&wm.windows, &window.link);
+	const char *drag = "{\"canvas\":true,\"workspaces\":5,\"canvas_drags\":{"
+	                   "\"DP-1\":{\"id\":2,\"x\":53,\"y\":-31}}}";
+	assert(g_file_set_contents(path, drag, -1, NULL));
+	panel_read();
+	assert(canvas_grid == 10 && static_spaces == 1);
+	panel_layout(&output);
+	panel_layout(&output);
+	assert(window.layout.x == -850 && window.layout.y == 170);
+	assert(g_file_set_contents(path, "{\"workspaces\":9}", -1, NULL));
+	panel_read();
+	assert(!canvas_grid && static_spaces == 9);
+	wl_list_init(&wm.windows);
 	g_remove(path);
 	g_rmdir(config);
 	g_rmdir(base);
 	g_rmdir(dir);
+}
+
+static void test_decoration_cursors(void) {
+	assert(frame_edges(1, false, 400, 32, 180, 2) == 1);
+	assert(frame_edges(1, false, 400, 32, 180, 16) == 0);
+	assert(frame_edges(1, false, 400, 32, 1, 21) == 4);
+	assert(frame_edges(1, false, 400, 32, 398, 21) == 8);
+	assert(frame_edges(1, false, 400, 32, 2, 2) == 5);
+	assert(frame_edges(1, false, 400, 32, 399, 2) == 9);
+	assert(frame_edges(2, false, 400, 4, 1, 2) == 6);
+	assert(frame_edges(2, false, 400, 4, 397, 2) == 10);
+	assert(frame_edges(4, true, 4, 300, 2, 8) == 5);
+	assert(frame_edges(8, true, 4, 300, 2, 297) == 10);
+	assert(frame_edges(4, false, 4, 300, 2, 8) == 4);
+	assert(!strcmp(frame_cursor(0, false), "default"));
+	assert(!strcmp(frame_cursor(0, true), "pointer"));
+	assert(!strcmp(frame_cursor(1, false), "ns-resize"));
+	assert(!strcmp(frame_cursor(2, false), "ns-resize"));
+	assert(!strcmp(frame_cursor(4, false), "ew-resize"));
+	assert(!strcmp(frame_cursor(8, false), "ew-resize"));
+	assert(!strcmp(frame_cursor(1|4, false), "nwse-resize"));
+	assert(!strcmp(frame_cursor(2|8, false), "nwse-resize"));
+	assert(!strcmp(frame_cursor(1|8, false), "nesw-resize"));
+	assert(!strcmp(frame_cursor(2|4, false), "nesw-resize"));
 }
 
 static void test_gestures(void) {
@@ -124,7 +178,7 @@ static void test_navigation(void) {
 	assert(first.layout.x == -2170 && first.layout.y == 230 && canvas_offscreen(&first));
 	assert(tile.layout.x == -980 && remote.layout.x == 110);
 	canvas_reveal(&first);
-	assert(!canvas_offscreen(&first) && first.layout.x == -650);
+	assert(!canvas_offscreen(&first) && first.layout.x == -990 && first.layout.y == 230);
 	canvas_grid = 5;
 	assert(canvas_snap(-23) == -25 && canvas_snap(22) == 20);
 	assert(apply_gesture(&one, GESTURE_CANVAS));
@@ -150,6 +204,200 @@ static void test_navigation(void) {
 	wl_list_init(&wm.windows);
 	wl_list_init(&wm.seats);
 	wl_list_init(&wm.spaces);
+}
+
+static void test_live_zoom(void) {
+	struct Output left = {.real = {0, 0, 900, 600}}, right = {.real = {900, 0, 900, 600}};
+	left.windowed = left.real;
+	right.windowed = right.real;
+	struct Space a = {.output = &left}, b = {.output = &right};
+	left.active = &a;
+	right.active = &b;
+	struct Window local = {.floating = true, .space = &a, .layout = {200, 150, 400, 300}};
+	struct Window remote = {.floating = true, .space = &b, .layout = {1100, 150, 400, 300}};
+	struct Seat one = {.focused = &a, .focused_window = &local, .pointer_x = 400, .pointer_y = 300};
+	struct Seat two = {.focused = &b, .focused_window = &remote, .pointer_x = 1300, .pointer_y = 300};
+	wl_list_init(&wm.outputs);
+	wl_list_insert(&wm.outputs, &left.link);
+	wl_list_insert(&wm.outputs, &right.link);
+	wl_list_init(&wm.windows);
+	wl_list_insert(&wm.windows, &local.link);
+	wl_list_insert(&wm.windows, &remote.link);
+	wl_list_init(&wm.seats);
+	wl_list_insert(&wm.seats, &one.link);
+	wl_list_insert(&wm.seats, &two.link);
+	struct Gesture g = {.fingers = 2, .is_pinch = true, .scale = 1};
+	assert(!pinch_zoom(&g, 0.8) && !canvas_zoom_live(&one, 0.8));
+	canvas_grid = 10;
+	g.scale = 1;
+	double factor = pinch_zoom(&g, 0.9);
+	factor *= pinch_zoom(&g, 0.5);
+	g_assert_cmpfloat_with_epsilon(factor, 0.5, 0.0001);
+	canvas_viewport(&left);
+	assert(canvas_zoom_live(&one, factor));
+	assert(left.canvas_scale == 0.5 && local.layout.x == 200);
+	left.real.width = 1800;
+	left.real.height = 1200;
+	canvas_viewport(&left);
+	assert(local.layout.x == 600 && local.layout.y == 450);
+	assert(local.layout.width == 400 && local.layout.height == 300);
+	assert(left.canvas_x == -400 && left.canvas_y == -300);
+	one.pointer_x = 800;
+	one.pointer_y = 600;
+	left.windowed = left.real;
+	assert(remote.layout.x == 1100 && remote.layout.width == 400 && !right.canvas_scale);
+	assert(seat_window(&one) == &local && seat_window(&two) == &remote);
+	assert(canvas_zoom_live(&one, pinch_zoom(&g, 1)));
+	left.real = left.windowed = (struct Rect){0, 0, 900, 600};
+	canvas_viewport(&left);
+	one.pointer_x = 400;
+	one.pointer_y = 300;
+	assert(!left.canvas_x && !left.canvas_y);
+	assert(local.layout.x == 200 && local.layout.y == 150);
+	assert(local.layout.width == 400 && local.layout.height == 300);
+	g.fingers = 3;
+	assert(!pinch_zoom(&g, 0.6));
+	one.op_window = &local;
+	assert(!canvas_zoom_live(&one, 2));
+	assert(canvas_zoom_live(&two, 2));
+	assert(remote.layout.width == 400 && local.layout.width == 400 && right.canvas_scale == 2);
+	one.op_window = NULL;
+	wm.locked = true;
+	assert(!canvas_zoom_live(&one, 2));
+	wm.locked = false;
+	one.view = (struct Navigation){.mode = VIEW_CANVAS, .scale = 0.5};
+	assert(canvas_zoom_live(&one, 2) && one.view.scale == 1 && local.layout.width == 400);
+	one.view.mode = VIEW_NONE;
+	assert(canvas_zoom_live(&one, 0.01));
+	assert(left.canvas_scale == 0.5 && local.layout.width == 400);
+	assert(!canvas_zoom_live(&one, 0.8));
+	one.pointer_y = 599;
+	left.windowed.height = 550;
+	one.pending_zoom = 1.2;
+	canvas_reset_zoom(&one);
+	assert(left.canvas_scale == 1 && !one.pending_zoom && right.canvas_scale == 2);
+	double up = canvas_scroll_factor(-15);
+	assert(up > 1 && up < 1.1);
+	g_assert_cmpfloat_with_epsilon(up*canvas_scroll_factor(15), 1., 1e-10);
+	g_assert_cmpfloat_with_epsilon(canvas_scroll_factor(-10)*canvas_scroll_factor(-5), up, 1e-10);
+
+	// Clients can choose different cell dimensions under fractional scaling.
+	struct Window adjacent = {.space = &a, .floating = true, .layout = {640, 150, 400, 300}};
+	wl_list_insert(&wm.windows, &adjacent.link);
+	local.layout.width = 490;
+	canvas_reflow(&left);
+	assert(local.layout.x+local.layout.width < adjacent.layout.x);
+	local.layout.width = 400;
+	canvas_reflow(&left);
+	assert(local.layout.x == 200 && adjacent.layout.x == 640);
+	assert(seat_window(&one) == &local && seat_window(&two) == &remote);
+	canvas_grid = 0;
+	wl_list_init(&wm.windows);
+	wl_list_init(&wm.outputs);
+	wl_list_init(&wm.seats);
+}
+
+static void test_canvas_placement(void) {
+	struct Output left = {.windowed = {0, 0, 900, 600}}, right = {.windowed = {900, 0, 900, 600}};
+	struct Space a = {.output = &left}, b = {.output = &right}, inactive = {.output = &left};
+	left.active = &a;
+	right.active = &b;
+	struct Window anchor = {.space = &a, .layout = {200, 150, 360, 240}};
+	struct Window remote = {.space = &b, .floating = true, .layout = {1030, 130, 500, 300}};
+	struct Window old = {.space = &inactive, .floating = true, .layout = {-600, 150, 360, 240}};
+	struct Seat one = {.focused = &a, .focused_window = &anchor};
+	struct Seat two = {.focused = &b, .focused_window = &remote};
+	a.focused = &anchor;
+	inactive.focused = &old;
+	wl_list_init(&wm.outputs);
+	wl_list_insert(&wm.outputs, &left.link);
+	wl_list_insert(&wm.outputs, &right.link);
+	wl_list_init(&wm.windows);
+	wl_list_insert(&wm.windows, &anchor.link);
+	wl_list_insert(&anchor.link, &remote.link);
+	wl_list_insert(&remote.link, &old.link);
+	wl_list_init(&wm.seats);
+	wl_list_insert(&wm.seats, &one.link);
+	wl_list_insert(&wm.seats, &two.link);
+	canvas_grid = 10;
+	canvas_sync(0);
+	assert(anchor.floating && old.space == &a && !inactive.focused);
+	toggle_tile(&anchor);
+	set_snap(&anchor, LEFT_HALF);
+	assert(anchor.floating && anchor.snap == FREE);
+	struct Window windows[8] = {0};
+	for (int i = 0; i < 8; i++) {
+		struct Window *w = &windows[i];
+		w->layout = (struct Rect){200, 150, 360+i*3, 240+i*7};
+		w->floating = true;
+		w->csd = i % 2;
+		wm.last_seat = &one;
+		seat_focus_window(&one, &anchor);
+		place_window(w);
+		wl_list_insert(&wm.windows, &w->link);
+		assert(w->canvas_anchor == &anchor);
+		canvas_place(w, w->canvas_anchor);
+		assert(w->layout.x % 10 == 0 && w->layout.y % 10 == 0);
+		struct Window *other;
+		wl_list_for_each(other, &wm.windows, link) {
+			if (other == w || other->space != &a)
+				continue;
+			struct Rect p = w->layout, q = other->layout;
+			int pad = 2*FRAME + 10;
+			assert(p.x+p.width+pad <= q.x || q.x+q.width+pad <= p.x ||
+			       p.y+p.height+pad <= q.y-(other->csd ? 0 : TITLE) ||
+			       q.y+q.height+pad <= p.y-(w->csd ? 0 : TITLE));
+		}
+	}
+	struct Window *next = &windows[0];
+	assert(next->layout.x > anchor.layout.x && next->layout.x + next->layout.width > 900);
+	seat_focus_window(&one, &anchor);
+	binding_focus_tile(&one, (union Arg){.i = RIVER_WINDOW_V1_EDGES_RIGHT});
+	assert(seat_window(&one) == next);
+	canvas_reveal(next);
+	assert(next->layout.x + next->layout.width + FRAME <= 900);
+	assert(seat_window(&two) == &remote && remote.layout.x == 1030);
+	binding_focus_tile(&one, (union Arg){.i = RIVER_WINDOW_V1_EDGES_LEFT});
+	assert(seat_window(&one) == &anchor);
+	binding_focus_tile(&one, (union Arg){.i = RIVER_WINDOW_V1_EDGES_BOTTOM});
+	assert(seat_window(&one)->layout.y > anchor.layout.y);
+	binding_focus_tile(&one, (union Arg){.i = RIVER_WINDOW_V1_EDGES_TOP});
+	assert(seat_window(&one) == &anchor);
+	// Dragging at an edge scrolls only this output, leaving the grab fixed.
+	left.real = left.windowed;
+	right.real = right.windowed;
+	one.op_window = &anchor;
+	one.dragged = true;
+	one.pointer_x = 899;
+	one.pointer_y = 300;
+	int held_x = anchor.layout.x, other_x = next->layout.x;
+	assert(canvas_edge_pan(&one, 100000));
+	assert(canvas_edge_pan(&one, 101000));
+	assert(anchor.layout.x == held_x && next->layout.x == other_x - 20);
+	assert(remote.layout.x == 1030 && seat_window(&two) == &remote);
+	one.pointer_x = 450;
+	assert(!canvas_edge_pan(&one, 102000));
+	one.pointer_x = one.pointer_y = 0;
+	int other_y = next->layout.y;
+	assert(canvas_edge_pan(&one, 103000));
+	assert(next->layout.x == other_x && next->layout.y == other_y + 20);
+	one.op_edges = RIVER_WINDOW_V1_EDGES_LEFT;
+	assert(!canvas_edge_pan(&one, 120000));
+	one.op_edges = 0;
+	one.pointer_x = 901;
+	assert(!canvas_edge_pan(&one, 120000));
+	one.op_window = NULL;
+	one.dragged = false;
+	canvas_grid = 0;
+	canvas_sync(10);
+	assert(!anchor.floating && anchor.layout.x == 200);
+	assert(old.space == &inactive && inactive.focused == &old);
+	assert(seat_window(&two) == &remote);
+	g_list_free(one.recent);
+	wm.last_seat = NULL;
+	wl_list_init(&wm.windows);
+	wl_list_init(&wm.outputs);
+	wl_list_init(&wm.seats);
 }
 
 static void test_launcher(void) {
@@ -440,8 +688,11 @@ int main(void) {
 	test_animation();
 	test_keyconfig();
 	test_panels();
+	test_decoration_cursors();
 	test_gestures();
 	test_navigation();
+	test_canvas_placement();
+	test_live_zoom();
 	test_launcher();
 	test_workspace_cycle();
 	test_workspace_count();

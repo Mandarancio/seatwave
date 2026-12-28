@@ -10,6 +10,22 @@ window.mpx { background: #161c2a; color: #eef4ff; font-family: "Inter", "Noto Sa
 .mpx .sidebar button { background: transparent; padding: 11px 14px; color: #bbc8df; }
 .mpx .sidebar button:hover { background: #202b42; }
 .mpx .sidebar button:checked { background: #284570; color: white; font-weight: bold; }
+.mpx stackswitcher button {
+    min-width: 130px;
+    margin: 0 5px;
+    padding: 4px 16px;
+    border-radius: 9px;
+    border: 1px solid #40506b;
+    background: #20293c;
+    color: #bbc8df;
+}
+.mpx stackswitcher button:hover { background: #32425e; color: white; }
+.mpx stackswitcher button:checked {
+    background: #284570;
+    border-color: #82bfff;
+    color: white;
+    font-weight: bold;
+}
 .mpx list { background: #20293c; border-radius: 12px; color: #eef4ff; }
 .mpx row { padding: 6px 12px; border-bottom: 1px solid #2a354c; }
 .mpx row:last-child { border-bottom: none; }

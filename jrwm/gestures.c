@@ -127,6 +127,17 @@ bool apply_gesture(struct Seat *seat, enum GestureAction action) {
 	return true;
 }
 
+// libinput reports cumulative scale from pinch begin. Multiple updates
+// can arrive before River supplies a fresh pointer position at manage time.
+double pinch_zoom(struct Gesture *g, double scale) {
+	double previous = g->scale;
+	g->scale = scale;
+	if (!canvas_grid || !g->is_pinch || g->fingers != 2 || previous <= 0 ||
+	    scale <= 0 || !isfinite(scale) || !isfinite(previous) || previous == scale)
+		return 0;
+	return scale / previous;
+}
+
 static void process(struct libinput_event *event) {
 	struct libinput_device *device = libinput_event_get_device(event);
 	struct Pad *pad = libinput_device_get_user_data(device);
@@ -164,9 +175,22 @@ static void process(struct libinput_event *event) {
 		g->dx += libinput_event_gesture_get_dx(ev);
 		g->dy += libinput_event_gesture_get_dy(ev);
 		break;
-	case LIBINPUT_EVENT_GESTURE_PINCH_UPDATE:
-		g->scale = libinput_event_gesture_get_scale(ev);
+	case LIBINPUT_EVENT_GESTURE_PINCH_UPDATE: {
+		double factor = pinch_zoom(g, libinput_event_gesture_get_scale(ev));
+		if (!factor)
+			break;
+		const char *session = g_getenv("XDG_SESSION_ID");
+		if (session && sd_session_is_active(session) <= 0)
+			break;
+		struct Seat *seat;
+		wl_list_for_each(seat, &wm.seats, link) {
+			if (g_strcmp0(seat->name, pad->seat))
+				continue;
+			seat->pending_zoom = (seat->pending_zoom ?: 1.) * factor;
+			river_window_manager_v1_manage_dirty(window_manager_v1);
+		}
 		break;
+	}
 	case LIBINPUT_EVENT_GESTURE_SWIPE_END:
 	case LIBINPUT_EVENT_GESTURE_PINCH_END: {
 		enum GestureAction action = gesture_action(*g);

@@ -117,6 +117,8 @@ extern void place_window(struct Window *window) {
 		}
 	}
 	window->space = seat ? seat->focused : wl_container_of(wm.spaces.next, window->space, link);
+	if (canvas_grid && seat)
+		window->canvas_anchor = seat_window(seat);
 	window->space->focused = window;
 	window->raise = true;
 	if (seat)
@@ -216,6 +218,8 @@ static void join_tiles(struct Window *w, enum Snap side) {
 }
 
 void toggle_tile(struct Window *w) {
+	if (canvas_grid)
+		return;
 	w->exit_fullscreen = w->fullscreen || w->fake_fullscreen;
 	if (w->floating)
 		join_tiles(w, FREE);
@@ -224,6 +228,8 @@ void toggle_tile(struct Window *w) {
 }
 
 void set_snap(struct Window *w, enum Snap snap) {
+	if (canvas_grid && snap != FREE && snap != MAXIMIZE)
+		return;
 	w->exit_fullscreen = w->fullscreen || w->fake_fullscreen;
 	if (snap != FREE && snap != MAXIMIZE) {
 		join_tiles(w, snap);
@@ -503,6 +509,7 @@ void seat_focus_window(struct Seat *seat, struct Window *window) {
 	if (window == NULL)
 		return;
 	wm.last_seat = seat;
+	seat->reveal_focus = canvas_grid != 0;
 	if (seat->focused_window != window || canvas_offscreen(window))
 		seat->warp = true;
 	record_focus(seat, window);
@@ -530,6 +537,9 @@ extern void manage_seat_focus(struct Seat *seat) {
 	}
 	struct Window *focus = seat_window(seat);
 
+	if ((seat->warp || seat->reveal_focus) && focus && !seat->op_window && !wm.locked)
+		canvas_reveal(focus);
+	seat->reveal_focus = false;
 	// Never send typing to a window that has been panned completely away.
 	if (focus && !seat->warp && !seat->op_window && canvas_offscreen(focus)) {
 		seat->focused_window = NULL;
@@ -551,12 +561,9 @@ extern void manage_seat_focus(struct Seat *seat) {
 		unfullscreen_window(focus);
 	}
 
-	if (seat->warp && focus && !seat->op_window && !wm.locked)
-		canvas_reveal(focus);
-
 	// Warp the pointer to the focused window
 	if (pointer_follows_focus && seat->warp && !wm.locked && !seat->ls_focused &&
-	    !seat->op_window && focus && active_on_output(focus->space)) {
+	    !seat->op_window && focus && !(canvas_grid && focus->float_requested) && active_on_output(focus->space)) {
 		struct Rect r = focus->layout;
 		// New floating windows are centred after their first dimensions event.
 		if (focus->fullscreen || !r.width || !r.height)
@@ -590,8 +597,10 @@ void start_pointer_op(struct Seat *s, struct Window *w, uint32_t edges) {
 	w->reveal_start = 0;
 	if (w->space->output)
 		w->space->output->workspace_start = 0;
+	w->zoom_dx = w->zoom_dy = 0;
 	s->op_window = w;
 	s->op_dx = s->op_dy = 0;
+	s->edge_next = 0;
 	s->op_start_x = w->layout.x;
 	s->op_start_y = w->layout.y;
 	s->op_start_w = w->layout.width;
@@ -673,6 +682,10 @@ void manage_pointer_op(struct Seat *s) {
 	}
 finish:
 	if (s->op_release) {
+		if (w && s->dragged)
+			canvas_place(w, NULL);
+		if (w && canvas_grid && !s->op_edges)
+			s->reveal_focus = true;
 		if (s->op_started)
 			river_seat_v1_op_end(s->obj);
 		s->op_window = NULL;
@@ -686,7 +699,7 @@ extern void manage_space(struct Space *space) {
 	if (output == NULL)
 		return;
 
-	if (space->layout != NULL)
+	if (!canvas_grid && space->layout != NULL)
 		space->layout(space, output->windowed);
 
 	struct Window *window;

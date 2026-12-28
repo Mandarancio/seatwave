@@ -175,10 +175,20 @@ class TestAppearance(unittest.TestCase):
         self.assertEqual(snapshot["animation_speed"], 150)
         self.assertEqual(snapshot["workspaces"], 1)
 
+    def test_canvas_depth(self):
+        start = wallpaper.canvas_offsets(0, 0, 1280, 720)
+        moved = wallpaper.canvas_offsets(140, -80, 1280, 720)
+        self.assertEqual(moved[2:], (10, 20))
+        self.assertTrue(0 < moved[0]-start[0] < 140)
+        self.assertTrue(0 < start[1]-moved[1] < 80)
+        for x in (-1000000, 1000000):
+            dx, dy, _, _ = wallpaper.canvas_offsets(x, x, 1280, 720)
+            self.assertTrue(0 <= dx <= 154 and 0 <= dy <= 86)
+
     def test_canvas_preferences(self):
         self.assertFalse(appearance.read()["canvas"])
         appearance.update(canvas=True, canvas_grid=5)
-        appearance.update(workspaces=1)
+        appearance.update(workspaces=4)
         prefs = appearance.read()
         panels = panel_status.Panels.__new__(panel_status.Panels)
         panels.path = appearance.PREFS.with_name("panels.json")
@@ -191,6 +201,11 @@ class TestAppearance(unittest.TestCase):
         self.assertTrue(snapshot["canvas"])
         self.assertEqual(snapshot["canvas_grid"], 5)
         self.assertEqual(snapshot["workspaces"], 1)
+        self.assertEqual(appearance.read()["workspaces"], 4)
+        with patch.object(panels, "tick"), patch.object(panel_status, "calendar_command"):
+            panels.configure(appearance.profiles(prefs), [], canvas=False, workspaces=prefs["workspaces"])
+        panels.publish()
+        self.assertEqual(json.loads(panels.path.read_text())["workspaces"], 4)
         with patch.object(touchpad, "PATH", appearance.PREFS.with_name("touchpad.conf")):
             touchpad.write({"swipe-up": "overview", "pinch-out": "canvas"})
             self.assertEqual(touchpad.read()["swipe-up"], "overview")

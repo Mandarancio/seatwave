@@ -64,7 +64,8 @@ def batteries(root=Path("/sys/class/power_supply")):
                 state = f"Plugged in · Charge limit {limit}%"
             else:
                 state = "Plugged in · " + (state or "On AC power")
-        yield dict(short=icon, text=f"{icon} {capacity}%", width=68, tip=f"{path.name} · {state} · {capacity}%")
+        yield dict(short=icon, text=f"{icon} {capacity}%", width=68, click=["mpx-settings", "--power"],
+                   tip=f"{path.name} · {state} · {capacity}%")
 
 
 def calendar_command(app_id):
@@ -302,7 +303,8 @@ class Panels:
                   canvas=False, canvas_grid=10):
         self.canvas = canvas
         self.canvas_grid = 5 if canvas_grid == 5 else 10
-        self.workspaces = workspaces
+        self.canvas_drags = {}
+        self.workspaces = 1 if canvas else workspaces
         self.animation_speed = animation_speed
         self.animations = animations
         self.calendar = calendar_command(calendar_app)
@@ -344,7 +346,7 @@ class Panels:
         data = json.dumps(dict(panel_profiles=self.layouts, status=self.status,
                                animations=self.animations, animation_speed=self.animation_speed,
                                workspaces=self.workspaces, canvas=self.canvas,
-                               canvas_grid=self.canvas_grid))
+                               canvas_grid=self.canvas_grid, canvas_drags=self.canvas_drags))
         if self.last != data:
             save_file(self.path, data)
             self.last = data

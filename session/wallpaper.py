@@ -1,5 +1,7 @@
 """Desktop backgrounds shared by the preview and the layer-shell client."""
 from pathlib import Path
+import struct
+import tempfile
 
 import cairo
 from gi.repository import Gtk
@@ -79,3 +81,83 @@ def lock_background(prefs, target):
     temporary = target.with_suffix(".tmp")
     surface.write_to_png(str(temporary))
     temporary.replace(target)
+
+
+def canvas_offsets(x, y, width, height):
+    """The dots travel with windows. The more distant wallpaper moves slowly."""
+    import math
+    # Keep a small overscan on every edge, even after long trips across the canvas.
+    def drift(distance, size):
+        margin = max(1, round(size * 0.06))
+        return round(margin * (1 + math.sin(distance / (margin * 12))))
+
+    return drift(x, width), drift(y, height), -x % 30, -y % 30
+
+
+class CanvasBackground(Gtk.DrawingArea):
+    def __init__(self, prefs):
+        super().__init__()
+        self.prefs = prefs
+        self.offset = (0, 0)
+        self.size = None
+        self.set_draw_func(self.paint)
+
+    def move(self, x, y):
+        if self.offset != (x, y):
+            self.offset = x, y
+            self.queue_draw()
+
+    def prepare(self, width, height):
+        from gi.repository import Gdk, GdkPixbuf, GLib
+
+        self.image = cairo.ImageSurface(cairo.FORMAT_RGB24, width, height)
+        cr = cairo.Context(self.image)
+        cr.save()
+        draw(None, cr, width, height, self.prefs["accent"])
+        cr.restore()
+        path = self.prefs["wallpaper"]
+        if path and Path(path).is_file():
+            fit = self.prefs["fit"]
+            try:
+                pix = GdkPixbuf.Pixbuf.new_from_file_at_scale(path, width, height, fit != "fill")
+            except GLib.Error:
+                return
+            scale = max(width / pix.get_width(), height / pix.get_height()) if fit == "cover" else 1
+            cr.translate((width - scale*pix.get_width())/2, (height - scale*pix.get_height())/2)
+            cr.scale(scale, scale)
+            Gdk.cairo_set_source_pixbuf(cr, pix, 0, 0)
+            cr.paint()
+
+    def save_frame(self, path):
+        """Keep the current wallpaper visible until GTK paints the new viewport."""
+        if not self.size:
+            return
+        width, height = self.size
+        frame = cairo.ImageSurface(cairo.FORMAT_RGB24, width, height)
+        cr = cairo.Context(frame)
+        cr.scale(width/self.get_width(), height/self.get_height())
+        self.paint(self, cr, self.get_width(), self.get_height())
+        frame.flush()
+        with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as tmp:
+            tmp.write(struct.pack("=II", width, height))
+            tmp.write(frame.get_data())
+        Path(tmp.name).replace(path)
+
+    def paint(self, area, cr, width, height):
+        # Reuse the initial wallpaper texture across scale changes. In
+        # particular, never reload a large photo while the display resizes.
+        if self.size is None:
+            self.size = width, height
+            self.prepare(width + 2*max(1, round(width*0.06)), height + 2*max(1, round(height*0.06)))
+        base_w, base_h = self.size
+        dx, dy, gx, gy = canvas_offsets(*self.offset, base_w, base_h)
+        cr.save()
+        cr.scale(width/base_w, height/base_h)
+        cr.set_source_surface(self.image, -dx, -dy)
+        cr.paint()
+        cr.restore()
+        cr.set_source_rgba(0.88, 0.95, 1, 0.32)
+        for y in range(gy, height+1, 30):
+            for x in range(gx, width+1, 30):
+                cr.rectangle(x-1, y-1, 2, 2)
+        cr.fill()

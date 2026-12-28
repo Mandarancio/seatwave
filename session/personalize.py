@@ -71,21 +71,24 @@ class Canvas(Page):
         self.grid.set_sensitive(enabled.get_active())
         enabled.connect("notify::active", lambda w, _: self.change("canvas", w.get_active()))
         self.append(line(text("Infinite canvas  ·  Experimental"), enabled))
-        self.append(line(text("Snap floating windows to grid"), self.grid))
-        note = text("Each workspace gets a pannable desktop. Set Workspaces to 1 in Appearance "
-                    "to use one canvas. Turning this off brings floating windows back on screen.")
+        self.append(line(text("Snap windows to grid"), self.grid))
+        note = text("One canvas per display replaces workspaces and tiling. New windows open "
+                    "beside the focused window. Turn this off to restore your previous layout.")
         note.set_wrap(True)
         note.add_css_class("hint")
         self.append(note)
         self.append(Gtk.Separator())
         for keys, description in (
-                ("Meta + W", "Find a window across all workspaces"),
+                ("Meta + arrows", "Focus the nearest window"),
+                ("Meta + scroll  /  two-finger pinch", "Zoom the canvas"),
+                ("Meta + plus  /  Meta + minus", "Zoom in or out"),
+                ("Meta + 0", "Reset canvas zoom"),
                 ("Meta + Z", "Open the canvas map"),
                 ("Meta + Ctrl + arrows", "Pan the desktop"),
                 ("Scroll  /  drag", "Zoom the map or move a window"),
-                ("Drag the background", "Pan the map"),
+                ("Drag the background", "Pan the desktop or map"),
                 ("G  /  0", "Arrange in a grid or fit all windows"),
-                ("Enter  /  Esc", "Go to the view or cancel")):
+                ("Enter  /  Esc", "Visit map centre or close")):
             self.append(line(text(description), Gtk.Label(label=keys)))
         self.append(self.status)
 
@@ -128,14 +131,26 @@ class Wallpaper(Page):
         self.speed = options([f"{r}%" for r in rates], rates.index(rate) if rate in rates else 2,
                              lambda i: self.set_speed(rates[i]))
         self.speed.set_sensitive(self.prefs["animations"])
-        spaces = options(["1 (off)", *map(str, range(2, 10))], self.prefs["workspaces"]-1,
+        self.syncing_spaces = False
+        self.spaces = spaces = options(["1 (off)", *map(str, range(2, 10))], self.prefs["workspaces"]-1,
                          lambda i: self.set_workspaces(i+1))
-        spaces.set_tooltip_text("Windows on removed workspaces move to a remaining workspace.")
         self.append(line(text("Animation speed"), self.speed, text("Workspaces"), spaces))
         self.footer("Apply wallpaper", lambda: self.save("wallpaper", "fit", "accent", "icons"))
         self.refresh()
 
+    def update_workspaces(self):
+        prefs = style.read()
+        canvas = prefs["canvas"]
+        self.syncing_spaces = True
+        self.spaces.set_selected(0 if canvas else prefs["workspaces"]-1)
+        self.syncing_spaces = False
+        self.spaces.set_sensitive(not canvas)
+        self.spaces.set_tooltip_text("Workspaces are suspended while Canvas is enabled." if canvas else
+                                     "Windows on removed workspaces move to a remaining workspace.")
+
     def set_workspaces(self, count):
+        if self.syncing_spaces:
+            return
         self.prefs["workspaces"] = count
         self.save("workspaces")
 

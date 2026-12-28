@@ -16,4 +16,5 @@ if command -v wlr-randr >/dev/null 2>&1; then
 fi
 mpx-desktop &
 # Keep the ext-session-lock client alive until the user unlocks.
-swayidle -w timeout 600 'mpx-lock' before-sleep 'mpx-lock' &
+swayidle -w before-sleep 'mpx-lock' &
+python3 "$base/power.py" >"$cache/river-power.log" 2>&1 &

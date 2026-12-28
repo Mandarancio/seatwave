@@ -264,6 +264,10 @@ extern void binding_change_main_depth(struct Seat *seat, union Arg arg) {
 // Only consider tiles facing the requested edge. Prefer the closest edge,
 // then the greatest shared span when several rows border the same window.
 void binding_focus_tile(struct Seat *seat, union Arg arg) {
+	if (canvas_grid) {
+		canvas_focus(seat, arg.i);
+		return;
+	}
 	struct Window *from = seat_window(seat), *w, *best = NULL;
 	if (!from || from->floating || from->fullscreen || from->space->layout != tiled_layout)
 		return;
@@ -403,6 +407,17 @@ extern void binding_move_to_next_idle_space(struct Seat *seat, union Arg arg) {
 
 // "Core" functions defining and dispatching bindings
 
+static void keyboard_zoom(struct Seat *seat, union Arg arg) {
+	if (arg.i)
+		canvas_zoom_live(seat, canvas_scroll_factor(-15.*arg.i));
+	else
+		canvas_reset_zoom(seat);
+}
+
+static void canvas_modifier(struct Seat *seat, union Arg arg) {
+	seat->canvas_meta = true;
+}
+
 static void xkb_binding_handle_pressed(void *data, struct river_xkb_binding_v1 *obj) {
 	struct XkbBinding *binding = data;
 	if (wm.locked)
@@ -411,7 +426,11 @@ static void xkb_binding_handle_pressed(void *data, struct river_xkb_binding_v1 *
 	binding->dispatch(binding->seat, binding->arg);
 }
 
-static void xkb_binding_handle_released(void *data, struct river_xkb_binding_v1 *obj) {}
+static void xkb_binding_handle_released(void *data, struct river_xkb_binding_v1 *obj) {
+	struct XkbBinding *binding = data;
+	if (binding->dispatch == canvas_modifier)
+		binding->seat->canvas_meta = false;
+}
 
 const struct river_xkb_binding_v1_listener river_xkb_binding_listener = {
 	.pressed = xkb_binding_handle_pressed,
@@ -431,7 +450,33 @@ static void xkb_binding_create(struct Seat *seat, uint32_t mods, xkb_keysym_t ke
 }
 
 extern void init_xkb_bindings(struct Seat *seat) {
+	if (canvas_grid) {
+		// Respect explicit shortcuts, including layouts with an unshifted plus.
+		const int meta = RIVER_SEAT_V1_MODIFIERS_MOD4;
+		const int shift = RIVER_SEAT_V1_MODIFIERS_SHIFT;
+		const struct { int mod, key, step; } keys[] = {
+			{meta, XKB_KEY_0, 0}, {meta, XKB_KEY_minus, -1}, {meta, XKB_KEY_plus, 1},
+			{meta|shift, XKB_KEY_plus, 1}, {meta, XKB_KEY_equal, 1},
+			{meta, XKB_KEY_KP_Add, 1}, {meta, XKB_KEY_KP_Subtract, -1},
+		};
+		for (size_t i = 0; i < G_N_ELEMENTS(keys); i++) {
+			bool bound = false;
+			for (struct Binddef *b = active_binds; b->dispatch; b++)
+				if (b->key == keys[i].key && b->mod == keys[i].mod)
+					bound = true;
+			if (!bound)
+				xkb_binding_create(seat, keys[i].mod, keys[i].key, keyboard_zoom,
+				                   (union Arg){.i = keys[i].step});
+		}
+		xkb_binding_create(seat, 0, XKB_KEY_Super_L, canvas_modifier, (union Arg){0});
+		xkb_binding_create(seat, 0, XKB_KEY_Super_R, canvas_modifier, (union Arg){0});
+	}
 	for (struct Binddef *b = active_binds; b->dispatch; b++) {
+		if (canvas_grid && (b->dispatch == binding_toggle_floating ||
+		    b->dispatch == binding_toggle_monocle || b->dispatch == binding_change_split_ratio ||
+		    b->dispatch == binding_change_main_depth || b->dispatch == binding_move_next ||
+		    b->dispatch == binding_move_prev || (b->dispatch == binding_snap && b->arg.i != MAXIMIZE)))
+			continue;
 		if (!canvas_grid && (b->dispatch == binding_pan ||
 		    (b->dispatch == binding_view && b->arg.i == VIEW_CANVAS)))
 			continue;
@@ -462,6 +507,7 @@ extern void manage_xkb_bindings(struct Seat *seat) {
 }
 
 extern void remove_xkb_bindings(struct Seat *seat) {
+	seat->canvas_meta = false;
 	struct XkbBinding *binding, *tmp;
 	wl_list_for_each_safe(binding, tmp, &seat->xkb_bindings, link) {
 		river_xkb_binding_v1_destroy(binding->obj);
@@ -471,6 +517,7 @@ extern void remove_xkb_bindings(struct Seat *seat) {
 }
 
 extern void lock_xkb_bindings(struct Seat *seat) {
+	seat->canvas_meta = false;
 	struct XkbBinding *binding;
 	wl_list_for_each(binding, &seat->xkb_bindings, link)
 		binding->manage = BINDING_MANAGE_DISABLE;

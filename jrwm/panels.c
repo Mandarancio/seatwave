@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include <glib.h>
+#include <math.h>
 #include <json-c/json.h>
 #include <sys/inotify.h>
 #include <unistd.h>
@@ -46,6 +47,8 @@ void panel_read(void) {
 	int grid = json_object_get_int(json_object_object_get(preferences, "canvas_grid"));
 	canvas_grid = json_object_get_boolean(json_object_object_get(preferences, "canvas")) ?
 	              (grid == 5 ? 5 : 10) : 0;
+	if (canvas_grid)
+		static_spaces = 1;
 }
 
 json_object *panel_status(void) {
@@ -57,7 +60,30 @@ bool panel_flag(json_object *obj, const char *name, bool fallback) {
 	return value ? json_object_get_boolean(value) : fallback;
 }
 
+// GTK owns the wallpaper. Its per-output drag totals survive coalesced
+// filesystem events. Consume each movement only once, including on refresh.
+static void background_pan(struct Output *o) {
+	if (!canvas_grid || !o->connector || !o->active)
+		return;
+	json_object *drags = json_object_object_get(preferences, "canvas_drags");
+	json_object *drag = json_object_object_get(drags, o->connector);
+	if (!drag)
+		return;
+	int64_t id = json_object_get_int64(json_object_object_get(drag, "id"));
+	if (id != o->pan_id) {
+		o->pan_id = id;
+		o->pan_x = o->pan_y = 0;
+	}
+	int x = canvas_snap(json_object_get_int(json_object_object_get(drag, "x")));
+	int y = canvas_snap(json_object_get_int(json_object_object_get(drag, "y")));
+	if (!wm.locked && (o->pan_x != x || o->pan_y != y))
+		canvas_pan(o->active, o->pan_x-x, o->pan_y-y);
+	o->pan_x = x;
+	o->pan_y = y;
+}
+
 void panel_layout(struct Output *o) {
+	background_pan(o);
 	json_object *profiles = json_object_object_get(preferences, "panel_profiles");
 	json_object *profile = json_object_object_get(profiles, o->connector ? o->connector : "*");
 	if (!profile)
@@ -76,6 +102,8 @@ void panel_layout(struct Output *o) {
 		int height = json_object_get_int(json_object_object_get(bar, "height"));
 		if (height != 36 && height != 42 && height != 52)
 			height = PANEL;
+		p->draw_height = height;
+		height = MAX(1, (int)round(height/(o->ui_scale ?: 1.)));
 		p->height = panel_flag(bar, "enabled", true) && height < o->windowed.height ? height : 0;
 		o->windowed.height -= p->height;
 		p->y = o->windowed.y + (p->top ? 0 : o->windowed.height);
@@ -110,4 +138,42 @@ void panel_output(struct Output *o, struct wl_registry *registry, uint32_t id) {
 	};
 	o->display = wl_registry_bind(registry, id, &wl_output_interface, 4);
 	wl_output_add_listener(o->display, &events, o);
+}
+
+char *canvas_frame_path(struct Output *o) {
+	g_autofree char *dir = panel_directory();
+	g_autofree char *base = g_path_get_basename(o->connector);
+	g_autofree char *file = g_strconcat(base, ".rgb", NULL);
+	return g_build_filename(dir, file, NULL);
+}
+
+// Publish cumulative offsets, so skipped frames never lose a pan. Use a
+// separate directory to avoid waking the panel configuration watcher.
+void canvas_publish(void) {
+	static char *last;
+	if (!canvas_grid && last && !*last)
+		return;
+	json_object *state = json_object_new_object();
+	struct Output *o;
+	wl_list_for_each(o, &wm.outputs, link) {
+		if (!canvas_grid || !o->connector)
+			continue;
+		json_object *view = json_object_new_object();
+		json_object_object_add(view, "x", json_object_new_int64(o->canvas_x));
+		json_object_object_add(view, "y", json_object_new_int64(o->canvas_y));
+		json_object_object_add(view, "scale", json_object_new_double(o->canvas_scale ?: 1.));
+		json_object_object_add(state, o->connector, view);
+	}
+	const char *data = json_object_to_json_string(state);
+	if (g_strcmp0(data, last)) {
+		g_autofree char *dir = panel_directory();
+		g_autofree char *folder = g_build_filename(dir, "canvas", NULL);
+		g_autofree char *path = g_build_filename(folder, "view.json", NULL);
+		g_mkdir_with_parents(folder, 0700);
+		if (g_file_set_contents_full(path, data, -1, G_FILE_SET_CONTENTS_CONSISTENT, 0600, NULL)) {
+			g_free(last);
+			last = g_strdup(canvas_grid ? data : "");
+		}
+	}
+	json_object_put(state);
 }

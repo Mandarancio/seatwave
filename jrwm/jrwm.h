@@ -67,7 +67,7 @@ struct Space {
 struct Panel {
 	struct Surface *surface;
 	struct json_object *config;
-	int y, height, page;
+	int y, height, draw_height, page;
 	bool top, compact;
 };
 
@@ -82,6 +82,18 @@ struct Output {
 	char *connector;
 	struct Panel *panels;
 	int panel_count, menu_panel, menu_x;
+	double canvas_scale, anchor_x, anchor_y, residual_x, residual_y;
+	int64_t canvas_x, canvas_y, zoom_time;
+	struct Rect viewport;
+	int base_width;
+	bool zoom_reflow;
+	int64_t warp_after;
+	double ui_scale;
+	int64_t cover_until, cover_stamp;
+	struct Surface *cover;
+	struct Seat *zoom_seat;
+	int64_t pan_id;
+	int pan_x, pan_y;
 	struct Surface *menu, *unzoom, *tip;
 	int app_page;
 	int category, selection, columns, page_size;
@@ -132,6 +144,12 @@ struct Window {
 	struct Rect layout;
 
 	struct Space *space;    // Non-null
+	struct Window *canvas_anchor;
+	int zoom_dx, zoom_dy;
+	struct Space *home;
+	struct Rect home_layout, home_restore;
+	enum Snap home_snap;
+	bool home_floating, home_return;
 };
 
 enum ViewMode { VIEW_NONE, VIEW_OVERVIEW, VIEW_CANVAS };
@@ -158,9 +176,16 @@ struct Seat {
 	struct wl_seat *input;
 	char *name;  // Wayland seat name for clipboard selection
 	struct wl_pointer *pointer;
+	struct wl_cursor_theme *cursor_theme;
+	struct wl_surface *cursor_surface;
+	struct wl_cursor *cursor;
+	uint32_t enter_serial;
 	struct wl_keyboard *keys;
 	struct xkb_state *key_state;
-	struct Surface *hover, *preview;
+	struct Surface *hover, *preview, *scroll_surface;
+	bool canvas_meta;
+	double pending_zoom;
+	int64_t zoom_reset;
 	int x, y;
 	uint32_t last_click;
 	struct Window *last_title;
@@ -170,6 +195,8 @@ struct Seat {
 	struct Window *switch_target;
 	struct Window *desktop_focus; // Focus before Show desktop
 	bool op_release, dragged;
+	int64_t edge_next;
+	bool reveal_focus;
 	bool warp;              // Warp pointer to focused window
 	bool moved;             // The pointer has moved since last manage
 	struct Window *entered; // This window has been entered
@@ -241,6 +268,8 @@ void reconcile_workspaces(void);
 
 
 // desktop.c
+int frame_edges(int edge, bool csd, int width, int height, int x, int y);
+const char *frame_cursor(int edges, bool button);
 void desktop_global(struct wl_registry *, uint32_t, const char *, uint32_t);
 bool desktop_ready(void);
 bool desktop_focus_menu(struct Seat *);
@@ -248,8 +277,19 @@ void record_focus(struct Seat *, struct Window *);
 extern int canvas_grid;
 bool canvas_window(struct Window *);
 int canvas_snap(int);
+bool canvas_edge_pan(struct Seat *, int64_t now);
 void canvas_pan(struct Space *, int, int);
 void canvas_reveal(struct Window *);
+void canvas_place(struct Window *, struct Window *);
+void canvas_sync(int previous_grid);
+void canvas_focus(struct Seat *, int edge);
+void canvas_reflow(struct Output *);
+void canvas_viewport(struct Output *);
+void canvas_publish(void);
+char *canvas_frame_path(struct Output *);
+void canvas_reset_zoom(struct Seat *);
+double canvas_scroll_factor(double);
+bool canvas_zoom_live(struct Seat *, double factor);
 void canvas_zoom(struct Navigation *, double, int, int);
 void canvas_fit(struct Seat *);
 void canvas_arrange(struct Seat *);
@@ -315,7 +355,8 @@ extern void render_space(struct Space *);
 
 // animation.c. Negative timestamps start a transition on its first visible frame.
 void animation_configure(bool enabled, int speed);
-void animation_frame(void);
+int64_t animation_frame(void);
+void schedule_frame(void);
 double animation_remaining(int64_t elapsed_us);
 double animation_step(int64_t *start);
 int animation_timeout(void);
@@ -330,6 +371,7 @@ struct Gesture {
 	enum GestureAction left, right, up, down, inward, outward;
 	double dx, dy, scale;
 };
+double pinch_zoom(struct Gesture *, double scale);
 enum GestureAction gesture_action(struct Gesture);
 bool apply_gesture(struct Seat *, enum GestureAction);
 void set_desktop_visible(struct Output *, bool);

@@ -3,7 +3,7 @@
 #include "jrwm.h"
 
 // All transitions in one River render sequence share the same clock.
-// Only schedule another manage sequence while something is still moving.
+// Edge scrolling uses this frame timer even with transitions turned off.
 static int64_t frame_time, deadline;
 static bool enabled = true;
 static int duration_us = 160000;
@@ -15,9 +15,14 @@ void animation_configure(bool value, int speed) {
 		deadline = 0;
 }
 
-void animation_frame(void) {
+int64_t animation_frame(void) {
 	frame_time = g_get_monotonic_time();
 	deadline = 0;
+	return frame_time;
+}
+
+void schedule_frame(void) {
+	deadline = frame_time + 16667;
 }
 
 double animation_remaining(int64_t elapsed_us) {
