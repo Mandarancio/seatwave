@@ -8,7 +8,7 @@ from unittest.mock import patch
 import appearance
 import panel_status
 
-popup = runpy.run_path(str(Path(__file__).with_name("mpx-devices")))
+popup = runpy.run_path(str(Path(__file__).with_name("seatwave-devices")))
 read = popup["read"]
 
 
@@ -20,7 +20,7 @@ class DeviceTest(unittest.TestCase):
         with patch.object(panel_status, "command", side_effect=["Powered: yes", "panel,40%,123"]):
             result = panel_status.sample({"bluetooth", "brightness", "network"})
         for key in result:
-            self.assertEqual(result[key][0]["click"], ["mpx-devices", key])
+            self.assertEqual(result[key][0]["click"], ["seatwave-devices", key])
         self.assertEqual(result["brightness"][0]["percent"], "40%")
         self.assertEqual(result["brightness"][0]["down"][-1], "5%-")
         self.assertEqual(result["bluetooth"][0]["tip"], "Bluetooth on")

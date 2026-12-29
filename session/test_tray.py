@@ -8,7 +8,7 @@ from gi.repository import Gio, GLib
 
 from panel_status import Tray
 
-tray = runpy.run_path(str(Path(__file__).with_name("mpx-tray")))
+tray = runpy.run_path(str(Path(__file__).with_name("seatwave-tray")))
 
 
 class TestTray(unittest.TestCase):

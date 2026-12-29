@@ -10,7 +10,7 @@ from popup import create_popup
 def main(args):
     connector, _, _, x, top, bottom, edge = args
     Gtk, Gdk, _, loop, window, scroll = create_popup(
-        "mpx-volume", connector, int(x), int(top), int(bottom), edge == "bottom")
+        "seatwave-volume", connector, int(x), int(top), int(bottom), edge == "bottom")
     sink = "@DEFAULT_SINK@"
     status, = sample({"pulseaudio"})["pulseaudio"]
     level = status["percent"]

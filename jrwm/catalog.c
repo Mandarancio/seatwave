@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+#include <stdbool.h>
 #include "catalog.h"
 
 // Prefer specific freedesktop categories to generic Utility/System tags.

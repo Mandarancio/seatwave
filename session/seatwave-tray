@@ -33,7 +33,7 @@ def select(bus, dest, path, number):
 
 def popup(bus, dest, path, connector, x, top, bottom, above):
     from popup import create_popup
-    Gtk, Gdk, Pango, loop, window, scroll = create_popup("mpx-tray", connector, x, top, bottom, above)
+    Gtk, Gdk, Pango, loop, window, scroll = create_popup("seatwave-tray", connector, x, top, bottom, above)
     parents = [0]
 
     def back(*_):

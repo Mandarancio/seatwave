@@ -1,18 +1,19 @@
-# MPX River desktop
+# Seatwave
 
-MPX River is a window manager and desktop shell for the River compositor.
+Seatwave is a window manager and desktop shell for the River compositor.
 It provides a stacking desktop with independent keyboard focus
 for up to six named mouse and keyboard pairs. Everyone shares the same applications,
 files, workspace layout and session lock. Use it with trusted participants.
 
-[Arch Linux](#arch-linux) · [Fedora](#fedora) · [Build and launch](#build-and-launch) · [X11 apps](#run-x11-apps) · [Panels](#configure-panels) · [Seats](#pair-devices) · [Displays](#arrange-displays) · [Roadmap](ROADMAP.md)
+[Install](#install-and-start) · [Debian and Ubuntu](#debian-and-ubuntu) · [Arch Linux](#arch-linux) · [Fedora](#fedora) · [Build and launch](#build-and-launch) · [X11 apps](#run-x11-apps) · [Panels](#configure-panels) · [Seats](#pair-devices) · [Displays](#arrange-displays) · [Roadmap](ROADMAP.md)
 
-[![Two seats type in separate windows, drag them simultaneously and exchange focus](media/mpx-river.webp)](media/mpx-river.mp4?raw=true)
+[![Two seats type in separate windows, drag them simultaneously and exchange focus](media/seatwave.webp)](media/seatwave.mp4?raw=true)
 
-**[Watch the desktop walkthrough](media/mpx-river.mp4?raw=true)** · 4 min 30 s · MP4 · 1440 × 900 · Silent with on-screen instructions
+**[Watch the desktop walkthrough](media/seatwave.mp4?raw=true)** · 4 min 43 s · MP4 · 1440 × 900 · Silent with on-screen instructions
 
 The preview shows two virtual keyboards and pointers driving independent seats
-in a nested River session. The full video includes 12 chapters.
+in a nested River session. The full video includes 12 chapters. The swipes replay simulated
+three-finger input through Seatwave’s gesture handler.
 
 <details>
 <summary>Walkthrough chapters</summary>
@@ -22,31 +23,67 @@ in a nested River session. The full video includes 12 chapters.
 | 0:00 | Type, move windows and exchange focus on two seats |
 | 0:20 | Pair a keyboard and mouse in Settings |
 | 0:28 | Launch apps, stack tabs, tile and link windows |
-| 0:55 | Switch workspaces and search the overview |
-| 1:06 | Save an activity, undo a move and restore a layout |
-| 1:24 | Choose a window mode |
-| 1:29 | Swap windows in Mosaic and see overflow move to a new workspace |
-| 1:59 | Stack tabs, split columns and resize rows in Scroll |
-| 2:37 | Watch Canvas fill nearby gaps, then pan, rearrange previews and zoom to fit |
-| 3:26 | Change the wallpaper and add a panel |
-| 3:40 | Configure defaults, gestures, displays, power and keybindings |
-| 4:02 | Use panel controls, notifications and the shared lock |
+| 0:55 | Swipe horizontally with three fingers, Ctrl-drag to another workspace and search the map |
+| 1:14 | Save an activity, undo a move and restore a layout |
+| 1:32 | Choose a window mode |
+| 1:37 | Swap windows in Mosaic and see overflow move to a new workspace |
+| 2:07 | Stack tabs, split columns, resize rows and swipe vertically in Scroll |
+| 2:50 | Watch Canvas fill nearby gaps, then pan, rearrange previews and zoom to fit |
+| 3:39 | Change the wallpaper and add a panel |
+| 3:52 | Configure defaults, gestures, displays, power and keybindings |
+| 4:15 | Use panel controls, notifications and the shared lock |
 
 </details>
 
 ## Install and start
 
-Use **River 0.5.x** with the separate MPX window manager. River Classic
-0.3.x cannot run MPX. The compositor must expose `river_window_manager_v1`
+Use **River 0.5.x** with Seatwave. River Classic
+0.3.x cannot run Seatwave. The compositor must expose `river_window_manager_v1`
 version 4 or later, `river_layer_shell_v1`, `river_xkb_bindings_v1` and
 `river_input_manager_v1`. The screenshots come from a nested River 0.5.2
-session on Arch Linux. The Fedora package list was checked against Fedora's
-index, but the session has not been tested on Fedora.
+session on Arch Linux. A clean Debian 13 container passed the build, tests
+and user installation. Ubuntu 26.04 resolved the package list in an APT
+simulation. The Fedora list was checked against the package index. Full
+desktop sessions on those three distributions are still untested.
 
 Choose your distribution below. These instructions assume a working graphics
 stack and a normal user account. Keep your existing desktop available for
 the first test. The commands include Foot as a native Wayland terminal
 and Thunar for desktop folders. You can keep another default file manager.
+
+Run the following as your regular user on Arch, Fedora 44+,
+Debian 13 or Ubuntu 26.04. Install Git and sudo first if needed.
+
+```sh
+git clone https://github.com/Mandarancio/seatwave.git
+cd seatwave
+./install.sh --print-deps
+./install.sh --setup
+```
+
+Setup requests sudo for the distribution package manager, then builds,
+tests and installs Seatwave under your home directory. On Arch this includes
+a full system update. Review package conflicts before confirming. For a
+manual installation, run `./install.sh --print-deps fedora` (or `arch`,
+`debian`, `ubuntu`) and install the listed packages yourself, then follow
+[Build and launch](#build-and-launch). Use Rust 1.85+ and system Python.
+
+### Debian and Ubuntu
+
+The APT list includes [GTK4 layer shell](https://packages.debian.org/trixie/introspection/gir1.2-gtk4layershell-1.0).
+Enable Universe on Ubuntu. Install **River separately** on these releases.
+Use an existing River 0.5.x with `RIVER_BIN`, or, if you already use Nix,
+[build](https://nix.dev/manual/nix/stable/command-ref/new-cli/nix3-build)
+the [River package](https://github.com/NixOS/nixpkgs/blob/nixos-unstable/pkgs/by-name/ri/river/package.nix)
+after setup. The launcher detects this local link automatically.
+
+```sh
+nix --extra-experimental-features 'nix-command flakes' build \
+  --out-link "$HOME/.local/lib/seatwave/river-package" github:NixOS/nixpkgs/nixos-unstable#river
+~/.local/lib/seatwave/river-package/bin/river -version
+```
+
+Continue with step 3 of [Build and launch](#build-and-launch).
 
 ### Arch Linux
 
@@ -62,16 +99,7 @@ Review Pacman's proposed changes before accepting a replacement. If you need
 to keep Classic, use a separate compatible River build with `RIVER_BIN` below
 and omit `river` from the package command.
 
-```sh
-sudo pacman -Syu --needed base-devel git rust pkgconf wayland libxkbcommon libinput systemd-libs \
-  json-c gtk3 glib2 cairo pango river dbus python python-gobject python-cairo python-pillow \
-  gtk4 gtk4-layer-shell adwaita-cursors papirus-icon-theme ttf-nerd-fonts-symbols \
-  swaync swayidle gtklock swaylock wlr-randr libnotify xdg-utils xdg-user-dirs grim slurp wl-clipboard thunar gvfs \
-  nm-connection-editor pavucontrol libpulse foot
-```
-
-If you already use rustup with a recent stable toolchain, omit `rust` to
-keep that toolchain. Continue to [Build and launch](#build-and-launch).
+With rustup and a recent stable toolchain, omit `rust` from the manual list.
 
 ### Fedora
 
@@ -84,19 +112,9 @@ or omit `river` from the DNF command and select a separate 0.5.x build with
 and the layer-shell bindings ship with
 [gtk4-layer-shell](https://packages.fedoraproject.org/pkgs/gtk4-layer-shell/gtk4-layer-shell/).
 
-```sh
-dnf --refresh info river
-sudo dnf install git gcc make pkgconf-pkg-config rust cargo wayland-devel \
-  libxkbcommon-devel libinput-devel systemd-devel json-c-devel gtk3-devel glib2-devel cairo-devel pango-devel \
-  river dbus-daemon python3 python3-gobject python3-cairo python3-pillow gtk4 gtk4-layer-shell \
-  adwaita-cursor-theme papirus-icon-theme cascadia-code-nf-fonts \
-  SwayNotificationCenter swayidle swaylock wlr-randr libnotify xdg-utils xdg-user-dirs grim slurp wl-clipboard \
-  Thunar gvfs nm-connection-editor pavucontrol pulseaudio-utils foot
-```
-
 ### Build and launch
 
-1. Open a terminal in the extracted or cloned `mpx-river` directory, beside
+1. Open a terminal in the Seatwave repository, beside
    `install.sh`. Use the system Python outside a virtual environment. Check
    the compositor and build tools.
 
@@ -114,7 +132,7 @@ sudo dnf install git gcc make pkgconf-pkg-config rust cargo wayland-devel \
    make install
    ```
 
-   The installer writes `~/.local/lib/mpx-river/`, `~/.local/bin/mpx-river`
+   The installer writes `~/.local/lib/seatwave/`, `~/.local/bin/seatwave`
    and six cursor themes under `~/.local/share/icons/`. It creates
    `~/.config/river/seats.conf` only if absent and keeps your River init.
    Re-run both commands after updating the source.
@@ -124,27 +142,35 @@ sudo dnf install git gcc make pkgconf-pkg-config rust cargo wayland-devel \
    launcher as the same user. Starting plain `river` uses its own init.
 
    ```sh
-   ~/.local/bin/mpx-river
+   ~/.local/bin/seatwave
    ```
 
    If the console has no user D-Bus session, use
-   `dbus-run-session -- ~/.local/bin/mpx-river`. To select a separate
+   `dbus-run-session -- ~/.local/bin/seatwave`. To select a separate
    compositor, check its version and launch with
-   `RIVER_BIN=/path/to/river ~/.local/bin/mpx-river`.
+   `RIVER_BIN=/path/to/river ~/.local/bin/seatwave`.
 
 4. On the bottom panel, click **Apps** to open Foot. Click the gear for
-   **Settings → Seats**. Pair your devices, then log out and start MPX
+   **Settings → Seats**. Pair your devices, then log out and start Seatwave
    again to apply the assignments. **Apps → Log out → End session?**
    ends the shared session for everyone.
 
 The optional **Super+Return** and **Super+D** bindings launch Ghostty and
 Fuzzel. Use the Apps menu if those programs are absent.
 
+### Upgrading from MPX River
+
+Run `make install` as the same user. The launcher is now `~/.local/bin/seatwave`.
+Existing River configuration, device pairings and shortcuts still work. The
+installer keeps the old launcher and helper names available and copies saved
+activities to the Seatwave state directory on the first upgrade. You can
+update a custom River init to run `~/.local/lib/seatwave/river-init`.
+
 ## Run X11 apps
 
 River runs legacy X11 programs through [Xwayland](https://man.archlinux.org/man/Xwayland.1).
 Install the server and XTerm for a quick test. If River is running, log out
-and restart MPX after installing the server.
+and restart Seatwave after installing the server.
 
 **Arch Linux** uses [xorg-xwayland](https://archlinux.org/packages/extra/x86_64/xorg-xwayland/).
 
@@ -158,7 +184,13 @@ sudo pacman -S --needed xorg-xwayland xterm
 sudo dnf install xorg-x11-server-Xwayland xterm
 ```
 
-Open **Apps → Foot** inside MPX and run the following checks there. If
+On **Debian and Ubuntu**, install both packages with APT.
+
+```sh
+sudo apt-get install xwayland xterm
+```
+
+Open **Apps → Foot** inside Seatwave and run the following checks there. If
 you launched with a custom `RIVER_BIN`, check that same binary.
 
 ```sh
@@ -188,12 +220,12 @@ GDK_BACKEND=x11 your-gtk-app
 QT_QPA_PLATFORM=xcb your-qt-app
 ```
 
-Keep these overrides local to the application. The MPX shell needs Wayland.
+Keep these overrides local to the application. The Seatwave shell needs Wayland.
 For simultaneous input, test each program with both seats. The XTerm check
 verified one keyboard. Independent focus and numbered cursors in X11 apps
 can vary. Prefer native Wayland clients for shared work.
 
-If XTerm reports **Can't open display**, confirm you ran it inside MPX and
+If XTerm reports **Can't open display**, confirm you ran it inside Seatwave and
 that the selected River build supports Xwayland. The installed launcher
 uses River's default behavior. Remove [`-no-xwayland`](https://man.archlinux.org/man/extra/river/river.1.en)
 from any custom preview wrapper and restart the session.
@@ -202,16 +234,18 @@ from any custom preview wrapper and restart the session.
 
 | Symptom | Check |
 | --- | --- |
-| Missing desktop or unsupported protocol | Check the selected compositor with `"${RIVER_BIN:-river}" -version` and read the startup output on the console. Use the MPX launcher. |
+| Missing desktop or unsupported protocol | Check the selected compositor with `"${RIVER_BIN:-river}" -version` and read the startup output on the console. Use the Seatwave launcher. |
 | Missing GTK or Cairo imports | Run `python3 -c 'import gi, cairo'` with the distribution Python. Check the install commands for PyGObject, GTK 4.12+ and gtk4-layer-shell. |
-| Hidden panels or missing gear | Right-click empty desktop space, choose **MPX Settings → Panels**, select the display and turn on **Visible**. Choose **Apply panels**. |
+| Hidden panels or missing gear | Right-click empty desktop space, choose **Seatwave Settings → Panels**, select the display and turn on **Visible**. Choose **Apply panels**. |
 | Extra bars after upgrading | Check the selected display and **Shared defaults** in [Panels](#configure-panels). Customized layouts retain their bars. Remove any extra bar with the trash button and apply. |
 | Missing panel glyphs | Install the Nerd Font package for your distribution and restart the session. |
-| No display controls | Run `wlr-randr --json` inside MPX. The display editor needs JSON output. |
-| Missing notifications | Run only one notification daemon. MPX starts `swaync` itself. |
+| No display controls | Run `wlr-randr --json` inside Seatwave. The display editor needs JSON output. |
+| Missing notifications | Run only one notification daemon. Seatwave starts `swaync` itself. |
 | Input remains on seat D | Compare exact device names with [Pair devices](#pair-devices) and check `~/.cache/river-seat-config.log`. |
 
 ## Find and open apps
+
+[▶ Search the launcher and open X11 apps](media/features/apps.mp4?raw=true) · 0:07
 
 Press **Meta+A** or click **Apps** to open the launcher. Press **Meta+A**
 again to close it. The shortcut also works with all panels hidden.
@@ -221,7 +255,7 @@ or use the arrow keys and **Enter**. **Backspace** removes a character and
 **Esc** closes the launcher. The badge in the search bar identifies the seat
 whose keyboard controls it. Click the field with another pointer to take over.
 
-Find **MPX Settings** under **System Tools** or search for `wm settings`.
+Find **Seatwave Settings** under **System Tools** or search for `wm settings`.
 
 ![The Apps menu with All apps selected and Power next to Lock](screenshots/launcher.png)
 
@@ -241,6 +275,8 @@ inside each of Home, Documents, Downloads and Desktop.
 
 ## Window history and saved activities
 
+[▶ Save a layout, undo a move and restore an activity](media/features/activities.mp4?raw=true) · 0:18
+
 Press **Meta+Ctrl+Z** to undo a move, resize, snap, workspace transfer
 or grouping change. Each seat keeps up to 40 edits. Undo skips closed
 windows and respects later edits by other seats. Search for **Reopen**
@@ -258,8 +294,8 @@ Relaunching an app cannot recover unsaved work.
 
 Activities reuse open windows and can launch missing apps. They save
 window titles, app IDs, geometry, groups, workspaces, display positions and
-panel visibility under `$XDG_STATE_HOME/mpx-river/activities` (normally
-`~/.local/state/mpx-river/activities`). The current window mode still
+panel visibility under `$XDG_STATE_HOME/seatwave/activities` (normally
+`~/.local/state/seatwave/activities`). The current window mode still
 applies. Windows from missing displays move to available displays.
 Display modes and scaling stay unchanged. Apps handle their own documents.
 
@@ -267,12 +303,14 @@ Display modes and scaling stay unchanged. Apps handle their own documents.
 
 ## Personalize the desktop
 
+[▶ Change the wallpaper and animation settings](media/features/appearance.mp4?raw=true) · 0:07
+
 Click the gear on the panel or right-click the background and choose
-**MPX Settings**. The desktop menu also lets you open the Desktop folder,
+**Seatwave Settings**. The desktop menu also lets you open the Desktop folder,
 show or hide desktop icons, change wallpaper, configure displays, switch
 window modes and lock the screen.
 
-![Desktop menu with Window Modes highlighted](screenshots/desktop-menu.png)
+![Seatwave desktop menu](screenshots/desktop-menu.png)
 
 All seats share the desktop. Open **Appearance** to choose a colour preset
 or a local image. **Fill screen** crops the image, **Fit image** keeps the
@@ -298,7 +336,9 @@ remaining desktop.
 
 ### Default apps
 
-Open **Settings → Default apps** or run `mpx-settings --defaults`. Search
+[▶ Choose defaults and pin shortcuts](media/features/defaults.mp4?raw=true) · 0:06
+
+Open **Settings → Default apps** or run `seatwave-settings --defaults`. Search
 for an application, then choose **Apply defaults**. Only the categories
 you change are saved. The page uses your account’s desktop associations
 for web links and HTML, email links, calendars, folders, plain text, PDFs,
@@ -306,7 +346,7 @@ images, music and video. Hover over **Multiple apps** to see how individual
 formats are currently assigned. Choosing an app sets all listed formats
 in that row.
 
-**Terminal** changes the MPX **Meta+Return** shortcut. Custom commands and
+**Terminal** changes the Seatwave **Meta+Return** shortcut. Custom commands and
 unbound shortcuts stay under **Edit config**. To make the clock follow
 the calendar default, choose **System default** in **Panels**.
 
@@ -320,7 +360,7 @@ then click **Save shortcuts**. Every **Pinned apps** widget uses this list.
 Home, Trash, Settings and files in the XDG Desktop folder appear automatically
 when desktop icons are visible.
 
-![Shortcuts settings with three pinned apps and Firefox also on the desktop](screenshots/shortcuts.png)
+![Shortcuts settings and pinned apps](screenshots/shortcuts.png)
 
 Preferences live in `~/.config/river/desktop.json` or
 `$XDG_CONFIG_HOME/river/desktop.json`. Wallpaper images stay in their
@@ -330,6 +370,8 @@ the first frame. If the image disappears, the desktop uses the last
 selected preset.
 
 ## Configure panels
+
+[▶ Arrange widgets and add a second panel](media/features/panels.mp4?raw=true) · 0:07
 
 Each display starts with **one bottom panel**. Right-click the gear or open
 **Settings → Panels**. Every panel offers the same widgets and controls.
@@ -367,7 +409,7 @@ The battery percentage is visible by default. A plug indicates external power, a
 lightning bolt indicates charging. Hover for the charge limit when reached.
 
 Click the bell to open notification history or right-click for Do Not Disturb.
-MPX starts SwayNC with its own theme. The notification center and popups
+Seatwave starts SwayNC with its own theme. The notification center and popups
 leave room for the tallest stack of panels on each edge across active displays.
 This leaves your personal SwayNC configuration unchanged.
 
@@ -375,8 +417,10 @@ This leaves your personal SwayNC configuration unchanged.
 
 ### Quick Settings
 
+[▶ Adjust sound, brightness, Wi-Fi, Bluetooth and window modes](media/features/quick-settings.mp4?raw=true) · 0:18
+
 Click the sliders icon to open **Quick Settings** on that display.
-Right-click it for MPX Settings. On an existing panel, add **Quick settings**
+Right-click it for Seatwave Settings. On an existing panel, add **Quick settings**
 under **Settings → Panels** and apply the panel layout.
 
 The popup controls volume, output and microphone mute, backlight, Wi-Fi,
@@ -387,7 +431,7 @@ region screenshots. Press **Esc** or click outside to dismiss it.
 Unavailable devices or services dim their controls. Audio uses `pactl`,
 Wi-Fi uses `nmcli`, Bluetooth uses `bluetoothctl`, and quiet mode uses
 `swaync-client`. Night light runs `gammastep` at 3700 K in a systemd user
-service named `mpx-night-light.service` and needs Wayland gamma control.
+service named `seatwave-night-light.service` and needs Wayland gamma control.
 The detailed sound, network and Bluetooth links use `pavucontrol`,
 `nm-connection-editor` and `blueman-manager`.
 
@@ -427,14 +471,14 @@ use this layout.
    clock format and whether running windows show titles. Click **Apply panels**
    to save all edited layouts and see the result immediately.
 
-![Panel 1 selected with shortcuts and status widgets at the top and window controls at the bottom](screenshots/two-panels.png)
+![Settings with a second panel at the top](screenshots/two-panels.png)
 
 You can repeat a widget on several panels. Panels on the same edge stack
 from the screen edge inward in numbered order. The arrows beside **+ Add
 panel** change that order. The trash button removes the selected panel
 when more than one exists. Turn off **Visible** to hide a panel and keep
 its layout. If every panel is hidden, right-click empty desktop space and
-choose **MPX Settings**.
+choose **Seatwave Settings**.
 
 ### Display overrides and upgrades
 
@@ -448,6 +492,8 @@ default pair becomes a single bottom panel. Customized layouts retain their
 separate bars, and the former taskbar controls become ordinary widgets.
 
 ## Touchpad
+
+[▶ Configure gestures and see horizontal and vertical swipes](media/features/touchpad.mp4?raw=true) · 0:12
 
 Open **Settings → Touchpad** to adjust tap-to-click, natural scrolling,
 pointer speed and typing protection. **Apply touchpad** saves the choices
@@ -473,9 +519,18 @@ on the seat assigned in **Settings → Seats**. JrWM opens only devices marked
 as touchpads and leaves gesture delivery to applications intact. River's
 touchpad settings still work when direct device access is unavailable.
 
-## Pair devices
+## Multi-seat desktop
+
+[▶ Watch two people type, move windows and swap focus](media/features/multi-seat.mp4?raw=true) · 0:18
+
+Follow the red **1** and green **2** beside the cursors. Each keyboard types
+into the window with its matching seat badge.
 
 ![Seats 1 and 2 focused on Settings and Foot side by side, with matching badges on the shared bottom panel](screenshots/two-seats.png)
+
+## Pair devices
+
+[▶ Assign a keyboard and mouse to the same seat](media/features/pairing.mp4?raw=true) · 0:08
 
 Configured seats without any attached input devices do not receive keyboard
 focus or add a badge to a window. Their assignments remain available when
@@ -489,7 +544,7 @@ keyboard assigned.
 
 ![Seats settings with the nested X11 keyboard and pointer assigned to seat 1 and an offline keyboard assigned to seat 2](screenshots/seats.png)
 
-For manual setup, run `~/.local/lib/mpx-river/river-seat-config --list` inside
+For manual setup, run `~/.local/lib/seatwave/river-seat-config --list` inside
 River. Edit `~/.config/river/seats.conf` (or use `$XDG_CONFIG_HOME/river/`).
 The file uses one assignment per line, from `seat-a` through `seat-f`.
 
@@ -512,6 +567,8 @@ their own header bar and controls. Drag that header to snap the window.
 
 ## Arrange displays
 
+[▶ Position displays in Settings](media/features/displays.mp4?raw=true) · 0:03
+
 Open **Settings → Displays**.
 Select a connector in the list or click its rectangle. Set resolution, refresh,
 rotation and scale, then drag the displays into position. **Row**, **Column** and
@@ -531,6 +588,8 @@ The session restores confirmed layouts from `~/.config/river/outputs.json`
 To reset a bad profile, rename that file before starting River.
 
 ## Power management
+
+[▶ Configure sleep, lid and battery settings](media/features/power.mp4?raw=true) · 0:07
 
 Open **Settings → Power**, choose **Power** in the Apps menu or click the
 panel battery. The **Active** label follows the hardware. Use the selector
@@ -589,12 +648,14 @@ Choose **Status only** for a visual warning or **Notify only** for a
 notification. Other choices include Power saver, Lock screen and supported
 sleep modes. Waking at the same critical level does not trigger another
 suspend. Plugging in resets both alerts and applies the plugged-in profile.
-If that profile is **Unchanged**, MPX restores the previous profile when
+If that profile is **Unchanged**, Seatwave restores the previous profile when
 it can and Power saver is still active.
 
 ![Battery alerts and the red panel indicator at a simulated 17%](screenshots/battery-alerts.png)
 
 ## Lock screen
+
+[▶ Preview notifications and the shared lock screen](media/features/notifications.mp4?raw=true) · 0:06
 
 Click the padlock or wait for the idle timeout set in **Power**. GTKlock shows
 the signed-in username above a masked password field on a dimmed copy of
@@ -608,6 +669,8 @@ falls back to Swaylock with its circular input indicator.
 
 ## Edit config
 
+[▶ Edit keybindings in Settings](media/features/bindings.mp4?raw=true) · 0:04
+
 Open **Settings → Edit config** to change shortcuts, the gap between tiles,
 whether new windows float and how focus works. By default, changing keyboard
 focus moves only that seat’s pointer to the focused window. Set
@@ -619,7 +682,7 @@ starts with the current bindings. The first save creates
 ![Edit config page with shortcut definitions and Save config button](screenshots/config.png)
 
 For example, replace `Meta+T = toggle-tile` with `Meta+Y = toggle-tile`,
-or add `Meta+Escape = exec mpx-lock`. Use **Save config** or **Ctrl+S**.
+or add `Meta+Escape = exec seatwave-lock`. Use **Save config** or **Ctrl+S**.
 JrWM reloads the file for every seat. Invalid shortcuts and duplicate key
 combinations show a line number and leave the working bindings in place.
 
@@ -696,6 +759,12 @@ Meta+Ctrl+D = show-desktop
 Meta+Shift+D = hide-desktop
 ```
 
+## Standard mode
+
+[▶ Place, tab, tile and group windows](media/features/standard.mp4?raw=true) · 0:20
+
+[![Windows forming a tab stack and switching tabs in Standard mode](media/features/standard.webp)](media/features/standard.mp4?raw=true)
+
 In **Standard** mode, new floating windows open in the closest free space
 to the launching seat’s cursor on its display. Existing windows stay in
 place. The cursor position is captured before focus moves. If there is no
@@ -716,9 +785,24 @@ top border to resize the windows above it together.
 
 ![Corner tiles on the left, a right column and a full-width bottom tile](screenshots/tiling.png)
 
+### Move a window to another workspace
+
+[▶ Swipe between workspaces and Ctrl-drag a window to the edge](media/features/workspaces.mp4?raw=true) · 0:11
+
+In **Standard** mode, hold **Ctrl** before dragging a Seatwave title bar.
+Release at the right edge to send the window to the next workspace, or at
+the left edge for the previous one. The hint shows the destination. The
+first and last workspaces wrap around. Your current workspace stays visible.
+Dragging a tab this way first detaches it. Pause linked movement for grouped
+windows, or use **Meta+W** to move applications with their own title bars.
+
+![Sending a window to workspace 2 at the right edge](screenshots/workspace-transfer.png)
+
 ## Window tabs
 
-In **Standard** mode, drag a floating window by its MPX title bar onto
+[▶ Stack windows, switch tabs and pull one free](media/features/tabs.mp4?raw=true) · 0:09
+
+In **Standard** mode, drag a floating window by its Seatwave title bar onto
 another window’s title bar. Drop it when the [Release to add tab](screenshots/tab-drop.png)
 hint appears above the destination or just below its title bar near the top
 of the screen. Repeat with additional windows to make a stack of any size.
@@ -753,6 +837,8 @@ Click any entry to select that tab, including when the stack is minimized.
 
 ## Magnetic snapping and grouping
 
+[▶ Link windows and bring the group forward](media/features/grouping.mp4?raw=true) · 0:17
+
 In **Standard** mode, move a floating window close to a neighbor. A tint
 previews the alignment with an 8 px gap. Adjust the 12 px capture distance
 in **Settings → Window modes**, or set it to zero to disable snapping.
@@ -762,7 +848,10 @@ with neighbor**. To add a third or subsequent window, align it with any
 active member and press **Meta+G** on the new window. A link icon marks
 each member. Drag any title bar to move the group. Resizing a shared
 edge adjusts the neighbors touching that divider. Minimize or restore
-the group from any member.
+the group from any member. Focusing one member brings the others forward
+and restores minimized members. The focused window stays on top, each
+stack keeps its selected tab and other seats keep their keyboard focus.
+Pause the group to focus its members independently.
 
 A floating tab stack counts as one member. To link two stacks, align
 their edges and press **Meta+G** on either selected tab. **Meta+Tab**
@@ -785,12 +874,24 @@ keep square edges. [See the GTK4 frame](screenshots/gtk4-frame.png).
 Choose **Settings → Appearance → Window decorations** to switch between
 **Compact** (default), with a 32 px title bar and a coral Close button, and
 **Adwaita (GNOME)**, with a 38 px title bar and round buttons. Both heights
-include the top border. This updates open MPX title bars
+include the top border. This updates open Seatwave title bars
 and tab strips. Apps that draw their own title bars keep their own controls.
 
 ![Compact and Adwaita window controls](screenshots/window-controls.png)
 
+## Window modes
+
+[▶ Compare Standard, Mosaic, Scroll and Canvas](media/features/modes.mp4?raw=true) · 0:20
+
+Choose **Settings → Window modes** or use Quick Settings to switch between
+[Standard](#standard-mode), [Scroll](#experimental-scroll),
+[Mosaic](#experimental-mosaic) and [Canvas](#experimental-canvas).
+
 ## Experimental Scroll
+
+[▶ Navigate columns, stack tabs and split rows](media/features/scroll.mp4?raw=true) · 0:42
+
+[![A tab stack and a split column in Scroll](media/features/scroll.webp)](media/features/scroll.mp4?raw=true)
 
 Choose **Settings → Window modes → Scroll** or select **Scroll** in Quick
 Settings. Each workspace has a horizontal strip of columns. New windows open
@@ -826,10 +927,12 @@ Standard to restore the previous window geometry.
 
 ## Window overview
 
+[▶ Explore workspace maps and find a window by name](media/features/overview.mp4?raw=true) · 0:08
+
 Press **Meta+W** to see all windows, including minimized windows. Each card
 shows a scaled live preview, application icon, title and workspace. Previews
 use River’s per-window capture support without changing the display scale.
-Only visible cards request frames, up to five times per second. If capture is
+Only visible cards and workspace maps request frames, up to five times per second. If capture is
 unavailable or the capture buffer budget is full, the card shows the app icon.
 Closing the overview or locking the session releases its previews.
 
@@ -844,8 +947,12 @@ without resizing the window. **Space** does the same for the selected card
 when the search is empty. **Esc** returns to the grid, then closes the overview.
 
 Use the controls on a card to minimize, restore, maximize or close its window.
-Drag a card onto a workspace number to move it. Click a number to switch
-workspaces, or drag one number onto another to reorder them. In Mosaic, drop
+In Standard, Mosaic and Scroll, the bottom row maps each workspace’s layout.
+The highlighted map is the current workspace. Scroll includes off-screen
+columns. Hidden tabs and minimized windows remain available in the cards.
+Small displays fall back to workspace numbers. Drag a card onto a map to
+move it. Click a map to switch workspaces, or drag one map onto another
+to reorder them. In Mosaic, drop
 a card on **+** to use a new workspace. Canvas and single-workspace setups
 hide the workspace row.
 
@@ -854,11 +961,15 @@ when you close the overview. Minimized windows and windows on other
 workspaces fade in place. These transitions follow the desktop animation
 toggle and speed settings.
 
-![Overview with four windows across three workspaces](screenshots/overview.png)
+![Overview of windows across workspaces](screenshots/overview.png)
 
-![Overview search with an open Thunar window and installed apps](screenshots/overview-search.png)
+![Overview search with an open Settings window and installed apps](screenshots/overview-search.png)
 
 ## Experimental Mosaic
+
+[▶ Watch Mosaic place windows and create workspaces](media/features/mosaic.mp4?raw=true) · 0:31
+
+[![New windows filling gaps in Mosaic](media/features/mosaic.webp)](media/features/mosaic.mp4?raw=true)
 
 Choose **Settings → Window modes → Mosaic** to try automatic placement.
 Select **Standard** to return to manual window management and your saved
@@ -870,7 +981,7 @@ beside a larger one. Mosaic considers each app’s initial size, minimum
 dimensions and any size you set by dragging a border. Windows grow back
 when neighbours close or minimize.
 
-![Settings beside a file manager and terminal in Mosaic](screenshots/mosaic.png)
+![Settings and terminals in Mosaic](screenshots/mosaic.png)
 
 Mosaic first checks for a usable gap that preserves the positions and
 sizes of existing windows. It repacks the workspace if needed.
@@ -880,7 +991,7 @@ skips workspaces visible on other displays. Focus follows the new window.
 **Meta+W** shows all workspaces. Mosaic keeps a spare workspace available
 and removes unused ones, so workspace numbers can change.
 
-![Overview showing three windows on workspace 1 and four on workspace 2](screenshots/mosaic-overflow.png)
+![Overview showing Mosaic overflow across workspaces](screenshots/mosaic-overflow.png)
 
 | Action | Control |
 | --- | --- |
@@ -899,6 +1010,10 @@ This implementation draws on the [GNOME window management proposal](https://blog
 and [MosaicWM](https://github.com/CleoMenezesJr/MosaicWM).
 
 ## Experimental canvas
+
+[▶ Pan the desktop and rearrange windows on the live map](media/features/canvas.mp4?raw=true) · 0:49
+
+[![Dragging window previews and zooming the Canvas map](media/features/canvas.webp)](media/features/canvas.mp4?raw=true)
 
 Enable **Settings → Window modes → Canvas**. Turn **Show grid and snap windows**
 off for [free placement](screenshots/canvas-free.png) and a clear background on the desktop and map. Turn it
@@ -933,7 +1048,7 @@ Minimized windows and windows without a usable capture show an [icon](screenshot
 title where space permits. Captures are released when no view needs them
 or the session locks.
 
-Zoom is limited to the map. The desktop keeps its configured display scale
+Zoom is limited to the [map](screenshots/canvas-zoom.png). The desktop keeps its configured display scale
 and applications keep their own layout. Desktop zoom and individual window
 scaling are [on hold](ROADMAP.md#canvas-navigation).
 
@@ -985,8 +1100,8 @@ or **Meta+Shift+S** and drag to select a region. Press **Esc** to cancel.
 The shortcut saves a PNG in the Screenshots folder under your configured
 Pictures directory and copies it to your seat’s clipboard. The default
 location is `~/Pictures/Screenshots`. From a terminal, run
-`mpx-screenshot full` or `mpx-screenshot region`. An optional second
-argument selects the clipboard seat, for example `mpx-screenshot full seat-a`.
+`seatwave-screenshot full` or `seatwave-screenshot region`. An optional second
+argument selects the clipboard seat, for example `seatwave-screenshot full seat-a`.
 
 ## Desktop transitions
 
@@ -1049,13 +1164,13 @@ desktop. The River compositor is a separate runtime dependency.
   from its own keyboard. Select one terminal with both pointers, verify both
   badges, then minimize it and restore it from **Running windows**.
 - `session/appearance.py` loads panel layouts and migrates older preferences.
-  `session/personalize.py` provides the editor. `mpx-desktop` uses
+  `session/personalize.py` provides the editor. `seatwave-desktop` uses
   `session/panel_status.py` to publish layouts and live status data under
-  `$XDG_RUNTIME_DIR/mpx-panels/`. `jrwm/panels.c` watches for changes and
+  `$XDG_RUNTIME_DIR/seatwave-panels/`. `jrwm/panels.c` watches for changes and
   reserves space for visible panels on each output.
 - `jrwm/desktop.c` draws decorations and shell surfaces. `layout.c` manages focus
   and grabs. `geometry.c` computes logical screen rectangles. The default build
-  uses `config-mpx.c`. See `jrwm/CONTRIBUTING.md` before contributing upstream.
+  uses `config-seatwave.c`. See `jrwm/CONTRIBUTING.md` before contributing upstream.
 - `python3 session/test_launch.py` checks D-Bus fallback and duplicate launch prevention.
 - `python3 session/test_cursors.py` checks badge placement, cursor pixels,
   hotspots and animation timing.

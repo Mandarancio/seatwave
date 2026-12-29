@@ -152,7 +152,7 @@ static void test_scroll_history(const char *path) {
 }
 
 int main(void) {
-	g_autofree char *dir = g_dir_make_tmp("mpx-workflow-XXXXXX", NULL);
+	g_autofree char *dir = g_dir_make_tmp("seatwave-workflow-XXXXXX", NULL);
 	assert(dir && g_setenv("XDG_STATE_HOME", dir, true) && g_setenv("HOME", dir, true));
 	wl_list_init(&wm.outputs);
 	wl_list_init(&wm.spaces);
@@ -174,13 +174,13 @@ int main(void) {
 	test_search();
 	test_undo();
 	test_cameras();
-	g_autofree char *studio = g_build_filename(dir, "mpx-river", "activities", "Studio.json", NULL);
+	g_autofree char *studio = g_build_filename(dir, "seatwave", "activities", "Studio.json", NULL);
 	test_scroll_history(studio);
 	history_clear(&one);
 	history_clear(&two);
 	g_list_free(one.recent);
 	g_list_free(two.recent);
-	g_autofree char *base = g_build_filename(dir, "mpx-river", NULL);
+	g_autofree char *base = g_build_filename(dir, "seatwave", NULL);
 	g_autofree char *folder = g_build_filename(base, "activities", NULL);
 	g_autofree char *checkpoint = g_build_filename(folder, "Before%20disconnect.json", NULL);
 	assert(!g_remove(studio) && !g_remove(checkpoint));

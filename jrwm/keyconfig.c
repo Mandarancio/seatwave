@@ -28,7 +28,7 @@ void print_defaults(void) {
 	puts("# Seatwave window manager. Save to apply to all seats.\n"
 	     "# Use Meta, Ctrl, Alt, Shift and an XKB key name. Remove a line to unbind.\n"
 	     "# Launch a program with exec followed by its name and arguments.\n"
-	     "# Meta+Escape = exec mpx-lock\n");
+	     "# Meta+Escape = exec seatwave-lock\n");
 	printf("tile-gap = %d\ndefault-floating = %s\nfocus-follows-pointer = %s\npointer-follows-focus = %s\n\n",
 	       tiled_margin, default_floating ? "true" : "false", focus_follows_pointer ? "true" : "false",
 	       pointer_follows_focus ? "true" : "false");

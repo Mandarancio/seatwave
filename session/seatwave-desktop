@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""MPX desktop surfaces and live panel preferences."""
+"""Seatwave desktop surfaces and live panel preferences."""
 from pathlib import Path
 import subprocess
 import json
@@ -37,12 +37,12 @@ def shortcuts(prefs, folder):
     yield shortcut("Home", Gio.ThemedIcon.new("user-home"), lambda: launch("xdg-open", str(Path.home())))
     yield shortcut("Trash", Gio.ThemedIcon.new("user-trash"), lambda: launch("gio", "open", "trash:///"))
     yield shortcut("Settings", Gio.ThemedIcon.new("preferences-system"),
-                   lambda: launch("mpx-settings", "--desktop"))
+                   lambda: launch("seatwave-settings", "--desktop"))
     for app_id in prefs["shortcuts"]:
         app = style.app_info(app_id)
         if app:
             yield shortcut(app.get_display_name(), style.icon(app),
-                           lambda a=app: launch("mpx-launch", a.get_filename()))
+                           lambda a=app: launch("seatwave-launch", a.get_filename()))
     if folder.is_dir():
         for path in sorted(folder.iterdir()):
             if path.name.startswith("."):
@@ -83,12 +83,12 @@ def desktop_menu(overlay, folder, icons):
         lambda: style.update(icons=not icons))
     rows.append(Gtk.Separator())
     add("preferences-desktop-wallpaper-symbolic", "Change Wallpaper…",
-        lambda: launch("mpx-settings", "--desktop"))
-    add("video-display-symbolic", "Display Settings…", lambda: launch("mpx-settings", "--displays"))
-    add("view-restore-symbolic", "Window Modes…", lambda: launch("mpx-settings", "--canvas"))
-    add("preferences-system-symbolic", "MPX Settings…", lambda: launch("mpx-settings"))
+        lambda: launch("seatwave-settings", "--desktop"))
+    add("video-display-symbolic", "Display Settings…", lambda: launch("seatwave-settings", "--displays"))
+    add("view-restore-symbolic", "Window Modes…", lambda: launch("seatwave-settings", "--canvas"))
+    add("preferences-system-symbolic", "Seatwave Settings…", lambda: launch("seatwave-settings"))
     rows.append(Gtk.Separator())
-    add("system-lock-screen-symbolic", "Lock Screen", lambda: launch("mpx-lock"))
+    add("system-lock-screen-symbolic", "Lock Screen", lambda: launch("seatwave-lock"))
 
     def show(gesture, presses, x, y):
         point = Gdk.Rectangle()
@@ -267,7 +267,7 @@ class Desktop:
         for monitor in self.monitors:
             window = Gtk.ApplicationWindow(application=self.app)
             Layer.init_for_window(window)
-            Layer.set_namespace(window, "mpx-desktop")
+            Layer.set_namespace(window, "seatwave-desktop")
             Layer.set_monitor(window, monitor)
             Layer.set_layer(window, Layer.Layer.BACKGROUND)
             Layer.set_keyboard_mode(window, Layer.KeyboardMode.NONE)
@@ -307,6 +307,6 @@ def start(app):
     Desktop(app)
 
 
-app = Gtk.Application(application_id="org.mpx.Desktop", flags=Gio.ApplicationFlags.NON_UNIQUE)
+app = Gtk.Application(application_id="org.seatwave.Desktop", flags=Gio.ApplicationFlags.NON_UNIQUE)
 app.connect("activate", start)
 app.run()

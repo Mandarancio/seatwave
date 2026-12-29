@@ -222,7 +222,7 @@ class Wallpaper(Page):
         decorations = options(["Compact", "Adwaita (GNOME)"],
                               style.DECORATION_STYLES.index(self.prefs["decoration_style"]),
                               self.set_decoration_style)
-        decorations.set_tooltip_text("Window buttons on MPX title bars")
+        decorations.set_tooltip_text("Window buttons on Seatwave title bars")
         self.append(line(text("Window decorations"), decorations))
         self.footer("Apply appearance", lambda: self.save("wallpaper", "fit", "accent", "accent_color", "icons"))
         self.refresh()

@@ -22,7 +22,7 @@ case ${1:-full} in
         [ -n "$geometry" ] || exit 0
         set -- -g "$geometry"
         ;;
-    *) echo "Usage: mpx-screenshot [full|region] [seat]" >&2; exit 2 ;;
+    *) echo "Usage: seatwave-screenshot [full|region] [seat]" >&2; exit 2 ;;
 esac
 
 pictures=$(xdg-user-dir PICTURES 2>/dev/null) || pictures=

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate per-seat Xcursor themes: mpx-seat-1, mpx-seat-2, ...
+"""Generate per-seat Xcursor themes: seatwave-seat-1, seatwave-seat-2, ...
 
 The numbered disc hugs the visible cursor silhouette. Preserve each
 frame's hotspot, original pixels and animation timing. Write atomically.
@@ -141,10 +141,10 @@ def main():
     print(f"base theme: {base} ({len(names)} cursor names)")
     icons = HOME / ".local/share/icons"
     for i, rgb in enumerate(SEATS, 1):
-        d = icons / f"mpx-seat-{i}"
+        d = icons / f"seatwave-seat-{i}"
         (d / "cursors").mkdir(parents=True, exist_ok=True)
         (d / "index.theme").write_text(
-            "[Icon Theme]\nName=mpx-seat-%d\nInherits=%s\n"
+            "[Icon Theme]\nName=seatwave-seat-%d\nInherits=%s\n"
             % (i, base.name))
         cache = {}
         for name in names:

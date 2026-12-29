@@ -2,7 +2,7 @@
 # Use the locker's native password entry and authentication on every output.
 base=$(dirname "$(readlink -f "$0")")
 display=${WAYLAND_DISPLAY:-default}
-image="$XDG_RUNTIME_DIR/mpx-panels/${display##*/}/lock.png"
+image="$XDG_RUNTIME_DIR/seatwave-panels/${display##*/}/lock.png"
 if command -v gtklock >/dev/null 2>&1; then
     # GTKlock formats both labels with strftime. Quote any literal percent.
     username=$(id -un | sed 's/%/%%/g')

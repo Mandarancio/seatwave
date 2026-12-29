@@ -2,7 +2,7 @@
 
 ## Project structure
 
-- `jrwm/` contains the C window manager. Window placement lives in `layout.c` and `geometry.c`. The launcher, decorations and pointer handling live in `desktop.c`. Edit `config-mpx.c` for the default bindings.
+- `jrwm/` contains the C window manager. Window placement lives in `layout.c` and `geometry.c`. The launcher, decorations and pointer handling live in `desktop.c`. Edit `config-seatwave.c` for the default bindings.
 - `river-seat-config/` contains the Rust seat configurator. Its compiled fallback reads `session/seats.conf` at build time.
 - `session/` holds the GTK desktop, Settings, Waybar assets, cursor generator and startup scripts. Root PNGs illustrate the README.
 

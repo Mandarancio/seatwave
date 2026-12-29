@@ -3,7 +3,7 @@ from pathlib import Path
 import runpy
 import unittest
 
-activity = runpy.run_path(str(Path(__file__).with_name("mpx-activity")))
+activity = runpy.run_path(str(Path(__file__).with_name("seatwave-activity")))
 
 
 class ActivityTest(unittest.TestCase):

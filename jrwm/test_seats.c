@@ -10,7 +10,7 @@ static void test_panels(void) {
 	g_autofree char *dir = g_dir_make_tmp("jrwm-test-XXXXXX", NULL);
 	assert(dir && g_setenv("XDG_RUNTIME_DIR", dir, TRUE));
 	assert(g_setenv("WAYLAND_DISPLAY", "test", TRUE));
-	g_autofree char *base = g_build_filename(dir, "mpx-panels", NULL);
+	g_autofree char *base = g_build_filename(dir, "seatwave-panels", NULL);
 	g_autofree char *config = g_build_filename(base, "test", NULL);
 	g_autofree char *path = g_build_filename(config, "panels.json", NULL);
 	assert(g_mkdir_with_parents(config, 0700) == 0);
@@ -718,6 +718,34 @@ static void test_workspace_count(void) {
 	wl_list_insert(&wm.seats, &second.link);
 	seat_focus_window(&first, &three);
 	seat_focus_window(&second, &two);
+	left.real = left.windowed = (struct Rect){-1200, 0, 1200, 800};
+	three.layout = (struct Rect){-950, 100, 440, 300};
+	three.floating = true;
+	first.pointer_x = -1;
+	first.pointer_y = 300;
+	start_pointer_op(&first, &three, 0);
+	first.op_pending = false; // no compositor in this fixture
+	first.dragged = true;
+	assert(!edge_workspace(&first, &left));
+	first.op_workspace = true;
+	assert(edge_workspace(&first, &left) == 1);
+	assert(!edge_workspace(&first, &right) && !edge_workspace(&second, &left));
+	first.pointer_x = -1199;
+	assert(edge_workspace(&first, &left) == 2);
+	first.pointer_x = -900;
+	assert(!edge_workspace(&first, &left));
+	first.pointer_x = -1;
+	mosaic = true;
+	assert(!edge_workspace(&first, &left));
+	mosaic = false;
+	update_pointer_op(&first, 810, 0);
+	finish_pointer_op(&first);
+	manage_pointer_op(&first);
+	assert(three.space == a && three.layout.x == -950 && three.snap == FREE);
+	assert(left.active == c && second.focused == b && seat_window(&second) == &two);
+	three.space = c;
+	a->focused = &one;
+	seat_focus_window(&first, &three);
 	static_spaces = 1;
 	reconcile_workspaces();
 	assert(wl_list_length(&wm.spaces) == 2 && left.active == a && right.active == b);
@@ -1441,6 +1469,13 @@ static void test_grouped_stacks(void) {
 	binding_tabs(&a, (union Arg){.i=1});
 	assert(seat_window(&a) == &w[0] && seat_window(&b) == &w[3]);
 
+	// A covered or separately minimized peer returns with the group.
+	w[4].minimized = true;
+	seat_focus_window(&a, &w[0]);
+	assert(!w[4].minimized && w[4].reveal_start == -1);
+	assert(w[2].tab_hidden && !w[3].tab_hidden && seat_window(&b) == &w[3]);
+	assert(space.focused == &w[0] && w[0].raise);
+
 	start_pointer_op(&a, &w[0], 0);
 	start_pointer_op(&b, &w[3], 0);
 	assert(a.op_window && !b.op_window);
@@ -1461,7 +1496,10 @@ static void test_grouped_stacks(void) {
 	pause_pair(&w[0]);
 	assert(same_group(&w[0], &w[1]) && !same_group(&w[0], &w[2]));
 	w[0].layout.x += 20;
+	w[4].minimized = true;
 	seat_focus_window(&a, &w[1]);
+	assert(w[4].minimized);
+	w[4].minimized = false;
 	pause_pair(&w[1]);
 	assert(w[1].layout.x == 64);
 	minimize_window(&w[1]);

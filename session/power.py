@@ -164,7 +164,7 @@ def current_profile():
 def idle_command(row):
     args = ["swayidle", "-w"]
     if row["lock"]:
-        args.extend(["timeout", str(60*row["lock"]), "mpx-lock"])
+        args.extend(["timeout", str(60*row["lock"]), "seatwave-lock"])
     if row["idle"]:
         mode = row["sleep"]
         args.extend(["timeout", str(60*row["idle"]),
@@ -306,7 +306,7 @@ class Manager:
         if not closed:
             self.restore()
         if action == "lock":
-            run(["mpx-lock"])
+            run(["seatwave-lock"])
         elif action in SLEEP:
             run(["systemctl", action])
         elif action == "external":
@@ -318,9 +318,9 @@ class Manager:
                     self.saved_layout = saved
                     return
             except ERRORS:
-                run(["mpx-lock"])
+                run(["seatwave-lock"])
                 raise
-            run(["mpx-lock"])
+            run(["seatwave-lock"])
         elif action == "restore" and displays.PROFILE.exists():
             displays.apply(displays.restore(displays.read(), json.loads(displays.PROFILE.read_text())))
         elif action == "power":
@@ -368,7 +368,7 @@ class Manager:
             run(["notify-send", "-u", "critical" if level == "critical" else "normal",
                  title, f"{percent}% remaining · {BATTERY_ACTIONS[action]}"])
         if action == "lock":
-            run(["mpx-lock"])
+            run(["seatwave-lock"])
         elif action in SLEEP:
             # AC can return while the notification service is responding.
             if source() == "battery":

@@ -248,6 +248,8 @@ struct Seat {
 	bool aligned;
 	uint32_t op_edges;         // RIVER_WINDOW_V1_EDGES_* for resize, else 0
 	bool op_title;
+	bool op_workspace; // Ctrl held at the start of a title drag
+	bool detach_tab_target;
 	struct Window *op_detach; // Ctrl-pressed tab, until the drag threshold
 	bool op_pending;           // op_start_pointer request deferred to manage
 	bool op_started;           // op_start_pointer has been sent
@@ -327,6 +329,8 @@ struct Rect launcher_rect(struct Output *, int width, int height);
 struct Rect tab_hint_rect(struct Window *, struct Rect);
 int tab_height(struct Window *, bool active, int available);
 struct Window *hovered_tab(struct Seat *);
+struct Window *hovered_title(struct Seat *);
+int edge_workspace(struct Seat *, struct Output *);
 void detach_tab(struct Window *tab, struct Window *front);
 bool tab_contains(struct Window *, int, int);
 unsigned tab_accent(void);

@@ -1,4 +1,4 @@
-"""Per-user file and URI handlers, plus MPX's terminal shortcut."""
+"""Per-user file and URI handlers, plus Seatwave's terminal shortcut."""
 import re
 import shlex
 import subprocess
@@ -55,7 +55,8 @@ def terminal_choice(config, apps):
         return None
     args = shlex.split(match[1])
     for app in apps.values():
-        if args == ["mpx-launch", app.get_filename()] or args == [app.get_executable()]:
+        if args == [app.get_executable()] or (
+                len(args) == 2 and args[0] in ("seatwave-launch", "mpx-launch") and args[1] == app.get_filename()):
             return app
     return None
 
@@ -64,7 +65,7 @@ def terminal_config(config, app):
     path = app.get_filename()
     if not path or "\n" in path or "\r" in path:
         raise ValueError("Invalid terminal desktop entry")
-    return SHORTCUT.sub(lambda _: "Meta+Return = exec mpx-launch " + shlex.quote(path), config, count=1)
+    return SHORTCUT.sub(lambda _: "Meta+Return = exec seatwave-launch " + shlex.quote(path), config, count=1)
 
 
 class Defaults(Page):

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""MPX River desktop, input and display settings."""
+"""Seatwave desktop, input and display settings."""
 import json
 from pathlib import Path
 import sys
@@ -375,12 +375,12 @@ def config_editor():
 
 
 def open_settings(app):
-    window = Gtk.ApplicationWindow(application=app, title="MPX Settings")
+    window = Gtk.ApplicationWindow(application=app, title="Seatwave Settings")
     header = Gtk.HeaderBar()
     header.set_decoration_layout(":minimize,maximize,close")
     window.set_titlebar(header)
     window.set_default_size(842, 558)
-    window.add_css_class("mpx")
+    window.add_css_class("seatwave")
     settings = Gtk.Settings.get_default()
     settings.set_property("gtk-enable-animations", read()["animations"])
     if settings.find_property("gtk-interface-color-scheme"):
@@ -394,7 +394,7 @@ def open_settings(app):
     sidebar.set_hexpand(False)
     sidebar.set_size_request(178, -1)
     sidebar.add_css_class("sidebar")
-    brand = Gtk.Label(label="MPX  /  DESKTOP", xalign=0)
+    brand = Gtk.Label(label="SEATWAVE", xalign=0)
     brand.add_css_class("brand")
     sidebar.append(brand)
     content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12,
@@ -459,6 +459,6 @@ def open_settings(app):
     window.present()
 
 
-app = Gtk.Application(application_id="org.mpx.Settings", flags=Gio.ApplicationFlags.NON_UNIQUE)
+app = Gtk.Application(application_id="org.seatwave.Settings", flags=Gio.ApplicationFlags.NON_UNIQUE)
 app.connect("activate", open_settings)
 app.run([sys.argv[0]])

@@ -14,7 +14,7 @@ river-seat-config >"$cache/river-seat-config.log" 2>&1 &
 if command -v wlr-randr >/dev/null 2>&1; then
     river-outputs >"$cache/river-outputs.log" 2>&1 &
 fi
-mpx-desktop &
+seatwave-desktop &
 # Keep the ext-session-lock client alive until the user unlocks.
-swayidle -w before-sleep 'mpx-lock' &
+swayidle -w before-sleep 'seatwave-lock' &
 python3 "$base/power.py" >"$cache/river-power.log" 2>&1 &

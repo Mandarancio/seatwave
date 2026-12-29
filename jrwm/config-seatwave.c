@@ -92,7 +92,7 @@ static void brightness(struct Seat *seat, union Arg arg) {
 }
 
 static void screenshot(struct Seat *seat, union Arg arg) {
-	char *command[] = {"mpx-screenshot", arg.i ? "region" : "full", seat->name, NULL};
+	char *command[] = {"seatwave-screenshot", arg.i ? "region" : "full", seat->name, NULL};
 	binding_spawn(seat, (union Arg){.v = command});
 }
 

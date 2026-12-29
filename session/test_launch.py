@@ -8,7 +8,7 @@ from unittest.mock import Mock, patch
 
 from gi.repository import Gio, GLib
 
-launch = runpy.run_path(str(Path(__file__).with_name("mpx-launch")))["launch"]
+launch = runpy.run_path(str(Path(__file__).with_name("seatwave-launch")))["launch"]
 
 
 class TestSettingsEntry(unittest.TestCase):
@@ -16,10 +16,10 @@ class TestSettingsEntry(unittest.TestCase):
         session = Path(__file__).resolve().parent
         factory = launch.__globals__["GioUnix"].DesktopAppInfo
         with patch.dict(os.environ, PATH=str(session) + os.pathsep + os.environ["PATH"]):
-            app = factory.new_from_filename(str(session / "org.mpx.Settings.desktop"))
+            app = factory.new_from_filename(str(session / "org.seatwave.Settings.desktop"))
         self.assertTrue(app.should_show())
-        self.assertEqual(app.get_executable(), "mpx-settings")
-        self.assertEqual(app.get_display_name(), "MPX Settings")
+        self.assertEqual(app.get_executable(), "seatwave-settings")
+        self.assertEqual(app.get_display_name(), "Seatwave Settings")
         self.assertIn("Settings", app.get_categories().split(";"))
         self.assertIn("WM Settings", app.get_keywords())
 
@@ -28,7 +28,7 @@ class TestLaunch(unittest.TestCase):
     def setUp(self):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
-        self.path = Path(directory.name) / "org.mpx.Example.desktop"
+        self.path = Path(directory.name) / "org.seatwave.Example.desktop"
         self.path.write_text("[Desktop Entry]\nType=Application\nName=Example\n"
                              "DBusActivatable=true\nExec=example %U\n")
         self.factory = Mock()

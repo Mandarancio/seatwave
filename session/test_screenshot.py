@@ -22,7 +22,7 @@ class TestScreenshot(unittest.TestCase):
         path.chmod(0o700)
 
     def capture(self, mode):
-        return subprocess.run([Path(__file__).with_name("mpx-screenshot").resolve(), mode, "seat-b"],
+        return subprocess.run([Path(__file__).with_name("seatwave-screenshot").resolve(), mode, "seat-b"],
                               cwd=self.home, env={"HOME": str(self.home), "PATH": f"{self.home}:/usr/bin"},
                               text=True, capture_output=True)
 

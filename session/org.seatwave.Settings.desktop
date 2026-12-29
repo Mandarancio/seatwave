@@ -1,10 +1,10 @@
 [Desktop Entry]
 Type=Application
-Name=MPX Settings
+Name=Seatwave Settings
 GenericName=Window Manager Settings
 Comment=Configure the desktop, window modes, panels and input devices
 Icon=preferences-system
-Exec=mpx-settings
+Exec=seatwave-settings
 Terminal=false
 Categories=Settings;DesktopSettings;
-Keywords=WM Settings;River;Mosaic;Canvas;Panels;Workspaces;Displays;Seats;Touchpad;Power;Shortcuts;
+Keywords=WM Settings;Seatwave;River;Scroll;Mosaic;Canvas;Panels;Workspaces;Displays;Seats;Touchpad;Power;Shortcuts;

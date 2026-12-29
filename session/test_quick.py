@@ -4,7 +4,7 @@ import runpy
 import unittest
 from unittest.mock import patch
 
-state = runpy.run_path(str(Path(__file__).with_name("mpx-quick")))["state"]
+state = runpy.run_path(str(Path(__file__).with_name("seatwave-quick")))["state"]
 
 
 class QuickSettingsTest(unittest.TestCase):

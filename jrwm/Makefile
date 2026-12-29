@@ -14,7 +14,7 @@ CFLAGS	+= -I. -I$(PROTODIR)
 LDFLAGS	?= -flto
 LDFLAGS	+= -lwayland-client -lwayland-cursor -lxkbcommon -lm
 
-CONFIG = config-mpx.c
+CONFIG = config-seatwave.c
 CFILES	= jrwm.c layout.c history.c activities.c palette.c modes.c mosaic.c canvas.c animation.c geometry.c panels.c catalog.c preview.c desktop.c bindings.c gestures.c keyconfig.c $(CONFIG) $(PROTOC)
 OFILES	= $(CFILES:.c=.o)
 HFILES	= jrwm.h catalog.h palette.h $(PROTOH)

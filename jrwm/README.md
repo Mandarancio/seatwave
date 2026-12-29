@@ -1,9 +1,9 @@
 # JrWM - A Junior Window Manager
 
-> This directory contains the MPX fork. See the [desktop guide](../README.md)
-> for its dependencies, default config-mpx.c bindings and session installer.
-> MPX draws its own [configurable panels](../README.md#configure-panels).
-> Run `mpx-desktop` alongside JrWM for saved layouts and live widgets.
+> This directory contains the Seatwave fork. See the [desktop guide](../README.md)
+> for its dependencies, default config-seatwave.c bindings and session installer.
+> Seatwave draws its own [configurable panels](../README.md#configure-panels).
+> Run `seatwave-desktop` alongside JrWM for saved layouts and live widgets.
 > The original JrWM documentation and screenshot below describe upstream.
 
 _(Alternatively, jpco's river window manager)_

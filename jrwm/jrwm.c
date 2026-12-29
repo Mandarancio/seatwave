@@ -472,8 +472,11 @@ static void pointer_binding_handle_pressed(void *data, struct river_pointer_bind
 				return;
 		}
 		start_pointer_op(seat, front, 0);
-		if (seat->op_window)
-			seat->op_detach = tab;
+		if (seat->op_window) {
+			seat->op_workspace = true;
+			if (seat->detach_tab_target)
+				seat->op_detach = tab;
+		}
 		return;
 	}
 	// The window under the pointer is the target. seat->entered is tracked on
@@ -521,11 +524,15 @@ extern void init_pointer_bindings(struct Seat *seat) {
 	seat->pb_enable_pending = true;
 }
 
-// Keep Ctrl+click available to applications outside this seat's tab strip.
+// Keep Ctrl+click available to applications outside this seat's title bar.
 extern void manage_pointer_bindings(struct Seat *seat) {
 	// River sends wl_pointer.leave before the binding press. Remember the
 	// tab under the pointer when the binding was enabled for this seat.
 	seat->detach_target = wm.locked || seat->view.mode ? NULL : hovered_tab(seat);
+	seat->detach_tab_target = seat->detach_target != NULL;
+	if (!seat->detach_target && !wm.locked && !seat->view.mode &&
+	    !canvas_grid && !scroll_mode && !mosaic && static_spaces > 1)
+		seat->detach_target = hovered_title(seat);
 	bool enable = seat->detach_target != NULL;
 	if (enable != seat->detach_enabled) {
 		if (enable)

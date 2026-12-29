@@ -13,7 +13,7 @@ static json_object *preferences;
 static char *panel_directory(void) {
 	const char *display = g_getenv("WAYLAND_DISPLAY");
 	g_autofree char *name = g_path_get_basename(display ? display : "default");
-	return g_build_filename(g_get_user_runtime_dir(), "mpx-panels", name, NULL);
+	return g_build_filename(g_get_user_runtime_dir(), "seatwave-panels", name, NULL);
 }
 
 int panel_watch(void) {

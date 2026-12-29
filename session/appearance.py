@@ -5,13 +5,16 @@ import os
 import re
 from pathlib import Path
 
+import gi
 from gi.repository import Gio
 from displays import CONFIG, save_file
 
-try:
-    from gi.repository import GioUnix
-except ImportError:
+# Load the legacy type first where both typelibs export DesktopAppInfo.
+# Older PyGObject otherwise exposes GioUnix instance methods as static functions.
+if gi.version_info < (3, 52) and hasattr(Gio, "DesktopAppInfo"):
     GioUnix = Gio
+else:
+    from gi.repository import GioUnix
 
 BASE = Path(__file__).resolve().parent
 PREFS = CONFIG / "desktop.json"
@@ -39,7 +42,8 @@ DEFAULTS = {
     "icons": True, "animations": True, "animation_speed": 100, "workspaces": 9,
     "scroll": False, "magnet_distance": 12,
     "effects": {"windows": True, "layout": True, "overview": True, "swipe": True, "momentum": True},
-    "mosaic": False, "canvas": False, "canvas_grid": 10, "canvas_grid_enabled": True, "wallpaper": os.getenv("MPX_WALLPAPER", ""), "fit": "cover",
+    "mosaic": False, "canvas": False, "canvas_grid": 10, "canvas_grid_enabled": True,
+    "wallpaper": os.getenv("SEATWAVE_WALLPAPER", os.getenv("MPX_WALLPAPER", "")), "fit": "cover",
     "decoration_style": "compact",
     "accent": "Ocean", "accent_color": "", "shortcuts": [], "calendar_app": "",
 }

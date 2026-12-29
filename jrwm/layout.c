@@ -627,7 +627,7 @@ extern void manage_seat_focus(struct Seat *seat) {
 	}
 	if (!seat->cursor_set && seat->index >= 0) {
 		char theme[32];
-		snprintf(theme, sizeof theme, "mpx-seat-%d", seat->index + 1);
+		snprintf(theme, sizeof theme, "seatwave-seat-%d", seat->index + 1);
 		river_seat_v1_set_xcursor_theme(seat->obj, theme, 24);
 		seat->cursor_set = true;
 	}
@@ -714,6 +714,7 @@ void start_pointer_op(struct Seat *s, struct Window *w, uint32_t edges) {
 	w->activity_until = 0;
 	w->space->shift_start = 0;
 	s->op_title = false;
+	s->op_workspace = false;
 	s->op_detach = NULL;
 	s->op_window = w;
 	s->op_dx = s->op_dy = 0;
@@ -745,6 +746,27 @@ void update_pointer_op(struct Seat *s, int32_t dx, int32_t dy) {
 
 void finish_pointer_op(struct Seat *s) {
 	s->op_release = true;
+}
+
+// Only a deliberate Ctrl-drag on the source display overrides edge snapping.
+int edge_workspace(struct Seat *s, struct Output *o) {
+	struct Window *w = s->op_window;
+	if (!s->op_workspace || !s->dragged || !w || !o || o->active != w->space ||
+	    canvas_grid || mosaic || scroll_mode || static_spaces <= 1 ||
+	    (w->group && !w->pair_paused))
+		return 0;
+	int x = s->pointer_x - o->real.x;
+	if (x >= 20 && x < o->real.width-20)
+		return 0;
+	int n = 0;
+	struct Space *space;
+	wl_list_for_each(space, &wm.spaces, link) {
+		if (++n > static_spaces)
+			break;
+		if (space == w->space)
+			return x < 20 ? (n == 1 ? static_spaces : n-1) : n%static_spaces+1;
+	}
+	return 0;
 }
 
 // Process the final cumulative motion before ending the grab and proposing sizes.
@@ -809,6 +831,17 @@ void manage_pointer_op(struct Seat *s) {
 			s->aligned = magnet(w, true) != NULL;
 			struct Output *o = pointer_output(s);
 			if (s->op_release && o) {
+				int dest = edge_workspace(s, o);
+				if (dest) {
+					// End ownership before using the same multi-seat guards as overview drops.
+					s->op_window = NULL;
+					w->layout = (struct Rect){s->op_start_x, s->op_start_y, s->op_start_w, s->op_start_h};
+					w->layout.x = CLAMP(w->layout.x, o->windowed.x,
+					                    o->windowed.x + MAX(0, o->windowed.width-w->layout.width));
+					w->layout.y = MAX(w->layout.y, o->windowed.y+titlebar_height+FRAME);
+					overview_move(s, w, dest);
+					goto finish;
+				}
 				if (w->space != o->active) {
 					unpair(w);
 					replace_window(w);
@@ -991,6 +1024,16 @@ extern void render_space(struct Space *space) {
 			continue;
 		if (window->raise && window->space->focused == window) {
 			river_node_v1_place_top(window->node);
+			// Bring the linked frames forward without changing another seat's
+			// keyboard focus or selecting a different tab in a peer stack.
+			if (window->group && !window->pair_paused) {
+				struct Window *p;
+				wl_list_for_each(p, &wm.windows, link) {
+					if (p != window && p->space == space && !p->minimized &&
+					    !p->tab_hidden && same_group(window, p))
+						river_node_v1_place_below(p->node, window->node);
+				}
+			}
 		}
 		window->raise = false;
 		render_frame(window);

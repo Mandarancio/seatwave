@@ -1,0 +1,18 @@
+#!/bin/sh
+set -eu
+river=${RIVER_BIN:-river}
+if [ -z "${RIVER_BIN:-}" ] && [ -x "$HOME/.local/lib/seatwave/river-package/bin/river" ]; then
+    river=$HOME/.local/lib/seatwave/river-package/bin/river
+fi
+if ! version=$("$river" -version 2>&1); then
+    echo "Cannot run $river. Install River 0.5.x or set RIVER_BIN to its executable." >&2
+    exit 1
+fi
+case "$version" in
+    0.[0-3].*) echo 'Seatwave needs the River window management protocol v4. Use River 0.5.2.' >&2; exit 1 ;;
+esac
+export RIVER_BIN="$river"
+export XDG_CURRENT_DESKTOP=river
+# River runs this command through its own shell after creating the socket.
+# shellcheck disable=SC2016
+exec "$river" -c 'exec "$HOME/.local/lib/seatwave/river-init"'

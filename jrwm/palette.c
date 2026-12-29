@@ -336,7 +336,7 @@ bool palette_run(struct Seat *s, struct Result *r, GPtrArray *apps) {
 		start_app(s, app);
 		break;
 	case RESULT_SETTING:
-		binding_spawn(s, (union Arg){.v = (char *[]){"mpx-settings", r->value, NULL}});
+		binding_spawn(s, (union Arg){.v = (char *[]){"seatwave-settings", r->value, NULL}});
 		break;
 	case RESULT_FILE:
 		binding_spawn(s, (union Arg){.v = (char *[]){"gio", "open", r->value, NULL}});
@@ -368,11 +368,11 @@ bool palette_run(struct Seat *s, struct Result *r, GPtrArray *apps) {
 			binding_pair(s, (union Arg){0});
 			break;
 		case LOCK_SESSION:
-			binding_spawn(s, (union Arg){.v = (char *[]){"mpx-lock", NULL}});
+			binding_spawn(s, (union Arg){.v = (char *[]){"seatwave-lock", NULL}});
 			break;
 		case SCREENSHOT:
 			binding_spawn(s,
-			              (union Arg){.v = (char *[]){"mpx-screenshot", "full", s->name, NULL}});
+			              (union Arg){.v = (char *[]){"seatwave-screenshot", "full", s->name, NULL}});
 			break;
 		case CLAIM:
 		case UNFOLLOW:

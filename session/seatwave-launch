@@ -4,10 +4,7 @@ import subprocess
 import sys
 
 from gi.repository import Gio, GLib
-try:
-    from gi.repository import GioUnix
-except ImportError:
-    GioUnix = Gio
+from appearance import GioUnix
 
 
 def launch(path):

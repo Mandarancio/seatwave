@@ -33,8 +33,8 @@ def pins(ids):
         if app and app.get_filename():
             icon = appearance.icon(app)
             yield dict(icon=icon.get_names()[0] if isinstance(icon, Gio.ThemedIcon) else icon.to_string(),
-                       tip=app.get_display_name(), click=["mpx-launch", app.get_filename()],
-                       right=["mpx-settings", "--panel"])
+                       tip=app.get_display_name(), click=["seatwave-launch", app.get_filename()],
+                       right=["seatwave-settings", "--panel"])
 
 
 def batteries(root=Path("/sys/class/power_supply")):
@@ -55,7 +55,7 @@ def batteries(root=Path("/sys/class/power_supply")):
             else:
                 state = "Plugged in · " + (state or "On AC power")
         warning = {"normal": "", "low": "Low battery · ", "critical": "Critical battery · "}[level]
-        yield dict(short=icon, text=f"{icon} {capacity}%", width=68, click=["mpx-settings", "--power"],
+        yield dict(short=icon, text=f"{icon} {capacity}%", width=68, click=["seatwave-settings", "--power"],
                    battery_level=level, tip=f"{warning}{path.name} · {state} · {capacity}%")
 
 
@@ -65,15 +65,15 @@ def calendar_command(app_id):
     if not app and not app_id:
         app = appearance.app_info("org.gnome.Calendar.desktop")
     if isinstance(app, appearance.GioUnix.DesktopAppInfo) and app.get_filename():
-        return ["mpx-launch", app.get_filename()]
-    return ["mpx-settings", "--panel"]
+        return ["seatwave-launch", app.get_filename()]
+    return ["seatwave-settings", "--panel"]
 
 
 def clocks(now, command=None):
     tip = calendar.month(now.year, now.month).rstrip()
     return {key: [dict(short=now.strftime(fmt), text=now.strftime("%d %b  " + fmt), width=width, tip=tip,
-                       click=command or ["mpx-settings", "--panel"],
-                       right=["mpx-settings", "--panel"])]
+                       click=command or ["seatwave-settings", "--panel"],
+                       right=["seatwave-settings", "--panel"])]
             for key, fmt, width in (("clock", "%H:%M", 116), ("clock12", "%I:%M %p", 138))}
 
 
@@ -81,26 +81,26 @@ def sample(keys):
     status = {}
     if "quick" in keys:
         status["quick"] = [dict(text="", width=38, tip="Quick settings",
-                                click=["mpx-quick"], right=["mpx-settings"])]
+                                click=["seatwave-quick"], right=["seatwave-settings"])]
     if "network" in keys:
         interfaces = [p.name for p in Path("/sys/class/net").glob("*") if p.name != "lo"
                       and connected(p)]
         wireless = any((Path("/sys/class/net") / name / "wireless").exists() for name in interfaces)
         status["network"] = [dict(text="" if wireless else "󰈀" if interfaces else "󰤭",
                                   tip=", ".join(interfaces) or "Disconnected",
-                                  click=["mpx-devices", "network"], right=["nm-connection-editor"])]
+                                  click=["seatwave-devices", "network"], right=["nm-connection-editor"])]
     if "bluetooth" in keys:
         match = re.search(r"Powered: (yes|no)", command("bluetoothctl", "show"))
         on = match and match[1] == "yes"
         tip = "Bluetooth on" if on else "Bluetooth off" if match else "Bluetooth unavailable"
         status["bluetooth"] = [dict(text="" if on else "󰂲", width=36, tip=tip,
-                                    click=["mpx-devices", "bluetooth"], right=["blueman-manager"])]
+                                    click=["seatwave-devices", "bluetooth"], right=["blueman-manager"])]
     if "brightness" in keys:
         level = re.search(r"\d+%", command("brightnessctl", "-c", "backlight", "-m"))
         ctl = ["brightnessctl", "-c", "backlight", "-n", "set"]
         status["brightness"] = [dict(text="󰃠", width=36, percent=level[0] if level else "",
                                      tip="Brightness · " + level[0] if level else "Backlight unavailable",
-                                     click=["mpx-devices", "brightness"], right=["mpx-settings", "--displays"],
+                                     click=["seatwave-devices", "brightness"], right=["seatwave-settings", "--displays"],
                                      up=ctl+["+5%"], down=ctl+["5%-"])]
     if "battery" in keys:
         status["battery"] = list(batteries())
@@ -113,7 +113,7 @@ def sample(keys):
         icon = "󰖁" if muted else ""
         status["pulseaudio"] = [dict(text=icon, width=36, detailed=f"{icon} {level}",
                                       tip="Muted" if muted else tip,
-                                      percent=level, muted=muted, click=["mpx-volume"], right=["pavucontrol"],
+                                      percent=level, muted=muted, click=["seatwave-volume"], right=["pavucontrol"],
                                       up=["pactl", "set-sink-volume", sink, "+5%"],
                                       down=["pactl", "set-sink-volume", sink, "-5%"])]
     return status
@@ -248,7 +248,7 @@ class Tray:
             menu = prop("Menu")
             if menu in ("/", "/NO_DBUSMENU"):
                 menu = ""
-            args = ["mpx-tray", proxy.get_name(), proxy.get_object_path(), menu]
+            args = ["seatwave-tray", proxy.get_name(), proxy.get_object_path(), menu]
             menu_only = prop("ItemIsMenu") or proxy.get_object_path().startswith("/org/ayatana/")
             yield dict(icon=prop("IconName") or tray_icon(prop("IconPixmap")),
                        tip=prop("Title") or prop("Id") or proxy.get_name(),
@@ -260,7 +260,7 @@ class Tray:
 class Panels:
     def __init__(self):
         display = Path(os.getenv("WAYLAND_DISPLAY", "default")).name
-        self.path = Path(GLib.get_user_runtime_dir()) / "mpx-panels" / display / "panels.json"
+        self.path = Path(GLib.get_user_runtime_dir()) / "seatwave-panels" / display / "panels.json"
         self.last = None
         self.scroll, self.magnet_distance, self.effects = False, 12, {}
         self.accent = appearance.highlight("Ocean")

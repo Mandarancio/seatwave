@@ -1,8 +1,8 @@
-# MPX River roadmap
+# Seatwave roadmap
 
 The first goal is to make it easy to find, move and recover windows without
 losing track of the current task. Each experiment should work with a mouse,
-a keyboard and independent MPX seats. New window management modes are opt-in
+a keyboard and independent Seatwave seats. New window management modes are opt-in
 under **Settings → Window modes**.
 
 ## Priorities

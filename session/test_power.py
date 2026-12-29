@@ -145,7 +145,7 @@ class PowerTest(unittest.TestCase):
         self.assertEqual(prefs["desktop"]["ac"]["close"], "system")
         self.assertEqual(prefs["desktop"]["ac"]["idle"], 15)
         self.assertEqual(power.idle_command(prefs["laptop"]["ac"]),
-                         ["swayidle", "-w", "timeout", "600", "mpx-lock"])
+                         ["swayidle", "-w", "timeout", "600", "seatwave-lock"])
         idle = power.idle_command(prefs["external"]["battery"])
         self.assertEqual(idle[3], "300")
         self.assertTrue(idle[-1].endswith("systemctl hibernate"))
@@ -177,7 +177,7 @@ class PowerTest(unittest.TestCase):
         manager.inhibitor = 77
         with self.assertRaises(OSError):
             manager.lid_action(True, {}, {"close": "external"})
-        run.assert_called_once_with(["mpx-lock"])
+        run.assert_called_once_with(["seatwave-lock"])
 
     @patch.object(power.displays, "apply")
     @patch.object(power.displays, "read")
@@ -226,7 +226,7 @@ class PowerTest(unittest.TestCase):
             for mode in power.SLEEP:
                 prefs["ac"]["close"] = mode
                 manager.update(prefs, "ac", True, False)
-                run.assert_called_with(["mpx-lock"])
+                run.assert_called_with(["seatwave-lock"])
                 run.reset_mock()
                 manager.update(prefs, "ac", True, True)
                 manager.update(prefs, "ac", True, True)

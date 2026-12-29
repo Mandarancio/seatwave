@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate a fully transparent cursor theme: mpx-default.
+"""Generate a fully transparent cursor theme: seatwave-default.
 
 The default seat owns no physical pointer, but wlroots still renders
 one with the system theme -- that "ghost arrow". This theme ships
@@ -86,10 +86,10 @@ def main():
     names = sorted(p.name for p in (base / "cursors").iterdir()
                    if p.is_file() and not p.name.endswith((".tmp", "~")))
     print(f"base theme: {base} ({len(names)} cursor names)")
-    d = HOME / ".local/share/icons" / "mpx-default"
+    d = HOME / ".local/share/icons" / "seatwave-default"
     (d / "cursors").mkdir(parents=True, exist_ok=True)
     (d / "index.theme").write_text(
-        "[Icon Theme]\nName=mpx-default\nInherits=%s\n" % base.name)
+        "[Icon Theme]\nName=seatwave-default\nInherits=%s\n" % base.name)
     n = 0
     for name in names:
         p = base / "cursors" / name

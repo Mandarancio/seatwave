@@ -1,16 +1,16 @@
-window.mpx { background: #161c2a; color: #eef4ff; font-family: "Inter", "Noto Sans", sans-serif; font-size: 13px; }
-.mpx .sidebar { background: #101623; border-right: 1px solid #29334b; padding: 18px 10px; }
-.mpx .brand { color: #9dcaff; font-weight: 800; font-size: 15px; letter-spacing: 1px; margin: 4px 12px 19px; }
-.mpx .section { font-size: 23px; font-weight: 750; margin-bottom: 4px; }
-.mpx .hint { color: #b6c3db; }
-.mpx button, .mpx spinbutton, .mpx entry { border-radius: 9px; box-shadow: none; border: 0; background: #2b364d; color: #f3f6ff; }
-.mpx button:hover { background: #3a4b67; }
-.mpx button.suggested-action { background: #3574d4; color: white; font-weight: bold; padding: 9px 16px; }
-.mpx button.suggested-action:hover { background: #488af1; }
-.mpx .sidebar button { background: transparent; padding: 8px 14px; color: #bbc8df; }
-.mpx .sidebar button:hover { background: #202b42; }
-.mpx .sidebar button:checked { background: #284570; color: white; font-weight: bold; }
-.mpx stackswitcher button {
+window.seatwave { background: #161c2a; color: #eef4ff; font-family: "Inter", "Noto Sans", sans-serif; font-size: 13px; }
+.seatwave .sidebar { background: #101623; border-right: 1px solid #29334b; padding: 18px 10px; }
+.seatwave .brand { color: #9dcaff; font-weight: 800; font-size: 15px; letter-spacing: 1px; margin: 4px 12px 19px; }
+.seatwave .section { font-size: 23px; font-weight: 750; margin-bottom: 4px; }
+.seatwave .hint { color: #b6c3db; }
+.seatwave button, .seatwave spinbutton, .seatwave entry { border-radius: 9px; box-shadow: none; border: 0; background: #2b364d; color: #f3f6ff; }
+.seatwave button:hover { background: #3a4b67; }
+.seatwave button.suggested-action { background: #3574d4; color: white; font-weight: bold; padding: 9px 16px; }
+.seatwave button.suggested-action:hover { background: #488af1; }
+.seatwave .sidebar button { background: transparent; padding: 8px 14px; color: #bbc8df; }
+.seatwave .sidebar button:hover { background: #202b42; }
+.seatwave .sidebar button:checked { background: #284570; color: white; font-weight: bold; }
+.seatwave stackswitcher button {
     min-width: 130px;
     margin: 0 5px;
     padding: 4px 16px;
@@ -19,44 +19,44 @@ window.mpx { background: #161c2a; color: #eef4ff; font-family: "Inter", "Noto Sa
     background: #20293c;
     color: #bbc8df;
 }
-.mpx stackswitcher button:hover { background: #32425e; color: white; }
-.mpx stackswitcher button:checked {
+.seatwave stackswitcher button:hover { background: #32425e; color: white; }
+.seatwave stackswitcher button:checked {
     background: #284570;
     border-color: #82bfff;
     color: white;
     font-weight: bold;
 }
-.mpx list { background: #20293c; border-radius: 12px; color: #eef4ff; }
-.mpx row { padding: 6px 12px; border-bottom: 1px solid #2a354c; }
-.mpx row:last-child { border-bottom: none; }
-.mpx .preview { border-radius: 14px; background: #0c111b; }
-.mpx .chosen { outline: 2px solid #82bfff; outline-offset: -2px; }
-.mpx headerbar { min-height: 34px; padding: 0 6px; background: #1c2537; color: #eef4ff; border: 0; box-shadow: none; }
-.mpx headerbar > windowhandle > box { margin: 0; padding: 0; }
-.mpx headerbar windowcontrols button {
+.seatwave list { background: #20293c; border-radius: 12px; color: #eef4ff; }
+.seatwave row { padding: 6px 12px; border-bottom: 1px solid #2a354c; }
+.seatwave row:last-child { border-bottom: none; }
+.seatwave .preview { border-radius: 14px; background: #0c111b; }
+.seatwave .chosen { outline: 2px solid #82bfff; outline-offset: -2px; }
+.seatwave headerbar { min-height: 34px; padding: 0 6px; background: #1c2537; color: #eef4ff; border: 0; box-shadow: none; }
+.seatwave headerbar > windowhandle > box { margin: 0; padding: 0; }
+.seatwave headerbar windowcontrols button {
     min-width: 22px;
     min-height: 22px;
     margin: 6px 3px;
     padding: 0;
     border-radius: 50%;
 }
-.mpx headerbar windowcontrols { border-spacing: 3px; }
-.mpx headerbar windowcontrols button image { min-width: 16px; min-height: 16px; margin: 0; padding: 0; background: transparent; }
-.mpx headerbar windowcontrols button.close:hover { background: #cd475e; }
-.mpx textview.config-editor, .mpx textview.config-editor text {
+.seatwave headerbar windowcontrols { border-spacing: 3px; }
+.seatwave headerbar windowcontrols button image { min-width: 16px; min-height: 16px; margin: 0; padding: 0; background: transparent; }
+.seatwave headerbar windowcontrols button.close:hover { background: #cd475e; }
+.seatwave textview.config-editor, .seatwave textview.config-editor text {
     background: #101623;
     color: #e5f0ff;
     font-family: monospace;
     font-size: 13px;
     caret-color: #9dcaff;
 }
-.mpx textview.config-editor text selection { background: #284570; color: white; }
-.mpx popover.app-picker > contents {
+.seatwave textview.config-editor text selection { background: #284570; color: white; }
+.seatwave popover.app-picker > contents {
     background: #161c2a;
     color: #eef4ff;
     border: 1px solid #40506b;
     border-radius: 12px;
 }
-.mpx popover.app-picker > arrow { background: #161c2a; border-color: #40506b; }
-.mpx popover.app-picker row:hover { background: #32425e; }
-.mpx button.suggested-action:disabled { background: #2b364d; color: #a4b1c6; }
+.seatwave popover.app-picker > arrow { background: #161c2a; border-color: #40506b; }
+.seatwave popover.app-picker row:hover { background: #32425e; }
+.seatwave button.suggested-action:disabled { background: #2b364d; color: #a4b1c6; }

@@ -288,7 +288,7 @@ static void commit(struct Surface *s, cairo_t *cr) {
 	cairo_surface_flush(image);
 	int stride = cairo_image_surface_get_stride(image);
 	int size = stride * s->height;
-	int fd = memfd_create("mpx-shell", MFD_CLOEXEC);
+	int fd = memfd_create("seatwave-shell", MFD_CLOEXEC);
 	if (fd < 0 || !size || write(fd, cairo_image_surface_get_data(image), size) != size) {
 		if (fd >= 0)
 			close(fd);
@@ -971,7 +971,7 @@ void start_app(struct Seat *seat, struct App *app) {
 	launch_origin(seat);
 	const char *file = g_desktop_app_info_get_filename(G_DESKTOP_APP_INFO(app->info));
 	if (file)
-		binding_spawn(seat, (union Arg){.v = (char *[]){"mpx-launch", (char *)file, NULL}});
+		binding_spawn(seat, (union Arg){.v = (char *[]){"seatwave-launch", (char *)file, NULL}});
 }
 
 static bool target(struct Surface *s, struct Rect rect, enum Action action, int value) {
@@ -1550,8 +1550,9 @@ static void render_tip(struct Output *o) {
 			if (!text || !*text)
 				continue;
 			struct Surface *tip = surface(&o->tip, NULL, NULL);
-			g_autoptr(PangoContext) context = pango_font_map_create_context(pango_cairo_font_map_get_default());
+			PangoContext *context = pango_font_map_create_context(pango_cairo_font_map_get_default());
 			g_autoptr(PangoLayout) layout = pango_layout_new(context);
+			g_object_unref(context);
 			g_autoptr(PangoFontDescription) font = pango_font_description_from_string(
 			    strchr(text, '\n') ? "Monospace 14px" : "Sans 13px");
 			pango_layout_set_font_description(layout, font);
@@ -1790,21 +1791,69 @@ static bool draw_preview(cairo_t *cr, struct Window *w, int x, int y, int width,
 	return true;
 }
 
+// Keep the full set of cards searchable while giving each workspace drop
+// target a spatial view, including columns beyond the current Scroll viewport.
+static void workspace_map(struct Seat *seat, cairo_t *cr, struct Space *space,
+                          struct Rect area, struct Window *selected) {
+	struct Output *o = space->output ? space->output : seat->view.surface->output;
+	struct Rect bounds = o->windowed;
+	struct Window *w;
+	wl_list_for_each(w, &wm.windows, link) {
+		if (w->space != space || w->minimized || w->tab_hidden)
+			continue;
+		struct Rect r = w->layout;
+		if (r.width <= 0 || r.height <= 0)
+			continue;
+		int right = MAX(bounds.x+bounds.width, r.x+r.width);
+		int bottom = MAX(bounds.y+bounds.height, r.y+r.height);
+		bounds.x = MIN(bounds.x, r.x);
+		bounds.y = MIN(bounds.y, r.y);
+		bounds.width = right-bounds.x;
+		bounds.height = bottom-bounds.y;
+	}
+	double scale = MIN((double)area.width/MAX(1, bounds.width), (double)area.height/MAX(1, bounds.height));
+	int ox = area.x+(area.width-bounds.width*scale)/2;
+	int oy = area.y+(area.height-bounds.height*scale)/2;
+	box(cr, ox, oy, bounds.width*scale, bounds.height*scale, 4, 0x101a2b);
+	for (int pass = 0; pass < 2; pass++) {
+		wl_list_for_each_reverse(w, &wm.windows, link) {
+			bool active = w == space->focused;
+			if (w->space != space || w->minimized || w->tab_hidden || active != pass)
+				continue;
+			struct Rect r = w->layout;
+			int x = ox+(r.x-bounds.x)*scale, y = oy+(r.y-bounds.y)*scale;
+			int width = r.width*scale, height = r.height*scale;
+			if (width < 3 || height < 3)
+				continue;
+			box(cr, x, y, width, height, 3, w == selected ? seat_rgb(seat) : 0x617da4);
+			if (width < 8 || height < 8)
+				continue;
+			box(cr, x+1, y+1, width-2, height-2, 2, 0x253550);
+			if (!draw_preview(cr, w, x+1, y+1, width-2, height-2)) {
+				int size = MIN(24, MIN(width, height)-2);
+				app_icon(cr, x+(width-size)/2, y+(height-size)/2, w->app_id, NULL, size);
+			}
+		}
+	}
+}
+
 static void draw_overview(struct Seat *seat, cairo_t *cr, struct Surface *s, double progress) {
 	struct Navigation *v = &seat->view;
 	g_autoptr(GArray) items = overview_items(v);
 	int n = items->len;
 	bool strip = !canvas_grid && static_spaces > 1 && s->height >= 320;
-	int area = s->height - (strip ? 178 : 130);
+	int step = strip ? MIN(228, (s->width-32)/static_spaces) : 0;
+	int map_height = step >= 64 && s->height >= 450 ? MIN(step/2, s->height/6) : 0;
+	int area = s->height - (strip ? 178+map_height : 130);
 	if (strip) {
-		int step = MIN(62, (s->width-32)/static_spaces);
+		struct Window *selected = n ? g_array_index(items, struct Card, CLAMP(v->selection, 0, n-1)).window : NULL;
 		int x = (s->width-step*static_spaces)/2;
 		struct Space *space;
 		int number = 0;
 		wl_list_for_each(space, &wm.spaces, link) {
 			if (++number > static_spaces || step < 16)
 				break;
-			struct Rect r = {x, s->height-91, step-4, 36};
+			struct Rect r = {x, s->height-91-map_height, step-4, 36+map_height};
 			bool hot = target(s, r, WORKSPACE, number);
 			bool current = space == seat->focused;
 			box(cr, x, r.y, r.width, r.height, 9, hot ? 0x4675b7 : current ? 0x294978 : 0x222f46);
@@ -1813,7 +1862,9 @@ static void draw_overview(struct Seat *seat, cairo_t *cr, struct Surface *s, dou
 				g_strlcpy(name, "+", sizeof name);
 			else
 				snprintf(name, sizeof name, "%d", number);
-			label(cr, name, x, r.y+18, r.width, 0xf0f6ff, true);
+			if (map_height)
+				workspace_map(seat, cr, space, (struct Rect){x+6, r.y+6, r.width-12, map_height}, selected);
+			label(cr, name, x, r.y+map_height+18, r.width, 0xf0f6ff, true);
 			x += step;
 		}
 	}
@@ -2568,6 +2619,26 @@ void desktop_render(void) {
 		render_switcher(seat);
 		render_view(seat);
 		o = pointer_output(seat);
+		int dest = edge_workspace(seat, o);
+		if (dest) {
+			struct Surface *hint = surface(&seat->preview, NULL, NULL);
+			int x = seat->pointer_x < o->real.x+20 ? o->real.x+16 : o->real.x+o->real.width-196;
+			int y = CLAMP(seat->pointer_y-24, o->windowed.y, o->windowed.y+o->windowed.height-48);
+			river_node_v1_set_position(hint->node, x, y);
+			river_node_v1_place_top(hint->node);
+			hint->tab_preview = true;
+			cairo_t *cr = begin(hint, 180, 48, 0);
+			cairo_set_operator(cr, CAIRO_OPERATOR_CLEAR);
+			cairo_paint(cr);
+			cairo_set_operator(cr, CAIRO_OPERATOR_OVER);
+			box(cr, 2, 4, 176, 40, 12, seat_rgb(seat));
+			box(cr, 3, 5, 174, 38, 11, 0x171f2e);
+			char text[48];
+			snprintf(text, sizeof text, "Move to workspace %d", dest);
+			label(cr, text, 4, 24, 172, 0xf0f6ff, true);
+			commit(hint, cr);
+			continue;
+		}
 		enum Snap snap = !canvas_grid && !scroll_mode && o && seat->dragged && !seat->op_edges &&
 		                 seat->op_window && !fixed_size(seat->op_window) && (!seat->op_window->group || seat->op_window->pair_paused)
 				     ? snap_at(o->real, seat->pointer_x, seat->pointer_y)
@@ -2765,13 +2836,13 @@ static void click(struct Seat *seat, struct Output *o, struct Button b, bool rig
 		break;
 	case SETTINGS:
 		launch_origin(seat);
-		binding_spawn(seat, (union Arg){.v = (char *[]){"mpx-settings", right ? "--panel" : NULL, NULL}});
+		binding_spawn(seat, (union Arg){.v = (char *[]){"seatwave-settings", right ? "--panel" : NULL, NULL}});
 		break;
 	case LOCK:
-		binding_spawn(seat, (union Arg){.v = (char *[]){"mpx-lock", NULL}});
+		binding_spawn(seat, (union Arg){.v = (char *[]){"seatwave-lock", NULL}});
 		break;
 	case POWER:
-		binding_spawn(seat, (union Arg){.v = (char *[]){"mpx-settings", "--power", NULL}});
+		binding_spawn(seat, (union Arg){.v = (char *[]){"seatwave-settings", "--power", NULL}});
 		break;
 	case LOGOUT:
 		if (o->confirm_exit)
@@ -2869,6 +2940,14 @@ static int resize_edges(struct Surface *s, int x, int y) {
 	                   x-s->shadow, s->edge == 1 ? y-s->shadow : y);
 }
 
+struct Window *hovered_title(struct Seat *seat) {
+	struct Surface *s = seat->hover;
+	if (!s || s->edge != 1 || !s->window || hover_index(seat) >= 0 ||
+	    resize_edges(s, seat->x, seat->y))
+		return NULL;
+	return s->window;
+}
+
 const char *frame_cursor(int edges, bool button) {
 	if (button)
 		return "pointer";
@@ -2887,7 +2966,7 @@ static void update_cursor(struct Seat *seat) {
 		return;
 	if (!seat->cursor_theme) {
 		char theme[32];
-		snprintf(theme, sizeof theme, "mpx-seat-%d", seat->index + 1);
+		snprintf(theme, sizeof theme, "seatwave-seat-%d", seat->index + 1);
 		seat->cursor_theme = wl_cursor_theme_load(seat->index < 0 ? g_getenv("XCURSOR_THEME") : theme, 24, shm);
 		if (!seat->cursor_theme)
 			return;
@@ -2919,7 +2998,8 @@ static void refresh_hover(struct Surface *s) {
 
 static void motion(void *data, struct wl_pointer *p, uint32_t time, wl_fixed_t x, wl_fixed_t y) {
 	struct Seat *seat = data;
-	bool over_tab = hovered_tab(seat) != NULL;
+	struct Window *tab = hovered_tab(seat);
+	struct Window *bar = hovered_title(seat);
 	int old = hover_index(seat);
 	struct Surface *s = seat->hover;
 	seat->x = s && s->dest_width ? wl_fixed_to_double(x)*s->width/s->dest_width : wl_fixed_to_int(x);
@@ -2931,7 +3011,7 @@ static void motion(void *data, struct wl_pointer *p, uint32_t time, wl_fixed_t x
 		s->output->selection = -1;
 		refresh_hover(s);
 	}
-	if (old != hover_index(seat) || over_tab != (hovered_tab(seat) != NULL))
+	if (old != hover_index(seat) || tab != hovered_tab(seat) || bar != hovered_title(seat))
 		refresh_hover(seat->hover);
 }
 
@@ -2962,9 +3042,9 @@ static void status_click(struct Seat *seat, json_object *item, const char *event
 	for (size_t i = 0; i < n; i++)
 		argv[i] = (char *)json_object_get_string(json_object_array_get_idx(args, i));
 	char coords[5][16];
-	bool popup = n == 1 && (!g_strcmp0(argv[0], "mpx-volume") || !g_strcmp0(argv[0], "mpx-quick"));
-	if ((n == 5 && !g_strcmp0(argv[0], "mpx-tray")) || popup ||
-	    (n == 2 && !g_strcmp0(argv[0], "mpx-devices"))) {
+	bool popup = n == 1 && (!g_strcmp0(argv[0], "seatwave-volume") || !g_strcmp0(argv[0], "seatwave-quick"));
+	if ((n == 5 && !g_strcmp0(argv[0], "seatwave-tray")) || popup ||
+	    (n == 2 && !g_strcmp0(argv[0], "seatwave-devices"))) {
 		struct Surface *s = seat->hover;
 		struct Output *o = s->output;
 		struct Panel *bar = &o->panels[s->index];
@@ -2978,10 +3058,10 @@ static void status_click(struct Seat *seat, json_object *item, const char *event
 			argv[n++] = coords[i];
 		}
 		argv[n++] = bar->top ? "top" : "bottom";
-		if (!strcmp(argv[0], "mpx-quick") && seat->name)
+		if (!strcmp(argv[0], "seatwave-quick") && seat->name)
 			argv[n++] = seat->name;
 	}
-	if (!strcmp(argv[0], "mpx-launch"))
+	if (!strcmp(argv[0], "seatwave-launch"))
 		launch_origin(seat);
 	binding_spawn(seat, (union Arg){.v = argv});
 }

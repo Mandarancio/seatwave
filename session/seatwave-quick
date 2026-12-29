@@ -15,7 +15,7 @@ from popup import create_popup
 
 SINK = "@DEFAULT_SINK@"
 SOURCE = "@DEFAULT_SOURCE@"
-NIGHT = "mpx-night-light.service"
+NIGHT = "seatwave-night-light.service"
 MODES = ("Standard", "Mosaic", "Canvas", "Scroll")
 
 
@@ -43,7 +43,7 @@ def state():
 def main(args):
     connector, _, _, x, top, bottom, edge, *seat = args
     Gtk, Gdk, _, loop, window, scroll = create_popup(
-        "mpx-quick", connector, int(x), int(top), int(bottom), edge == "bottom")
+        "seatwave-quick", connector, int(x), int(top), int(bottom), edge == "bottom")
     box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=5, margin_start=6,
                   margin_end=6, margin_top=6, margin_bottom=6)
     scroll.set_child(box)
@@ -83,11 +83,11 @@ def main(args):
                 subprocess.Popen(argv)
                 loop.quit()
                 return False
-            GLib.timeout_add(200 if argv[0] == "mpx-screenshot" else 1, start)
+            GLib.timeout_add(200 if argv[0] == "seatwave-screenshot" else 1, start)
         button.connect("clicked", launch)
         return button
 
-    row(title("Quick settings"), link("Settings", "mpx-settings"))
+    row(title("Quick settings"), link("Settings", "seatwave-settings"))
     charge = Gtk.Label(wrap=True, xalign=0)
     box.append(charge)
     box.append(message)
@@ -153,19 +153,19 @@ def main(args):
             line.append(button)
         return buttons
 
-    row(title("Power"), link("Power settings", "mpx-settings", "--power"))
+    row(title("Power"), link("Power settings", "seatwave-settings", "--power"))
     profile = choices()
     profiles = None
     profile_buttons = []
-    row(title("Windows"), link("Window settings", "mpx-settings", "--canvas"))
+    row(title("Windows"), link("Window settings", "seatwave-settings", "--canvas"))
     modes = fill(choices(), MODES, lambda i: appearance.update(mosaic=i == 1, canvas=i == 2, scroll=i == 3))
     def devices(kind):
-        return ("mpx-devices", kind, connector, "0", "0", x, top, bottom, edge)
+        return ("seatwave-devices", kind, connector, "0", "0", x, top, bottom, edge)
     row(link("Sound", "pavucontrol"), link("Network", *devices("network")),
         link("Bluetooth", *devices("bluetooth")))
-    row(link("Displays", "mpx-settings", "--displays"), link("Notifications", "swaync-client", "-t"))
-    row(title("Capture"), link("Screen", "mpx-screenshot", "full", *seat),
-        link("Region", "mpx-screenshot", "region", *seat))
+    row(link("Displays", "seatwave-settings", "--displays"), link("Notifications", "swaync-client", "-t"))
+    row(title("Capture"), link("Screen", "seatwave-screenshot", "full", *seat),
+        link("Region", "seatwave-screenshot", "region", *seat))
 
     def apply(data):
         nonlocal syncing, busy, profiles, profile_buttons

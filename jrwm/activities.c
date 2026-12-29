@@ -2,7 +2,7 @@
 #include "palette.h"
 
 static char *directory(void) {
-	return g_build_filename(g_get_user_state_dir(), "mpx-river", "activities", NULL);
+	return g_build_filename(g_get_user_state_dir(), "seatwave", "activities", NULL);
 }
 
 static const char *str(json_object *obj, const char *key) {
@@ -389,6 +389,6 @@ bool activity_load(struct Seat *seat, json_object *root, GPtrArray *apps) {
 	}
 	history_end(seat);
 	g_autofree char *path = activity_path(name);
-	binding_spawn(seat, (union Arg){.v = (char *[]){"mpx-activity", path, NULL}});
+	binding_spawn(seat, (union Arg){.v = (char *[]){"seatwave-activity", path, NULL}});
 	return true;
 }

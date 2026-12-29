@@ -337,9 +337,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
 
     // Bind after the input manager so libinput events can reference its devices.
-    if !state.list
-        && let Some(name) = state.libinput_global
-    {
+    if let Some(name) = state.libinput_global.filter(|_| !state.list) {
         registry.bind::<RiverLibinputConfigV1, _, _>(name, 1, &event_queue.handle(), ());
     }
 

@@ -43,8 +43,8 @@ class TestAppearance(unittest.TestCase):
 
     def test_quick_settings_widget(self):
         item, = panel_status.sample({"quick"})["quick"]
-        self.assertEqual(item["click"], ["mpx-quick"])
-        self.assertEqual(item["right"], ["mpx-settings"])
+        self.assertEqual(item["click"], ["seatwave-quick"])
+        self.assertEqual(item["right"], ["seatwave-settings"])
 
     def test_independent_pages(self):
         appearance.update(wallpaper="/tmp/My wallpaper.jpg", fit="contain", icons=False)
@@ -105,7 +105,7 @@ class TestAppearance(unittest.TestCase):
         self.assertEqual(base64.b64decode(icon.removeprefix("rgba:")), bytes([0, 0, 255, 255])*22*22)
 
     def test_removed_app_does_not_break_panel(self):
-        self.assertEqual(list(panel_status.pins(["missing-mpx-test-app.desktop"])), [])
+        self.assertEqual(list(panel_status.pins(["missing-seatwave-test-app.desktop"])), [])
 
     def test_notification_clearance(self):
         layouts = appearance.profiles({})
@@ -316,9 +316,9 @@ class TestAppearance(unittest.TestCase):
             command = panel_status.calendar_command(chosen)
             lookup.assert_called_once_with(path.name)
         for item, in panel_status.clocks(datetime.now(), command).values():
-            self.assertEqual(item["click"], ["mpx-launch", str(path)])
-            self.assertEqual(item["right"], ["mpx-settings", "--panel"])
-        self.assertEqual(panel_status.calendar_command("missing-mpx.desktop"), ["mpx-settings", "--panel"])
+            self.assertEqual(item["click"], ["seatwave-launch", str(path)])
+            self.assertEqual(item["right"], ["seatwave-settings", "--panel"])
+        self.assertEqual(panel_status.calendar_command("missing-seatwave.desktop"), ["seatwave-settings", "--panel"])
 
     def test_webp_without_system_loader(self):
         from PIL import Image
@@ -364,7 +364,7 @@ class TestAppearance(unittest.TestCase):
         volume, = status["pulseaudio"]
         self.assertIn("80%", volume["tip"])
         self.assertEqual(volume["width"], 36)
-        self.assertEqual(volume["click"], ["mpx-volume"])
+        self.assertEqual(volume["click"], ["seatwave-volume"])
         self.assertEqual(volume["right"], ["pavucontrol"])
         self.assertIn("80%", volume["detailed"])
         self.assertEqual(volume["up"][-1], "+5%")

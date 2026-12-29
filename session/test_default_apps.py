@@ -47,7 +47,10 @@ class TestDefaults(unittest.TestCase):
         config = "# Meta+Return = exec something\nMeta+Return = exec 'foot'\nMeta+T = toggle-tile\n"
         self.assertIs(defaults.terminal_choice(config, apps), app)
         updated = defaults.terminal_config(config, app)
+        self.assertIn("exec seatwave-launch ", updated)
         self.assertIs(defaults.terminal_choice(updated, apps), app)
+        legacy = updated.replace("seatwave-launch", "mpx-launch")
+        self.assertIs(defaults.terminal_choice(legacy, apps), app)
         self.assertEqual(updated.splitlines()[::2], config.splitlines()[::2])
         for custom in ("# Meta+Return = exec foot", "Meta+Return = exec foot -T Work", "Meta+Return = close"):
             self.assertIsNone(defaults.terminal_choice(custom, apps))
