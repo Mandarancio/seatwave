@@ -75,6 +75,22 @@ static void desktop_action(struct Seat *seat, union Arg arg) {
 		set_desktop_visible(o, arg.i);
 }
 
+static char *volume_up[] = {"pactl", "set-sink-volume", "@DEFAULT_SINK@", "+5%", NULL};
+static char *volume_down[] = {"pactl", "set-sink-volume", "@DEFAULT_SINK@", "-5%", NULL};
+static char *mute_sound[] = {"pactl", "set-sink-mute", "@DEFAULT_SINK@", "toggle", NULL};
+static char *mute_mic[] = {"pactl", "set-source-mute", "@DEFAULT_SOURCE@", "toggle", NULL};
+
+// Keep media controls out of the application launch placement history.
+static void audio(struct Seat *seat, union Arg arg) {
+	binding_spawn(seat, arg);
+}
+
+static void brightness(struct Seat *seat, union Arg arg) {
+	char *command[] = {"brightnessctl", "-q", "-c", "backlight", "-n", "set",
+	                   arg.i > 0 ? "+5%" : "5%-", NULL};
+	binding_spawn(seat, (union Arg){.v = command});
+}
+
 static void screenshot(struct Seat *seat, union Arg arg) {
 	char *command[] = {"mpx-screenshot", arg.i ? "region" : "full", seat->name, NULL};
 	binding_spawn(seat, (union Arg){.v = command});
@@ -168,6 +184,12 @@ struct Binddef binds[] = {
 
 #define spawn_binding(mod, key, argv)	{mod, key, binding_spawn, {.v = argv}}
 
+	{none, XKB_KEY_XF86AudioRaiseVolume, audio, {.v = volume_up}, "volume-up"},
+	{none, XKB_KEY_XF86AudioLowerVolume, audio, {.v = volume_down}, "volume-down"},
+	{none, XKB_KEY_XF86AudioMute, audio, {.v = mute_sound}, "toggle-mute"},
+	{none, XKB_KEY_XF86AudioMicMute, audio, {.v = mute_mic}, "toggle-mic-mute"},
+	{none, XKB_KEY_XF86MonBrightnessUp, brightness, {.i = 1}, "brightness-up"},
+	{none, XKB_KEY_XF86MonBrightnessDown, brightness, {.i = -1}, "brightness-down"},
 	{none,        XKB_KEY_Print, screenshot, {0}, "screenshot"},
 	{shift,       XKB_KEY_Print, screenshot, {.i = 1}, "screenshot-region"},
 	{super|shift, XKB_KEY_s,     screenshot, {.i = 1}, "screenshot-region"},

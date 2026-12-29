@@ -68,7 +68,18 @@ bool activity_save(const char *name) {
 		if (w->dialog || !w->space || w->layout.width < 1)
 			continue;
 		o = w->space->output;
-		struct Rect r = w->layout;
+		// Hidden tabs can still have the row they occupied before joining.
+		struct Window *slot = w;
+		if (scroll_mode && w->tab_hidden) {
+			struct Window *peer;
+			wl_list_for_each(peer, &wm.windows, link) {
+				if (same_stack(peer, w) && !peer->tab_hidden) {
+					slot = peer;
+					break;
+				}
+			}
+		}
+		struct Rect r = slot->layout;
 		json_object *item = json_object_new_object();
 		json_object_array_add(windows, item);
 		text_field(item, "app", w->app_id);
@@ -90,7 +101,9 @@ bool activity_save(const char *name) {
 		field(item, "snap", w->snap);
 		field(item, "tiled", !w->floating);
 		field(item, "minimized", w->minimized);
-		field(item, "order", w->strip_order);
+		field(item, "order", slot->strip_order);
+		field(item, "row", slot->strip_row);
+		field(item, "row_weight", slot->strip_weight);
 		field(item, "split", w->space->tiled_splitratio * 1000);
 		field(item, "bottom", w->space->bottom_split * 1000);
 		field(item, "slot", w->tile_slot);
@@ -207,6 +220,8 @@ static void place(struct Window *w, json_object *item) {
 	w->return_to_tile = false;
 	if (scroll_mode) {
 		w->strip_order = CLAMP(number(item, "order"), 0, 100000);
+		w->strip_row = CLAMP(number(item, "row"), 0, 100000);
+		w->strip_weight = CLAMP(number(item, "row_weight"), 0, 100000);
 		w->strip_width = w->layout.width;
 	}
 	if (!w->floating) {
@@ -218,7 +233,7 @@ static void place(struct Window *w, json_object *item) {
 	if (!space->focused && !w->minimized)
 		space->focused = w;
 	field(item, "live", window_id(w));
-	if (canvas_grid || mosaic || scroll_mode)
+	if (canvas_grid || mosaic)
 		return;
 	// Older activities stored a stack in the group field with tabbed set.
 	int stack = number(item, "tabbed") ? number(item, "group") : number(item, "stack");
@@ -245,7 +260,7 @@ static void place(struct Window *w, json_object *item) {
 		if (number(item, "selected"))
 			select_tab(w);
 	}
-	if (neighbor && !w->group)
+	if (!scroll_mode && neighbor && !w->group)
 		join_group(w, neighbor);
 }
 

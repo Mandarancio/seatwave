@@ -52,6 +52,7 @@ cannot start conflicting moves on the same group.
 - [x] Add **Scroll** alongside Standard, Canvas and Mosaic. Open windows beside the focused one in a horizontal strip.
 - [x] Preserve useful window widths, expose adjacent windows and scroll just enough to reveal focus.
 - [x] Support horizontal navigation with keys and gestures, vertical workspace changes and drag reordering.
+- [x] Split columns into resizable rows, each with its own window tabs.
 - [x] Restore the previous layout when leaving Scroll.
 
 **Check** narrow and wide displays, mixed-scale monitors, fullscreen return,
@@ -116,6 +117,14 @@ and clipping belong to a shared scene, so seats sharing a display still
 share its viewport. The [Canvas prototype](README.md#independent-canvas-navigation-on-separate-displays)
 supports one claimed display per seat, opt-in window transfers and linked
 panning across displays. Independent views on one screen remain open research.
+
+## Canvas navigation
+
+- [x] Show live window captures on the map with icons as a fallback.
+- [x] Keep the dragged window under the pointer while the canvas pans.
+- [x] Allow manual overlap. Fill nearby gaps and grow in all directions without moving existing windows.
+- [ ] Ask Isaac Freund about per-window transforms and input mapping in River. [Email draft](docs/river-window-scaling.eml)
+- [ ] **On hold** Desktop zoom and per-window scaling await protocol guidance. Map zoom remains available.
 
 ## Verification
 

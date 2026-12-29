@@ -54,42 +54,100 @@ static bool available(struct Window *w, struct Rect r, int gap) {
 	return true;
 }
 
-// Try the four edges of the previously focused client first. If surrounded,
-// search the perimeter of the other windows for the nearest empty slot.
+static struct Rect enclosing(struct Rect a, struct Rect b) {
+	int x = MIN(a.x, b.x), y = MIN(a.y, b.y);
+	return (struct Rect){x, y, MAX(a.x+a.width, b.x+b.width)-x,
+	                           MAX(a.y+a.height, b.y+b.height)-y};
+}
+
+// Grow the bounds of the local group only. A window parked far away on
+// the same canvas must not pull new windows towards it.
+static struct Rect cluster(struct Window *w, struct Rect bounds, int gap) {
+	bool changed;
+	do {
+		changed = false;
+		struct Window *p;
+		wl_list_for_each(p, &wm.windows, link) {
+			if (!neighbour(w, p))
+				continue;
+			struct Rect a = footprint(p, p->layout);
+			struct Rect next = enclosing(bounds, a);
+			if (next.width > bounds.width+a.width+gap || next.height > bounds.height+a.height+gap)
+				continue;
+			if (next.width > bounds.width || next.height > bounds.height) {
+				bounds = next;
+				changed = true;
+			}
+		}
+	} while (changed);
+	return bounds;
+}
+
+static double square(double n) {
+	return n*n;
+}
+
+// Measure distances in window sizes so wide terminals don't always grow
+// vertically. Extending an already long side costs more than filling a gap.
+static double placement_cost(struct Rect r, struct Rect origin, struct Rect group, struct Output *o) {
+	double width = (origin.width+r.width)/2., height = (origin.height+r.height)/2.;
+	double dx = r.x-origin.x+(r.width-origin.width)/2.;
+	double dy = r.y-origin.y+(r.height-origin.height)/2.;
+	double focus = square(dx/width)+square(dy/height);
+	struct Rect next = enclosing(group, r);
+	double growth = square(next.width/width)-square(group.width/width)
+	              + square(next.height/height)-square(group.height/height);
+	double pan = 0;
+	if (o) {
+		struct Rect b = o->windowed;
+		int px = MAX(0, MAX(b.x-r.x, r.x+r.width-b.x-b.width));
+		int py = MAX(0, MAX(b.y-r.y, r.y+r.height-b.y-b.height));
+		pan = square(px/width)+square(py/height);
+	}
+	return focus + 0.6*growth + 0.25*pan;
+}
+
 void canvas_place(struct Window *w, struct Window *anchor) {
 	if (!canvas_window(w) || w->layout.width <= 0 || w->layout.height <= 0)
 		return;
 	int gap = MAX(10, tiled_margin);
+	canvas_drop(w);
 	struct Rect r = w->layout;
-	r.x = canvas_snap(r.x);
-	r.y = canvas_snap(r.y);
+	struct Output *o = active_on_output(w->space);
+	int gx = o ? o->canvas_x % canvas_grid : 0;
+	int gy = o ? o->canvas_y % canvas_grid : 0;
 	if (anchor && !neighbour(w, anchor))
 		anchor = NULL;
-	if (!anchor && available(w, r, gap)) {
-		w->layout = r;
+	if (!anchor && available(w, r, gap))
 		return;
-	}
-	struct Rect origin = anchor ? anchor->layout : r;
-	int64_t best = G_MAXINT64;
+
+	struct Rect origin = anchor ? footprint(anchor, anchor->layout) : footprint(w, r);
+	struct Rect group = cluster(w, origin, gap+canvas_grid);
+	int title = w->csd ? 0 : titlebar_height;
+	double best = G_MAXDOUBLE;
 	struct Window *other;
 	wl_list_for_each(other, &wm.windows, link) {
 		if (!neighbour(w, other))
 			continue;
 		struct Rect a = footprint(other, other->layout);
-		int title = w->csd ? 0 : titlebar_height;
-		int x = canvas_snap(a.x+FRAME), y = canvas_snap(a.y+FRAME+title);
-		int xs[] = {grid_up(a.x+a.width+gap+FRAME), -grid_up(r.width+FRAME+gap-a.x), x, x};
-		int ys[] = {y, y, grid_up(a.y+a.height+gap+FRAME+title), -grid_up(r.height+FRAME+gap-a.y)};
-		for (int i = 0; i < 4; i++) {
-			r.x = xs[i];
-			r.y = ys[i];
-			int64_t dx = r.x-origin.x, dy = r.y-origin.y;
-			int64_t score = dx*dx + dy*dy;
-			if ((other == anchor || score < best) && available(w, r, gap)) {
-				w->layout = r;
-				if (other == anchor)
-					return;
-				best = score;
+		// Along each edge, align either end or centre the new frame.
+		// Round outwards on the perpendicular axis to preserve the gap.
+		int x = a.x+FRAME+gx, y = a.y+FRAME+title+gy;
+		int dx = a.width-r.width-2*FRAME, dy = a.height-r.height-2*FRAME-title;
+		int right = grid_up(x+a.width+gap), left = -grid_up(r.width+2*FRAME+gap-x);
+		int below = grid_up(y+a.height+gap), above = -grid_up(r.height+2*FRAME+title+gap-y);
+		for (int i = 0; i < 3; i++) {
+			int aligned_x = canvas_snap(x+dx*i/2), aligned_y = canvas_snap(y+dy*i/2);
+			int xs[] = {right, aligned_x, left, aligned_x};
+			int ys[] = {aligned_y, below, aligned_y, above};
+			for (int side = 0; side < 4; side++) {
+				r.x = xs[side]-gx;
+				r.y = ys[side]-gy;
+				double score = placement_cost(footprint(w, r), origin, group, o);
+				if (score < best && available(w, r, gap)) {
+					w->layout = r;
+					best = score;
+				}
 			}
 		}
 	}
@@ -107,7 +165,6 @@ void canvas_sync(int previous_grid) {
 			camera_release(seat);
 	wl_list_for_each(w, &wm.windows, link) {
 		if (!canvas_grid) {
-			w->zoom_dx = w->zoom_dy = 0;
 			w->canvas_anchor = NULL;
 			if (!w->home)
 				continue;
@@ -157,15 +214,14 @@ void canvas_sync(int previous_grid) {
 			place = true;
 		}
 		if (previous_grid != canvas_grid && canvas_window(w)) {
-			w->layout.x = canvas_snap(w->layout.x);
-			w->layout.y = canvas_snap(w->layout.y);
+			canvas_drop(w);
 		} else if (place) {
 			canvas_place(w, NULL);
 		}
 	}
 	// Wait for all former tiles to have their canvas dimensions. Keep the
 	// focused client stationary while resolving collisions around it.
-	if (canvas_grid && previous_grid != canvas_grid)
+	if (canvas_grid && !previous_grid)
 		wl_list_for_each(w, &wm.windows, link)
 			if (w != w->space->focused)
 				canvas_place(w, NULL);
@@ -179,15 +235,29 @@ void canvas_sync(int previous_grid) {
 	}
 }
 
-static void translate(struct Space *space, int dx, int dy, struct Window *held, bool smooth) {
-	if (!canvas_grid)
+// Align to the world grid only when dropping. The viewport can move by
+// single pixels and the grabbed window follows the pointer without stepping.
+void canvas_drop(struct Window *w) {
+	if (!canvas_window(w))
 		return;
+	struct Output *o = active_on_output(w->space);
+	int x = o ? o->canvas_x % canvas_grid : 0;
+	int y = o ? o->canvas_y % canvas_grid : 0;
+	w->layout.x = canvas_snap(w->layout.x+x)-x;
+	w->layout.y = canvas_snap(w->layout.y+y)-y;
+}
+
+bool canvas_held(struct Window *w) {
 	struct Seat *seat;
 	wl_list_for_each(seat, &wm.seats, link)
-		if (seat->op_window && seat->op_window != held && seat->op_window->space == space)
-			return;
-	dx = canvas_snap(dx);
-	dy = canvas_snap(dy);
+		if (seat->op_window == w || (seat->view.mode == VIEW_CANVAS && seat->view.drag == w))
+			return true;
+	return false;
+}
+
+static void translate(struct Space *space, int dx, int dy, bool smooth) {
+	if (!canvas_grid || !space)
+		return;
 	struct Output *o = active_on_output(space);
 	if (o) {
 		if (smooth)
@@ -199,33 +269,33 @@ static void translate(struct Space *space, int dx, int dy, struct Window *held, 
 	}
 	struct Window *w;
 	wl_list_for_each(w, &wm.windows, link) {
-		if (w == held || w->space != space || !canvas_window(w))
+		if (w->space != space || !canvas_window(w) || canvas_held(w))
 			continue;
-		w->layout.x = canvas_snap(w->layout.x - dx);
-		w->layout.y = canvas_snap(w->layout.y - dy);
+		w->layout.x = CLAMP(w->layout.x - dx, -100000000, 100000000);
+		w->layout.y = CLAMP(w->layout.y - dy, -100000000, 100000000);
 	}
 }
 
 static void pan(struct Space *space, int dx, int dy, bool smooth) {
-	translate(space, dx, dy, NULL, smooth);
+	translate(space, dx, dy, smooth);
 	struct Output *lead = active_on_output(space), *peer;
 	if (!lead || !lead->pilot || !lead->pilot->receive_windows || wm.locked)
 		return;
 	wl_list_for_each(peer,&wm.outputs,link)
 		if (peer->follow == lead && peer->active)
-			translate(peer->active, dx, dy, NULL, smooth);
+			translate(peer->active, dx, dy, smooth);
 }
 
 void canvas_pan(struct Space *space, int dx, int dy) {
-	pan(space, dx, dy, false);
+	pan(space, canvas_snap(dx), canvas_snap(dy), false);
 }
 
-static int edge_step(int position, int size) {
+// Ramp up over the outer 48 pixels. Preserve fractional travel between
+// frames so speed depends on elapsed time, not compositor refresh rate.
+static double edge_speed(int position, int size) {
 	int distance = MIN(position, size-1-position);
-	if (distance >= 32)
-		return 0;
-	int step = distance < 10 ? 20 : 10;
-	return position < size/2 ? -step : step;
+	double depth = CLAMP(1. - distance/48., 0., 1.);
+	return (position < size/2 ? -1200. : 1200.) * depth * depth;
 }
 
 // Keep the grabbed window under the pointer while the rest of the canvas
@@ -241,26 +311,36 @@ bool canvas_edge_pan(struct Seat *s, int64_t now) {
 	if (!camera_allowed(s,o) || (map ? s->focused != w->space : pointer_output(s) != o))
 		return false;
 	struct Rect b = o->windowed;
-	int dx = edge_step(map ? s->x : s->pointer_x-b.x, b.width);
-	int dy = edge_step(map ? s->y : s->pointer_y-b.y, b.height);
-	if (!dx && !dy) {
-		s->edge_next = 0;
+	double vx = edge_speed(map ? s->x : s->pointer_x-b.x, b.width);
+	double vy = edge_speed(map ? s->y : s->pointer_y-b.y, b.height);
+	if (!vx && !vy) {
+		s->edge_time = 0;
 		return false;
 	}
-	if (now < s->edge_next)
+	if (!s->edge_time) {
+		s->edge_x = s->edge_y = 0;
+		s->edge_time = now;
 		return true;
-	s->edge_next = now + 16000;
+	}
+	double dt = CLAMP(now-s->edge_time, 0, 40000) / 1000000.;
+	s->edge_time = now;
+	double scale = map ? v->scale : 1.;
+	s->edge_x += vx*dt/scale;
+	s->edge_y += vy*dt/scale;
+	int dx = round(s->edge_x), dy = round(s->edge_y);
+	s->edge_x -= dx;
+	s->edge_y -= dy;
 	if (map) {
-		int x = canvas_snap(CLAMP(w->layout.x + dx/v->scale, -1e8, 1e8));
-		int y = canvas_snap(CLAMP(w->layout.y + dy/v->scale, -1e8, 1e8));
-		v->x += x - w->layout.x;
-		v->y += y - w->layout.y;
-		v->origin_x += x - w->layout.x;
-		v->origin_y += y - w->layout.y;
-		w->layout.x = x;
-		w->layout.y = y;
-	} else {
-		translate(w->space, dx, dy, w, false);
+		dx = CLAMP(w->layout.x+dx, -100000000, 100000000)-w->layout.x;
+		dy = CLAMP(w->layout.y+dy, -100000000, 100000000)-w->layout.y;
+		v->x += dx;
+		v->y += dy;
+		v->origin_x += dx;
+		v->origin_y += dy;
+		w->layout.x += dx;
+		w->layout.y += dy;
+	} else if (dx || dy) {
+		pan(w->space, dx, dy, false);
 	}
 	return true;
 }
@@ -283,136 +363,33 @@ void canvas_reveal(struct Window *w) {
 		pan(w->space, dx, dy, true);
 }
 
-// A normal Wayland wheel notch is 15 units on River. Using a logarithmic
-// step makes split events and reversing direction give the same result.
-double canvas_scroll_factor(double distance) {
-	return exp2(-CLAMP(distance, -150., 150.) / 150.);
-}
-
-static void set_zoom(struct Output *o, struct Seat *seat, double scale) {
-	int x = seat->pointer_x-o->real.x, y = seat->pointer_y-o->real.y;
-	// Keep the anchor through the integer rounding of a compositor warp.
-	if (o->zoom_seat != seat || fabs(x-o->anchor_x*o->real.width) > 2 ||
-	    fabs(y-o->anchor_y*o->real.height) > 2) {
-		o->anchor_x = (double)x/o->real.width;
-		o->anchor_y = (double)y/o->real.height;
-	}
-	o->canvas_scale = scale;
-	o->zoom_seat = seat;
-	o->zoom_time = g_get_monotonic_time();
-}
-
-void canvas_reset_zoom(struct Seat *seat) {
-	if (!canvas_grid || wm.locked || seat->op_window)
-		return;
-	struct Output *o = pointer_output(seat);
-	if (!camera_allowed(seat,o))
-		return;
-	// Reset is absolute, even over a panel or while wheel events are queued.
-	seat->pending_zoom = 0;
-	seat->zoom_reset = g_get_monotonic_time();
-	set_zoom(o, seat, 1.);
-}
-
-// Request a temporary compositor scale. Client rectangles stay in logical
-// pixels. Only translate them once River reports the new logical viewport.
-bool canvas_zoom_live(struct Seat *seat, double factor) {
-	if (!canvas_grid || wm.locked || seat->op_window || !isfinite(factor) || factor <= 0)
+// Map navigation never requests a display scale or changes client sizes.
+bool canvas_pinch_map(struct Seat *seat, double factor) {
+	struct Navigation *v = &seat->view;
+	if (!canvas_grid || wm.locked || seat->op_window || v->mode != VIEW_CANVAS ||
+	    v->pressed || !isfinite(factor) || factor <= 0)
 		return false;
 	struct Output *o = pointer_output(seat);
-	if (!camera_allowed(seat,o) || !o->active || (o->active->focused && o->active->focused->fullscreen))
+	if (!camera_allowed(seat, o) || seat->focused != o->active)
 		return false;
 	struct Rect b = o->windowed;
-	int x = seat->pointer_x, y = seat->pointer_y;
-	if (seat->view.mode) {
-		if (seat->view.mode != VIEW_CANVAS || seat->view.pressed || seat->focused != o->active)
-			return false;
-		canvas_zoom(&seat->view, factor, x-b.x-b.width/2, y-b.y-b.height/2);
-		return true;
-	}
-	struct Seat *other;
-	wl_list_for_each(other, &wm.seats, link)
-		if (other->op_window && other->op_window->space == o->active)
-			return false;
-	double scale = o->canvas_scale ?: 1.;
-	double next = CLAMP(scale * factor, 0.5, 2.);
-	if (fabs(next-1.) < 0.001)
-		next = 1.;
-	if (next == scale)
-		return false;
-	set_zoom(o, seat, next);
+	canvas_zoom(v, factor, seat->pointer_x-b.x-b.width/2, seat->pointer_y-b.y-b.height/2);
 	return true;
-}
-
-// Some clients choose new dimensions on a scale change. Resolve collisions
-// once all dimensions arrive, and undo only our own temporary displacement.
-void canvas_reflow(struct Output *o) {
-	o->zoom_reflow = false;
-	struct Window *w;
-	wl_list_for_each(w, &wm.windows, link) {
-		if (!canvas_window(w) || w->space != o->active)
-			continue;
-		w->layout.x -= w->zoom_dx;
-		w->layout.y -= w->zoom_dy;
-	}
-	wl_list_for_each(w, &wm.windows, link) {
-		if (!canvas_window(w) || w->space != o->active)
-			continue;
-		int x = w->layout.x, y = w->layout.y;
-		canvas_place(w, NULL);
-		w->zoom_dx = w->layout.x-x;
-		w->zoom_dy = w->layout.y-y;
-	}
 }
 
 void canvas_viewport(struct Output *o) {
 	struct Rect old = o->viewport, now = o->real;
 	o->viewport = now;
+	o->ui_scale = 1.;
 	if (!canvas_grid) {
-		o->base_width = 0;
-		o->ui_scale = 1.;
-		o->warp_after = 0;
-		o->cover_until = o->zoom_time = 0;
-		o->canvas_scale = 0;
 		o->canvas_x = o->canvas_y = 0;
-		o->residual_x = o->residual_y = 0;
-		o->zoom_seat = NULL;
 		return;
 	}
-	if (!o->base_width || !o->zoom_time)
-		o->base_width = now.width;
-	o->ui_scale = now.width ? (double)o->base_width/now.width : 1.;
-	if (!old.width || !old.height || !now.width || !now.height)
-		return;
-	// A neighbouring display can shift when the logical output grows.
-	int dx = old.x-now.x, dy = old.y-now.y;
-	struct Seat *seat = o->zoom_seat;
-	if (seat && !wm.locked && g_get_monotonic_time()-o->zoom_time < 1000000 &&
-	    (old.width != now.width || old.height != now.height)) {
-		// Carry sub-grid movement across steps to avoid drifting on reset.
-		o->residual_x += (old.width-now.width)*o->anchor_x;
-		o->residual_y += (old.height-now.height)*o->anchor_y;
-		int sx = canvas_snap(o->residual_x), sy = canvas_snap(o->residual_y);
-		o->residual_x -= sx;
-		o->residual_y -= sy;
-		dx += sx;
-		dy += sy;
-		// River still clamps warps to the old output in this sequence.
-		int64_t now_us = g_get_monotonic_time();
-		if (seat->obj)
-			o->warp_after = now_us+20000;
-		o->cover_until = now_us+180000;
-	} else if (o->warp_after && g_get_monotonic_time() >= o->warp_after) {
-		o->warp_after = 0;
-		if (seat && !seat->op_window && !wm.locked)
-			river_seat_v1_pointer_warp(seat->obj,
-			    now.x + MIN(now.width-1, (int)round(now.width*o->anchor_x)),
-			    now.y + MIN(now.height-1, (int)round(now.height*o->anchor_y)));
-	}
-	if (dx || dy) {
-		canvas_pan(o->active, dx, dy);
-		o->canvas_x -= canvas_snap(old.x-now.x);
-		o->canvas_y -= canvas_snap(old.y-now.y);
+	if (old.width && now.width && (old.x != now.x || old.y != now.y)) {
+		int dx = canvas_snap(old.x-now.x), dy = canvas_snap(old.y-now.y);
+		translate(o->active, dx, dy, false);
+		o->canvas_x -= dx;
+		o->canvas_y -= dy;
 	}
 }
 
@@ -465,9 +442,9 @@ void canvas_arrange(struct Seat *seat) {
 	wl_list_for_each(w, &wm.windows, link) {
 		if (w->space != seat->focused || !canvas_window(w))
 			continue;
-		w->zoom_dx = w->zoom_dy = 0;
-		w->layout.x = canvas_snap(b.x + (b.width - cols*width)/2 + i%cols*width + 24);
-		w->layout.y = canvas_snap(b.y + (b.height - rows*height)/2 + i/cols*height + titlebar_height + 24);
+		w->layout.x = b.x + (b.width - cols*width)/2 + i%cols*width + 24;
+		w->layout.y = b.y + (b.height - rows*height)/2 + i/cols*height + titlebar_height + 24;
+		canvas_drop(w);
 		i++;
 	}
 	canvas_fit(seat);

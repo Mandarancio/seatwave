@@ -89,16 +89,10 @@ struct Output {
 	char *connector;
 	struct Panel *panels;
 	int panel_count, menu_panel, menu_x, menu_y;
-	double canvas_scale, anchor_x, anchor_y, residual_x, residual_y;
-	int64_t canvas_x, canvas_y, zoom_time;
+	int64_t canvas_x, canvas_y;
 	struct Rect viewport;
-	int base_width;
-	bool zoom_reflow;
-	int64_t warp_after;
 	double ui_scale;
-	int64_t cover_until, cover_stamp;
-	struct Surface *cover;
-	struct Seat *zoom_seat, *pilot;
+	struct Seat *pilot;
 	struct Output *follow;
 	int64_t pan_id;
 	int pan_x, pan_y;
@@ -167,16 +161,16 @@ struct Window {
 	struct Rect pair_home, group_start;
 	struct Rect tab_rect; // Active tab relative to the client origin
 	bool pair_paused, tab_hidden;
-	int strip_width, strip_order;
+	int strip_width, strip_order, strip_row, strip_weight;
 	bool strip_saved;
 	struct Window *canvas_anchor;
 	struct Rect preferred, manual_layout;
 	enum Snap manual_snap;
 	bool manual_floating, manual_return;
-	int min_width, min_height;
+	int min_width, min_height, max_width, max_height;
+	int client_width, client_height;
 	bool dialog, detached, packed;
 	struct Space *mosaic_home;
-	int zoom_dx, zoom_dy;
 	struct Space *home;
 	struct Rect home_layout, home_restore;
 	enum Snap home_snap;
@@ -219,10 +213,9 @@ struct Seat {
 	uint32_t enter_serial;
 	struct wl_keyboard *keys;
 	struct xkb_state *key_state;
-	struct Surface *hover, *preview, *scroll_surface;
-	bool canvas_meta;
+	struct Surface *hover, *preview;
 	double pending_zoom;
-	int64_t zoom_reset, launch_time;
+	int64_t launch_time;
 	struct Rect launch_source;
 	int x, y;
 	uint32_t last_click;
@@ -233,7 +226,8 @@ struct Seat {
 	struct Window *switch_target;
 	struct Window *desktop_focus; // Focus before Show desktop
 	bool op_release, dragged;
-	int64_t edge_next;
+	int64_t edge_time;
+	double edge_x, edge_y;
 	bool reveal_focus;
 	bool warp;              // Warp pointer to focused window
 	bool moved;             // The pointer has moved since last manage
@@ -254,6 +248,7 @@ struct Seat {
 	bool aligned;
 	uint32_t op_edges;         // RIVER_WINDOW_V1_EDGES_* for resize, else 0
 	bool op_title;
+	struct Window *op_detach; // Ctrl-pressed tab, until the drag threshold
 	bool op_pending;           // op_start_pointer request deferred to manage
 	bool op_started;           // op_start_pointer has been sent
 
@@ -261,6 +256,9 @@ struct Seat {
 	// starts an interactive move/resize on the window under the pointer.
 	struct river_pointer_binding_v1 *move_binding;   // super + BTN_LEFT
 	struct river_pointer_binding_v1 *resize_binding; // super + BTN_RIGHT
+	struct river_pointer_binding_v1 *detach_binding;
+	struct Window *detach_target;
+	bool detach_enabled;
 	bool pb_enable_pending;       // enable deferred to the manage sequence
 
 	int32_t pointer_x, pointer_y; // Last pointer position (global coords)
@@ -325,10 +323,17 @@ bool camera_allowed(struct Seat *, struct Output *);
 struct _cairo;
 void frame_clip(struct _cairo *, int width, int height, int title, int shadow, int edge, int backing);
 void draw_tab_base(struct _cairo *, struct Rect, unsigned accent);
+struct Rect launcher_rect(struct Output *, int width, int height);
+struct Rect tab_hint_rect(struct Window *, struct Rect);
 int tab_height(struct Window *, bool active, int available);
+struct Window *hovered_tab(struct Seat *);
+void detach_tab(struct Window *tab, struct Window *front);
 bool tab_contains(struct Window *, int, int);
 unsigned tab_accent(void);
 bool adwaita_controls(void);
+bool fixed_size(const struct Window *);
+uint32_t allowed_edges(const struct Window *, uint32_t edges);
+struct Rect constrain_size(const struct Window *, struct Rect, uint32_t edges);
 int frame_edges(int edge, bool csd, int width, int height, int x, int y);
 const char *frame_cursor(int edges, bool button);
 // preview.c
@@ -352,13 +357,11 @@ void canvas_pan(struct Space *, int, int);
 void canvas_reveal(struct Window *);
 void canvas_place(struct Window *, struct Window *);
 void canvas_sync(int previous_grid);
-void canvas_reflow(struct Output *);
+bool canvas_held(struct Window *);
+void canvas_drop(struct Window *);
 void canvas_viewport(struct Output *);
 void canvas_publish(void);
-char *canvas_frame_path(struct Output *);
-void canvas_reset_zoom(struct Seat *);
-double canvas_scroll_factor(double);
-bool canvas_zoom_live(struct Seat *, double factor);
+bool canvas_pinch_map(struct Seat *, double factor);
 void canvas_zoom(struct Navigation *, double, int, int);
 void canvas_fit(struct Seat *);
 void canvas_arrange(struct Seat *);
@@ -552,7 +555,10 @@ void scroll_insert(struct Window *, struct Window *);
 void scroll_leave(void);
 bool in_strip(struct Window *);
 void scroll_layout(struct Space *, struct Rect);
-void scroll_drop(struct Window *, int);
+struct Window *scroll_neighbor(struct Window *, int);
+void scroll_toggle(struct Window *);
+void scroll_resize(struct Seat *, struct Rect);
+struct Rect scroll_drop(struct Window *, int x, int y, bool apply);
 void mosaic_leave(void);
 void mosaic_manage(void);
 void place_floating(struct Window *, struct Rect);

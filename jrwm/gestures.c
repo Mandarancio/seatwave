@@ -269,7 +269,7 @@ static void process(struct libinput_event *event) {
 			break;
 		struct Seat *seat;
 		wl_list_for_each(seat, &wm.seats, link) {
-			if (g_strcmp0(seat->name, pad->seat))
+			if (seat->view.mode != VIEW_CANVAS || g_strcmp0(seat->name, pad->seat))
 				continue;
 			seat->pending_zoom = (seat->pending_zoom ?: 1.) * factor;
 			river_window_manager_v1_manage_dirty(window_manager_v1);

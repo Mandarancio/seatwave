@@ -1,10 +1,8 @@
 """Desktop backgrounds shared by the preview and the layer-shell client."""
 from pathlib import Path
-import struct
-import tempfile
 
 import cairo
-from gi.repository import Gtk
+from gi.repository import Gdk, GdkPixbuf, GLib, Gtk
 
 from appearance import PALETTES
 
@@ -39,14 +37,72 @@ def draw(area, cr, width, height, palette):
         cr.stroke()
 
 
-def background(prefs):
+def webp_pixels(path):
+    """Decode the first frame when the system has no working WebP loader."""
+    from PIL import Image
+
+    try:
+        with Image.open(path, formats=["WEBP"]) as image:
+            rgba = image.convert("RGBA")
+    except (Image.DecompressionBombError, KeyError, ValueError) as error:
+        raise OSError("Cannot decode WebP wallpaper") from error
+    return rgba.width, rgba.height, GLib.Bytes.new(rgba.tobytes())
+
+
+def wallpaper_texture(path):
+    try:
+        return Gdk.Texture.new_from_filename(path)
+    except GLib.Error:
+        if Path(path).suffix.lower() != ".webp":
+            raise
+        w, h, data = webp_pixels(path)
+        return Gdk.MemoryTexture.new(w, h, Gdk.MemoryFormat.R8G8B8A8, data, w * 4)
+
+
+def paint_wallpaper(cr, prefs, width, height):
+    """Paint the same centered image on Canvas and the lock screen."""
+    path, fit = prefs["wallpaper"], prefs["fit"]
+    if not path or not Path(path).is_file():
+        return False
+    try:
+        picture = GdkPixbuf.Pixbuf.new_from_file_at_scale(path, width, height, fit != "fill")
+    except GLib.Error:
+        if Path(path).suffix.lower() != ".webp":
+            return False
+        try:
+            w, h, data = webp_pixels(path)
+            picture = GdkPixbuf.Pixbuf.new_from_bytes(
+                data, GdkPixbuf.Colorspace.RGB, True, 8, w, h, w * 4)
+        except (OSError, ImportError):
+            return False
+    w, h = picture.get_width(), picture.get_height()
+    sx, sy = width / w, height / h
+    if fit != "fill":
+        sx = sy = max(sx, sy) if fit == "cover" else min(sx, sy)
+    cr.save()
+    cr.translate((width - sx*w)/2, (height - sy*h)/2)
+    cr.scale(sx, sy)
+    cr.rectangle(0, 0, w, h)
+    cr.clip()
+    Gdk.cairo_set_source_pixbuf(cr, picture, 0, 0)
+    cr.get_source().set_extend(cairo.EXTEND_PAD)
+    cr.paint()
+    cr.restore()
+    return True
+
+
+def background(prefs, texture=None):
     path = prefs["wallpaper"]
     if path and Path(path).is_file():
-        picture = Gtk.Picture.new_for_filename(path)
-        picture.set_can_shrink(True)
-        picture.set_content_fit({"cover": Gtk.ContentFit.COVER, "contain": Gtk.ContentFit.CONTAIN,
-                                 "fill": Gtk.ContentFit.FILL}[prefs["fit"]])
-        return picture
+        try:
+            picture = Gtk.Picture.new_for_paintable(texture or wallpaper_texture(path))
+        except (GLib.Error, OSError, ImportError):
+            pass
+        else:
+            picture.set_can_shrink(True)
+            picture.set_content_fit({"cover": Gtk.ContentFit.COVER, "contain": Gtk.ContentFit.CONTAIN,
+                                     "fill": Gtk.ContentFit.FILL}[prefs["fit"]])
+            return picture
     canvas = Gtk.DrawingArea()
     canvas.set_draw_func(draw, prefs["accent"])
     return canvas
@@ -54,24 +110,10 @@ def background(prefs):
 
 def lock_background(prefs, target):
     """Prepare a dimmed wallpaper so locking never waits on image generation."""
-    from gi.repository import Gdk, GdkPixbuf
-
     width, height = 1920, 1080
     surface = cairo.ImageSurface(cairo.FORMAT_RGB24, width, height)
     cr = cairo.Context(surface)
-    if prefs["wallpaper"] and Path(prefs["wallpaper"]).is_file():
-        mode = prefs["fit"]
-        picture = GdkPixbuf.Pixbuf.new_from_file_at_scale(
-            prefs["wallpaper"], width, height, mode != "fill")
-        w, h = picture.get_width(), picture.get_height()
-        scale = max(width / w, height / h) if mode == "cover" else 1
-        cr.save()
-        cr.translate((width - scale*w)/2, (height - scale*h)/2)
-        cr.scale(scale, scale)
-        Gdk.cairo_set_source_pixbuf(cr, picture, 0, 0)
-        cr.paint()
-        cr.restore()
-    else:
+    if not paint_wallpaper(cr, prefs, width, height):
         cr.save()
         draw(None, cr, width, height, prefs["accent"])
         cr.restore()
@@ -108,40 +150,12 @@ class CanvasBackground(Gtk.DrawingArea):
             self.queue_draw()
 
     def prepare(self, width, height):
-        from gi.repository import Gdk, GdkPixbuf, GLib
-
         self.image = cairo.ImageSurface(cairo.FORMAT_RGB24, width, height)
         cr = cairo.Context(self.image)
         cr.save()
         draw(None, cr, width, height, self.prefs["accent"])
         cr.restore()
-        path = self.prefs["wallpaper"]
-        if path and Path(path).is_file():
-            fit = self.prefs["fit"]
-            try:
-                pix = GdkPixbuf.Pixbuf.new_from_file_at_scale(path, width, height, fit != "fill")
-            except GLib.Error:
-                return
-            scale = max(width / pix.get_width(), height / pix.get_height()) if fit == "cover" else 1
-            cr.translate((width - scale*pix.get_width())/2, (height - scale*pix.get_height())/2)
-            cr.scale(scale, scale)
-            Gdk.cairo_set_source_pixbuf(cr, pix, 0, 0)
-            cr.paint()
-
-    def save_frame(self, path):
-        """Keep the current wallpaper visible until GTK paints the new viewport."""
-        if not self.size:
-            return
-        width, height = self.size
-        frame = cairo.ImageSurface(cairo.FORMAT_RGB24, width, height)
-        cr = cairo.Context(frame)
-        cr.scale(width/self.get_width(), height/self.get_height())
-        self.paint(self, cr, self.get_width(), self.get_height())
-        frame.flush()
-        with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as tmp:
-            tmp.write(struct.pack("=II", width, height))
-            tmp.write(frame.get_data())
-        Path(tmp.name).replace(path)
+        paint_wallpaper(cr, self.prefs, width, height)
 
     def paint(self, area, cr, width, height):
         # Reuse the initial wallpaper texture across scale changes. In
@@ -156,6 +170,8 @@ class CanvasBackground(Gtk.DrawingArea):
         cr.set_source_surface(self.image, -dx, -dy)
         cr.paint()
         cr.restore()
+        if not self.prefs["canvas_grid_enabled"]:
+            return
         cr.set_source_rgba(0.88, 0.95, 1, 0.32)
         for y in range(gy, height+1, 30):
             for x in range(gx, width+1, 30):

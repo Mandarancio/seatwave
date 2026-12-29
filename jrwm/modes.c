@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include <glib.h>
+#include <limits.h>
 #include "jrwm.h"
 
 bool scroll_mode;
@@ -7,8 +8,8 @@ int magnet_distance = 12;
 enum { GAP = 8 };
 
 static bool stackable(struct Window *w) {
-	return w && !canvas_grid && !mosaic && !scroll_mode && !w->tab_hidden &&
-	       !w->fullscreen && !w->dialog && !w->minimized && w->layout.width > 0;
+	return w && !canvas_grid && !mosaic && !w->tab_hidden &&
+	       !w->fullscreen && !w->dialog && !fixed_size(w) && !w->minimized && w->layout.width > 0;
 }
 
 static bool standard(struct Window *w) {
@@ -44,6 +45,12 @@ static void inherit_slot(struct Window *w, struct Window *front) {
 	w->tile_group = front->tile_group;
 	w->tile_weight = front->tile_weight;
 	w->tile = front->tile;
+	if (scroll_mode) {
+		w->strip_order = front->strip_order;
+		w->strip_row = front->strip_row;
+		w->strip_weight = front->strip_weight;
+		w->strip_width = front->strip_width;
+	}
 	w->pair_home = front->pair_home;
 }
 
@@ -141,7 +148,7 @@ static bool group_busy(struct Window *w) {
 static bool grabbed(struct Window *w) {
 	struct Seat *s;
 	wl_list_for_each(s, &wm.seats, link)
-		if (s->op_window == w)
+		if (s->op_window == w && (!scroll_mode || !s->op_edges))
 			return true;
 	return false;
 }
@@ -272,6 +279,15 @@ void stack_window(struct Window *w, struct Window *target) {
 	w->move_start = -1;
 }
 
+// Pull a background tab out without changing the stack's selected client.
+void detach_tab(struct Window *tab, struct Window *front) {
+	if (tab != front)
+		inherit_slot(tab, front);
+	unpair(tab);
+	if (scroll_mode)
+		scroll_insert(tab, tab);
+}
+
 void binding_tabs(struct Seat *seat, union Arg arg) {
 	struct Window *w = seat_window(seat);
 	if (!w || group_busy(w))
@@ -284,7 +300,7 @@ void binding_tabs(struct Seat *seat, union Arg arg) {
 	}
 	if (w->stack_id) {
 		struct Rect from = w->layout;
-		unpair(w);
+		detach_tab(w, w);
 		// Detaching leaves the original slot with the remaining tabs.
 		w->return_to_tile = false;
 		set_snap(w, FREE);
@@ -300,7 +316,7 @@ void binding_tabs(struct Seat *seat, union Arg arg) {
 
 // Only join facing edges with a useful overlap. Align the adjacent ends too.
 static struct Window *attract(struct Window *w, bool apply, bool pairing) {
-	if (!standard(w) || (w->group && !w->pair_paused) || !magnet_distance)
+	if (scroll_mode || !standard(w) || (w->group && !w->pair_paused) || !magnet_distance)
 		return NULL;
 	struct Rect a = outer(w);
 	struct Window *p, *best = NULL;
@@ -413,7 +429,9 @@ void move_pair(struct Seat *s, struct Window *w) {
 			dy = CLAMP(dy, b.y+FRAME+(p->csd && !p->stack_id ? 0 : titlebar_height)-r.y, b.y+b.height-FRAME-r.y-r.height);
 		} else {
 			r = p == w ? w->layout : adjacent(s, w, p);
-			if (r.width < MIN(p->group_start.width, MAX(144,p->min_width)) ||
+			if ((p->max_width && r.width > p->max_width) ||
+			    (p->max_height && r.height > p->max_height) ||
+			    r.width < MIN(p->group_start.width, MAX(144,p->min_width)) ||
 			    r.height < MIN(p->group_start.height, MAX(80,p->min_height))) {
 				w->layout = a;
 				break;
@@ -440,6 +458,7 @@ void scroll_insert(struct Window *w, struct Window *after) {
 		if (p != w && p->space == w->space && p->strip_order >= index)
 			p->strip_order++;
 	w->strip_order = index;
+	w->strip_row = w->strip_weight = 0;
 }
 
 void scroll_leave(void) {
@@ -455,30 +474,141 @@ void scroll_leave(void) {
 			w->manual_layout = (struct Rect){0};
 			w->strip_saved = false;
 		}
-		w->strip_order = 0;
+		w->strip_order = w->strip_row = w->strip_weight = 0;
 	}
 }
 
 static int order(const void *a, const void *b) {
 	const struct Window *x = *(struct Window *const *)a, *y = *(struct Window *const *)b;
-	return x->strip_order-y->strip_order;
+	return x->strip_order != y->strip_order ? x->strip_order-y->strip_order : x->strip_row-y->strip_row;
 }
 
 bool in_strip(struct Window *w) {
-	return scroll_mode && !w->dialog && !w->minimized && !w->fullscreen && w->snap != MAXIMIZE;
+	return scroll_mode && w && !w->tab_hidden && !w->float_requested && !w->dialog && !w->minimized && !w->fullscreen && w->snap != MAXIMIZE;
 }
 
-void scroll_drop(struct Window *w, int x) {
+static bool column_member(struct Window *w, struct Window *p) {
+	return w->space == p->space && w->strip_order == p->strip_order && !p->tab_hidden;
+}
+
+// Cross exactly one column, preferring the row closest to the source centre.
+struct Window *scroll_neighbor(struct Window *w, int edge) {
+	bool horizontal = edge == RIVER_WINDOW_V1_EDGES_LEFT || edge == RIVER_WINDOW_V1_EDGES_RIGHT;
+	int sign = edge == RIVER_WINDOW_V1_EDGES_LEFT || edge == RIVER_WINDOW_V1_EDGES_TOP ? -1 : 1;
+	struct Window *p, *best = NULL;
+	int distance = INT_MAX, delta = INT_MAX;
+	wl_list_for_each(p, &wm.windows, link) {
+		if (!in_strip(p) || p->space != w->space || (!horizontal && !column_member(w, p)))
+			continue;
+		int d = sign*(horizontal ? p->strip_order-w->strip_order : p->strip_row-w->strip_row);
+		int dy = abs(p->layout.y+p->layout.height/2-w->layout.y-w->layout.height/2);
+		if (d > 0 && (d < distance || (d == distance && dy < delta))) {
+			best = p;
+			distance = d;
+			delta = dy;
+		}
+	}
+	return best;
+}
+
+static int row_min(struct Window *w) {
+	return MAX(48, w->min_height)+2*FRAME+(w->csd && !w->stack_id ? 0 : titlebar_height);
+}
+
+// Insert a row relative to a target without changing the order of other columns.
+static bool split_row(struct Window *w, struct Window *target, bool below, bool apply) {
+	struct Window *p;
+	int required = row_min(w);
+	wl_list_for_each(p, &wm.windows, link) {
+		if (p == w || !column_member(target, p) || !in_strip(p))
+			continue;
+		if (group_busy(p))
+			return false;
+		required += row_min(p)+GAP;
+	}
+	struct Output *o = active_on_output(w->space);
+	if (o && required > o->windowed.height-2*GAP)
+		return false;
+	if (apply) {
+		int row = target->strip_row+below;
+		wl_list_for_each(p, &wm.windows, link) {
+			if (p != w && column_member(target, p)) {
+				if (p->strip_row >= row)
+					p->strip_row++;
+				p->strip_weight = 0;
+			}
+		}
+		w->strip_order = target->strip_order;
+		w->strip_width = target->strip_width;
+		w->strip_row = row;
+		w->strip_weight = 0;
+	}
+	return true;
+}
+
+void scroll_toggle(struct Window *w) {
+	if (!in_strip(w) || group_busy(w) || fixed_size(w))
+		return;
+	if (scroll_neighbor(w, RIVER_WINDOW_V1_EDGES_TOP) || scroll_neighbor(w, RIVER_WINDOW_V1_EDGES_BOTTOM)) {
+		scroll_insert(w, w);
+		return;
+	}
+	struct Window *target = scroll_neighbor(w, RIVER_WINDOW_V1_EDGES_LEFT);
+	if (!target)
+		target = scroll_neighbor(w, RIVER_WINDOW_V1_EDGES_RIGHT);
+	if (target)
+		split_row(w, target, true, true);
+}
+
+struct Rect scroll_drop(struct Window *w, int x, int y, bool apply) {
 	struct Window *p;
 	wl_list_for_each(p, &wm.windows, link) {
-		if (p == w || !in_strip(p) || p->space != w->space || grabbed(p))
+		if (p == w || !in_strip(p) || p->space != w->space || group_busy(p))
 			continue;
-		if (x >= p->layout.x && x < p->layout.x+p->layout.width) {
-			int old = w->strip_order;
+		struct Rect r = p->layout;
+		if (x < r.x || x >= r.x+r.width || y < r.y || y >= r.y+r.height)
+			continue;
+		int dy = y-r.y;
+		if (dy < r.height/4 || dy >= r.height*3/4) {
+			bool below = dy >= r.height/2;
+			if (!split_row(w, p, below, apply))
+				break;
+			r.height /= 2;
+			if (below)
+				r.y += r.height;
+		} else if (apply) {
+			int col = w->strip_order, row = w->strip_row, weight = w->strip_weight;
 			w->strip_order = p->strip_order;
-			p->strip_order = old;
-			break;
+			w->strip_row = p->strip_row;
+			w->strip_weight = p->strip_weight;
+			p->strip_order = col;
+			p->strip_row = row;
+			p->strip_weight = weight;
 		}
+		return r;
+	}
+	return (struct Rect){0};
+}
+
+void scroll_resize(struct Seat *s, struct Rect resized) {
+	struct Window *w = s->op_window, *p;
+	int edge = s->op_edges & (RIVER_WINDOW_V1_EDGES_TOP | RIVER_WINDOW_V1_EDGES_BOTTOM);
+	struct Window *other = edge ? scroll_neighbor(w, edge) : NULL;
+	if (other && group_busy(other))
+		other = NULL;
+	// Weights divide only the space left after each client's minimum.
+	wl_list_for_each(p, &wm.windows, link) {
+		if (!column_member(w, p))
+			continue;
+		if (s->op_edges & (RIVER_WINDOW_V1_EDGES_LEFT | RIVER_WINDOW_V1_EDGES_RIGHT))
+			p->strip_width = resized.width;
+		if (other && in_strip(p))
+			p->strip_weight = MAX(1, outer(p).height-row_min(p));
+	}
+	if (other) {
+		int delta = CLAMP(resized.height-w->layout.height, 1-w->strip_weight, other->strip_weight-1);
+		w->strip_weight += delta;
+		other->strip_weight -= delta;
 	}
 }
 
@@ -512,17 +642,37 @@ void scroll_layout(struct Space *space, struct Rect b) {
 	}
 	g_ptr_array_sort(items, order);
 	int x = GAP, offset = space->strip_offset;
-	for (int i = 0; i < items->len; i++) {
-		w = items->pdata[i];
-		int max_width = MAX(1, b.width-2*GAP);
-		int width = MIN(max_width, MAX(MAX(w->min_width+2*FRAME, 240),
-		                    MIN(w->strip_width+2*FRAME, b.width*9/10)));
-		if (!grabbed(w)) {
-			w->layout = snap_rect((struct Rect){b.x+x,b.y+GAP,width,b.height-2*GAP}, FREE, w->csd);
-			if (space->focused == w)
-				offset = CLAMP(offset, x+width+GAP-b.width, x-GAP);
+	for (int i = 0; i < items->len;) {
+		struct Window *first = items->pdata[i];
+		int end = i, width = 240, minimum = 0, weights = 0;
+		while (end < items->len) {
+			w = items->pdata[end];
+			if (w->strip_order != first->strip_order)
+				break;
+			width = MAX(width, MAX(w->min_width+2*FRAME, MIN(w->strip_width+2*FRAME, b.width*9/10)));
+			minimum += row_min(w);
+			weights += MAX(1, w->strip_weight);
+			end++;
+		}
+		width = MIN(width, MAX(1, b.width-2*GAP));
+		int y = b.y+GAP, available = MAX(1, b.height-(end-i+1)*GAP);
+		int extra = MAX(0, available-minimum);
+		for (int j = i; j < end; j++) {
+			w = items->pdata[j];
+			int weight = MAX(1, w->strip_weight);
+			int share = (int64_t)extra*weight/weights;
+			int height = minimum > available ? MAX(1, available/(end-i)) : row_min(w)+share;
+			if (!grabbed(w)) {
+				w->layout = snap_rect((struct Rect){b.x+x,y,width,height}, FREE, w->csd && !w->stack_id);
+				if (space->focused == w)
+					offset = CLAMP(offset, x+width+GAP-b.width, x-GAP);
+			}
+			y += height+GAP;
+			extra -= share;
+			weights -= weight;
 		}
 		x += width+GAP;
+		i = end;
 	}
 	offset = CLAMP(offset, 0, MAX(0,x-b.width));
 	if (offset != space->strip_offset) {

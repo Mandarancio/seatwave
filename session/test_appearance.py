@@ -284,6 +284,17 @@ class TestAppearance(unittest.TestCase):
         snapshot = json.loads(panels.path.read_text())
         self.assertTrue(snapshot["canvas"])
         self.assertEqual(snapshot["canvas_grid"], 5)
+        self.assertTrue(snapshot["canvas_grid_enabled"])
+        appearance.update(canvas_grid_enabled=False)
+        prefs = appearance.read()
+        with patch.object(panels, "tick"), patch.object(panel_status, "calendar_command"):
+            panels.configure(appearance.profiles(prefs), [], canvas=True, canvas_grid=prefs["canvas_grid"],
+                             canvas_grid_enabled=prefs["canvas_grid_enabled"])
+        panels.publish()
+        snapshot = json.loads(panels.path.read_text())
+        self.assertFalse(snapshot["canvas_grid_enabled"])
+        self.assertTrue(snapshot["canvas"])
+        self.assertEqual(snapshot["canvas_grid"], 5)
         self.assertEqual(snapshot["workspaces"], 1)
         self.assertEqual(appearance.read()["workspaces"], 4)
         with patch.object(panels, "tick"), patch.object(panel_status, "calendar_command"):
@@ -308,6 +319,27 @@ class TestAppearance(unittest.TestCase):
             self.assertEqual(item["click"], ["mpx-launch", str(path)])
             self.assertEqual(item["right"], ["mpx-settings", "--panel"])
         self.assertEqual(panel_status.calendar_command("missing-mpx.desktop"), ["mpx-settings", "--panel"])
+
+    def test_webp_without_system_loader(self):
+        from PIL import Image
+        path = appearance.PREFS.with_name("Red wallpaper.WEBP")
+        Image.new("RGB", (16, 10), "red").save(path, lossless=True)
+        prefs = dict(appearance.DEFAULTS, wallpaper=str(path))
+        error = wallpaper.GLib.Error("No WebP loader")
+        with patch.object(wallpaper.Gdk.Texture, "new_from_filename", side_effect=error), \
+                patch.object(wallpaper.GdkPixbuf.Pixbuf, "new_from_file_at_scale", side_effect=error):
+            texture = wallpaper.wallpaper_texture(str(path))
+            self.assertEqual((texture.get_width(), texture.get_height()), (16, 10))
+            for fit in ("cover", "contain", "fill"):
+                prefs["fit"] = fit
+                target = path.with_suffix(".png")
+                wallpaper.lock_background(prefs, target)
+                with Image.open(target) as locked:
+                    self.assertGreater(locked.getpixel((960, 540))[0], 120)
+                    self.assertEqual(locked.getpixel((40, 540))[0] < 30, fit == "contain")
+            path.write_bytes(b"corrupt")
+            with self.assertRaises(OSError):
+                wallpaper.wallpaper_texture(str(path))
 
     def test_lock_follows_preset(self):
         target = appearance.PREFS.with_name("lock.png")

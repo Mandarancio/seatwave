@@ -7,7 +7,32 @@ files, workspace layout and session lock. Use it with trusted participants.
 
 [Arch Linux](#arch-linux) · [Fedora](#fedora) · [Build and launch](#build-and-launch) · [X11 apps](#run-x11-apps) · [Panels](#configure-panels) · [Seats](#pair-devices) · [Displays](#arrange-displays) · [Roadmap](ROADMAP.md)
 
-![Seats 1 and 2 focused on Settings and Foot side by side, with matching badges on the shared bottom panel](screenshots/two-seats.png)
+[![Two seats type in separate windows, drag them simultaneously and exchange focus](media/mpx-river.webp)](media/mpx-river.mp4?raw=true)
+
+**[Watch the desktop walkthrough](media/mpx-river.mp4?raw=true)** · 4 min 30 s · MP4 · 1440 × 900 · Silent with on-screen instructions
+
+The preview shows two virtual keyboards and pointers driving independent seats
+in a nested River session. The full video includes 12 chapters.
+
+<details>
+<summary>Walkthrough chapters</summary>
+
+| Start | Demonstration |
+| --- | --- |
+| 0:00 | Type, move windows and exchange focus on two seats |
+| 0:20 | Pair a keyboard and mouse in Settings |
+| 0:28 | Launch apps, stack tabs, tile and link windows |
+| 0:55 | Switch workspaces and search the overview |
+| 1:06 | Save an activity, undo a move and restore a layout |
+| 1:24 | Choose a window mode |
+| 1:29 | Swap windows in Mosaic and see overflow move to a new workspace |
+| 1:59 | Stack tabs, split columns and resize rows in Scroll |
+| 2:37 | Watch Canvas fill nearby gaps, then pan, rearrange previews and zoom to fit |
+| 3:26 | Change the wallpaper and add a panel |
+| 3:40 | Configure defaults, gestures, displays, power and keybindings |
+| 4:02 | Use panel controls, notifications and the shared lock |
+
+</details>
 
 ## Install and start
 
@@ -39,7 +64,7 @@ and omit `river` from the package command.
 
 ```sh
 sudo pacman -Syu --needed base-devel git rust pkgconf wayland libxkbcommon libinput systemd-libs \
-  json-c gtk3 glib2 cairo pango river dbus python python-gobject python-cairo \
+  json-c gtk3 glib2 cairo pango river dbus python python-gobject python-cairo python-pillow \
   gtk4 gtk4-layer-shell adwaita-cursors papirus-icon-theme ttf-nerd-fonts-symbols \
   swaync swayidle gtklock swaylock wlr-randr libnotify xdg-utils xdg-user-dirs grim slurp wl-clipboard thunar gvfs \
   nm-connection-editor pavucontrol libpulse foot
@@ -63,7 +88,7 @@ and the layer-shell bindings ship with
 dnf --refresh info river
 sudo dnf install git gcc make pkgconf-pkg-config rust cargo wayland-devel \
   libxkbcommon-devel libinput-devel systemd-devel json-c-devel gtk3-devel glib2-devel cairo-devel pango-devel \
-  river dbus-daemon python3 python3-gobject python3-cairo gtk4 gtk4-layer-shell \
+  river dbus-daemon python3 python3-gobject python3-cairo python3-pillow gtk4 gtk4-layer-shell \
   adwaita-cursor-theme papirus-icon-theme cascadia-code-nf-fonts \
   SwayNotificationCenter swayidle swaylock wlr-randr libnotify xdg-utils xdg-user-dirs grim slurp wl-clipboard \
   Thunar gvfs nm-connection-editor pavucontrol pulseaudio-utils foot
@@ -252,7 +277,7 @@ window modes and lock the screen.
 All seats share the desktop. Open **Appearance** to choose a colour preset
 or a local image. **Fill screen** crops the image, **Fit image** keeps the
 whole picture visible and **Stretch** fills the screen without cropping.
-Choose **Tab accent color** to set a custom color for tab strips, drop
+Choose [Tab accent color](screenshots/accent-picker.png) to set a custom color for tab strips, drop
 previews and linked panel entries. **Follow wallpaper** returns to the
 preset color. Use **Apply appearance** to save the wallpaper, tab accent
 and desktop icon changes.
@@ -299,7 +324,9 @@ when desktop icons are visible.
 
 Preferences live in `~/.config/river/desktop.json` or
 `$XDG_CONFIG_HOME/river/desktop.json`. Wallpaper images stay in their
-original location. If an image disappears, the desktop uses the last
+original location. **Settings → Appearance** accepts WebP images for the
+desktop, Canvas and lock screen. If GTK cannot decode WebP, Pillow loads
+the first frame. If the image disappears, the desktop uses the last
 selected preset.
 
 ## Configure panels
@@ -438,7 +465,7 @@ The seat configurator reapplies them at login and when a touchpad connects.
   or canvas map, or do nothing. The canvas map requires **Settings → Window modes → Canvas**
   to be enabled.
   Choose three or four fingers for each gesture group, or turn it off.
-  Two-finger pinch also controls zoom when the experimental canvas is enabled.
+  Two-finger pinch zooms the Canvas map while it is open.
   Applications that handle pinch themselves may respond at the same time.
 
 Global gestures require read access to the touchpad device and use libinput
@@ -447,6 +474,8 @@ as touchpads and leaves gesture delivery to applications intact. River's
 touchpad settings still work when direct device access is unavailable.
 
 ## Pair devices
+
+![Seats 1 and 2 focused on Settings and Foot side by side, with matching badges on the shared bottom panel](screenshots/two-seats.png)
 
 Configured seats without any attached input devices do not receive keyboard
 focus or add a badge to a window. Their assignments remain available when
@@ -607,6 +636,9 @@ Meta is the Super or Windows key. Shortcuts act on the window focused by your se
 | Shortcut | Action |
 | --- | --- |
 | Meta+A | Open or close the Apps launcher. |
+| Volume Up / Down | Adjust the default audio output in 5% steps. |
+| Mute / Mic Mute | Toggle the default output or microphone independently. |
+| Brightness Up / Down | Adjust the display backlight in 5% steps with `brightnessctl`. |
 | Meta+P | Open the command palette. |
 | Meta+G | Group aligned windows or leave a group. |
 | Meta+Shift+G | Pause or resume a magnetic group. |
@@ -615,8 +647,6 @@ Meta is the Super or Windows key. Shortcuts act on the window focused by your se
 | Meta+Ctrl+Z | Undo a window layout change for this seat. |
 | Meta+W | Search all open windows across workspaces and displays. |
 | Meta+Z | Open the experimental canvas map or visit its centre. |
-| Meta+Scroll / Meta+Plus / Meta+Minus | Zoom the canvas around the pointer. |
-| Meta+0 | Restore the display’s original scale. |
 | Meta+Ctrl+Arrow | Pan the canvas by half a screen. |
 | Alt+Tab / Alt+Shift+Tab | Cycle forward or backward through windows. |
 | Meta+Ctrl+D / Meta+Shift+D | Show or hide the desktop. |
@@ -641,6 +671,12 @@ you want to use.
 
 ```ini
 Meta+A = launcher
+XF86AudioRaiseVolume = volume-up
+XF86AudioLowerVolume = volume-down
+XF86AudioMute = toggle-mute
+XF86AudioMicMute = toggle-mic-mute
+XF86MonBrightnessUp = brightness-up
+XF86MonBrightnessDown = brightness-down
 Meta+P = palette
 Meta+Ctrl+Z = undo-layout
 Meta+Ctrl+G = toggle-tab
@@ -683,8 +719,9 @@ top border to resize the windows above it together.
 ## Window tabs
 
 In **Standard** mode, drag a floating window by its MPX title bar onto
-another window’s title bar. Release when the [tab preview](screenshots/tab-drop.png)
-shows the incoming title with a plus sign. Repeat with additional windows to make a stack of any size.
+another window’s title bar. Drop it when the [Release to add tab](screenshots/tab-drop.png)
+hint appears above the destination or just below its title bar near the top
+of the screen. Repeat with additional windows to make a stack of any size.
 Each floating stack can also join a [magnetic group](#magnetic-snapping-and-grouping).
 
 The selected tab curves into the accent line at both lower corners. It rises
@@ -700,7 +737,10 @@ Click any entry to select that tab, including when the stack is minimized.
   affect the whole stack. Closing a tab leaves the other applications open.
 - **Meta+Ctrl+G** adds a floating window to the nearest eligible window or
   stack. This also works for apps that draw their own title bars.
-- To separate a window, select its tab and press **Meta+Ctrl+G** or
+- Hold **Ctrl** and drag any tab to [pull it out of the stack](screenshots/tab-detach.png).
+  The tab stays attached until you pull it 20 pixels from the starting point.
+  Release sooner to select it.
+- You can also select a tab and press **Meta+Ctrl+G** or
   right-click the strip and choose **Detach tab**. The tab floats free
   while the others keep their position.
 - **Meta+F** shows the selected app fullscreen. Press it again to return to
@@ -753,28 +793,42 @@ and tab strips. Apps that draw their own title bars keep their own controls.
 ## Experimental Scroll
 
 Choose **Settings → Window modes → Scroll** or select **Scroll** in Quick
-Settings. Each workspace has a horizontal strip. New windows open to the
-right of the focused window. Focus moves the strip just enough to bring the
-window into view. Dialogs float above it.
+Settings. Each workspace has a horizontal strip of columns. New windows open
+to the right of the focused column. Focus moves the strip just enough to bring
+the window into view. Dialogs float above it.
 
-| Action | Keyboard | Touchpad |
-| --- | --- | --- |
-| Focus the previous or next window | Meta+Left / Right | Swipe right / left |
-| Previous or next workspace | Meta+Up / Down | Swipe down / up |
+**Split a column** by dragging a title bar into the top or bottom quarter of
+another window’s contents. The preview marks the drop area. Drop in the
+middle to swap positions. Drag a side border to resize the whole column or
+a shared horizontal border to adjust the heights of two adjacent rows.
+
+**Add a tab** by dropping a title bar onto another title bar. Each row has
+its own tab stack. You can have more than two rows or tabs. Switching tabs
+keeps the row in place.
+
+| Action | Control |
+| --- | --- |
+| Focus the adjacent column | Meta+Left / Right or swipe right / left |
+| Focus the previous or next row | Meta+Up / Down |
+| Switch workspaces | Meta+Up / Down at the outer row, or swipe down / up |
+| Join the column on the left (or right at the start of the strip) | Meta+T |
+| Move a row into its own column on the right | Meta+T in a split column |
+| Stack with the nearest window or detach the current tab | Meta+Ctrl+G |
+| Switch tabs | Meta+Tab / Meta+Shift+Tab |
+| Pull a tab out | Ctrl+drag the tab |
 
 Scroll uses the swipe finger count in **Settings → Touchpad** and overrides
 the directional actions while active. Set swipes to off to disable them.
-With one workspace, vertical navigation is disabled. Drag a window onto
-another to swap positions. Drag a side border to change its width.
-Return to Standard to restore the earlier window layout.
+With one workspace, vertical keys still navigate split rows. Return to
+Standard to restore the previous window geometry.
 
-![Scroll showing a terminal and a file manager beside the edge of Settings](screenshots/scroll.png)
+![Scroll with two tabs above another window in the middle column](screenshots/scroll.png)
 
 ## Window overview
 
 Press **Meta+W** to see all windows, including minimized windows. Each card
 shows a scaled live preview, application icon, title and workspace. Previews
-use River’s per-window capture support and leave the desktop zoom unchanged.
+use River’s per-window capture support without changing the display scale.
 Only visible cards request frames, up to five times per second. If capture is
 unavailable or the capture buffer budget is full, the card shows the app icon.
 Closing the overview or locking the session releases its previews.
@@ -846,20 +900,25 @@ and [MosaicWM](https://github.com/CleoMenezesJr/MosaicWM).
 
 ## Experimental canvas
 
-Enable **Settings → Window modes → Canvas** and choose a **5 px** or
-**10 px** grid. The feature starts off. Enabling it temporarily replaces
+Enable **Settings → Window modes → Canvas**. Turn **Show grid and snap windows**
+off for [free placement](screenshots/canvas-free.png) and a clear background on the desktop and map. Turn it
+back on to restore your **5 px** or **10 px** spacing. Canvas temporarily replaces
 workspaces and tiling with **one canvas per display**. The workspace
 switcher, workspace shortcuts, tiling commands and edge snapping turn off.
 Your saved workspace count stays intact.
 
 ![Experimental canvas settings and controls](screenshots/canvas-settings.png)
 
-New windows open beside the focused window with a gap between their frames.
-If those edges are occupied, the desktop finds a nearby empty spot. Drag a
-title bar to reposition a window. Hold the pointer near an edge or corner
-to scroll the viewport while dragging. Moving closer to the edge speeds
-up scrolling. This also works when dragging a window on the map. On
-release the window snaps to an open grid position.
+New windows fill nearby gaps and spread out in all four directions around
+the focused window. Canvas favors compact groups and positions that need
+less panning. Existing windows keep their size and position on the canvas.
+
+![Nine windows of different sizes arranged automatically around the first window](screenshots/canvas-growth.png)
+
+Drag a title bar to reposition a window. The window follows the pointer while the
+canvas pans underneath it. Move closer to an edge or corner to pan faster.
+Release to snap to the grid when enabled. Windows can overlap, both on the desktop and
+on the map. Press **G** in the map to spread them apart again.
 
 Use **Meta+Arrow** to focus the nearest window in that direction. The
 viewport pans just enough to reveal the window and its title bar. Drag an
@@ -868,35 +927,22 @@ move half a screen at a time. Panning affects only that display. The light
 dots track the canvas while the wallpaper moves more slowly behind them.
 Desktop shortcuts stay in place.
 
-Hold **Meta** and scroll up to zoom in or down to zoom out. On a touchpad,
-spread two fingers to zoom in or pinch them together to zoom out. Zoom
-follows the pointer from 50% to 200% of the original display scale.
-**Meta+Plus** (or **Meta+=**) and **Meta+Minus** zoom one step at a time.
-**Meta+0** resets the display under the pointer to its original scale,
-including a fractional scale. Custom shortcuts take priority. While holding
-Meta, the percentage next to the pointer previews the zoom level. Rapid
-scrolls and pinch updates are grouped into one scale change when input pauses.
+Press **Meta+Z** to see a live map. The blue outline marks the current
+display area. River supplies per-window previews when capture is available.
+Minimized windows and windows without a usable capture show an [icon](screenshots/canvas-icons.png) and
+title where space permits. Captures are released when no view needs them
+or the session locks.
 
-Live zoom uses `wlr-randr` to change River’s output scale temporarily.
-Application text, graphics and desktop icons scale together. The panels,
-Apps menu and tooltips keep their original visual size. Applications may redraw
-at the new pixel density. Neighboring displays keep their own scales and
-can shift in logical coordinates to accommodate the new viewport. Turning
-Canvas off restores the original scale. Reset zoom before saving a new
-display layout in Settings.
+Zoom is limited to the map. The desktop keeps its configured display scale
+and applications keep their own layout. Desktop zoom and individual window
+scaling are [on hold](ROADMAP.md#canvas-navigation).
 
-![Settings and a terminal zoomed out over the dotted canvas](screenshots/canvas-zoom.png)
-
-Press **Meta+Z** to see a map of floating windows. The blue outline marks
-the current display area. The map scales window footprints, icons and
-titles. Zooming the map leaves the live window sizes unchanged.
-
-![Canvas map showing four windows with the current viewport outlined](screenshots/canvas.png)
+![Canvas map with live previews of two terminals and Settings](screenshots/canvas.png)
 
 | Map control | Action |
 | --- | --- |
 | Scroll, pinch or + / − | Zoom at the pointer or the centre of the map. |
-| Drag a window | Move it on the grid. |
+| Drag a window | Move it freely or snap to the enabled grid. |
 | Drag the background | Pan the desktop immediately. Middle-drag also works over a window. |
 | Arrow keys | Explore the map before visiting its centre. |
 | G | Spread floating windows into a grid without resizing them. |
@@ -915,7 +961,7 @@ across logins. Window positions last for the current session.
 ### Independent Canvas navigation on separate displays
 
 In this prototype, each seat can open **Meta+P** on its own display and
-choose **Claim Canvas display** to reserve keyboard pan and zoom there.
+choose **Claim Canvas display** to reserve keyboard navigation there.
 
 To collaborate, the receiving seat chooses **Allow handoff and followers**.
 Another seat with a claimed display can then choose **Send window to**

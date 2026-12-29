@@ -39,7 +39,7 @@ DEFAULTS = {
     "icons": True, "animations": True, "animation_speed": 100, "workspaces": 9,
     "scroll": False, "magnet_distance": 12,
     "effects": {"windows": True, "layout": True, "overview": True, "swipe": True, "momentum": True},
-    "mosaic": False, "canvas": False, "canvas_grid": 10, "wallpaper": os.getenv("MPX_WALLPAPER", ""), "fit": "cover",
+    "mosaic": False, "canvas": False, "canvas_grid": 10, "canvas_grid_enabled": True, "wallpaper": os.getenv("MPX_WALLPAPER", ""), "fit": "cover",
     "decoration_style": "compact",
     "accent": "Ocean", "accent_color": "", "shortcuts": [], "calendar_app": "",
 }

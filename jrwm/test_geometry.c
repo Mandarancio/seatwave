@@ -31,5 +31,16 @@ int main(void) {
 	r = resize_rect(a, RIVER_WINDOW_V1_EDGES_TOP | RIVER_WINDOW_V1_EDGES_LEFT, 4000, 4000);
 	assert(r.width == 144 && r.height == 60);
 	assert(r.x + r.width == a.x + a.width && r.y + r.height == a.y + a.height);
+
+	struct Window dialog = {.min_width = 412, .max_width = 412, .min_height = 319, .max_height = 319};
+	unsigned corner = RIVER_WINDOW_V1_EDGES_TOP | RIVER_WINDOW_V1_EDGES_LEFT;
+	assert(fixed_size(&dialog) && !allowed_edges(&dialog, 15));
+	dialog.max_height = 480;
+	assert(!fixed_size(&dialog) && allowed_edges(&dialog, corner) == RIVER_WINDOW_V1_EDGES_TOP);
+	r = constrain_size(&dialog, (struct Rect){20, 40, 510, 250}, corner);
+	assert(r.width == 412 && r.height == 319 && r.x+r.width == 530 && r.y+r.height == 290);
+	dialog.max_width = 0;
+	r = constrain_size(&dialog, (struct Rect){20, 40, 510, 550}, RIVER_WINDOW_V1_EDGES_BOTTOM);
+	assert(r.width == 510 && r.height == 480 && r.x == 20 && r.y == 40);
 	return 0;
 }

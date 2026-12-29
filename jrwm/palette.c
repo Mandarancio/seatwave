@@ -231,16 +231,17 @@ void palette_update(struct Palette *p, struct Seat *s, GPtrArray *apps) {
 		    (i > CLAIM && !s->camera) || (i == UNFOLLOW && !s->camera->follow) ||
 		    (i == SHARE && s->receive_windows) || (i == STOP_SHARE && !s->receive_windows) ||
 		    (i == PAIR_WINDOWS && (canvas_grid || mosaic || scroll_mode)) ||
-		    (i == TILE_WINDOW && (canvas_grid || scroll_mode)))
+		    (i == TILE_WINDOW && canvas_grid))
 			continue;
 		const char *detail =
 		    i == LOCK_SESSION ? "Lock the entire session for everyone?"
 		    : i == SHARE      ? "Other seats may send windows here and follow your panning."
-		    : i == CLAIM      ? "Reserve Canvas keyboard pan and zoom on this display for this seat?"
+		    : i == CLAIM      ? "Reserve Canvas keyboard navigation on this display for this seat?"
 		    : i == SCREENSHOT
 		        ? "Capture all displays, including other seats, and copy to your clipboard?"
 		        : NULL;
-		add(p, s, RESULT_ACTION, actions[i], NULL, i, detail, fuzzy_rank(actions[i], q));
+		const char *name = i == TILE_WINDOW && scroll_mode ? "Join or leave split column" : actions[i];
+		add(p, s, RESULT_ACTION, name, NULL, i, detail, fuzzy_rank(name, q));
 	}
 	if (s->closed_app) {
 		struct App *app = desktop_for(apps, s->closed_app);

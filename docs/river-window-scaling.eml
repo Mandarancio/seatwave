@@ -1,0 +1,18 @@
+To: Isaac Freund <mail@isaacfreund.com>
+Subject: Per-window scaling in river-window-management-v1
+X-Unsent: 1
+Content-Type: text/plain; charset=UTF-8
+
+Hi Isaac,
+
+I'm working on a canvas mode for a River window manager. We can show
+live thumbnails using toplevel capture. For interactive zoom, we'd like
+to scale a window visually while preserving its client-side layout and
+the output scale.
+
+Does River already support a per-window or per-node transform with
+matching input coordinate mapping? If not, is there a proposal to follow
+or a preferred place to discuss this, including how it would affect
+popups and server-side decorations?
+
+Thanks for your time!

@@ -28,7 +28,7 @@ struct State {
 	struct Rect layout, restore, pair_home, preferred;
 	enum Snap snap, slot;
 	bool floating, minimized, paused, detached, return_tile;
-	int order, width, depth;
+	int order, width, row, row_weight, depth;
 	float split, bottom;
 	double weight;
 	int64_t pan_x, pan_y;
@@ -85,6 +85,8 @@ static struct State capture(struct Window *w) {
 	    .detached = w->detached,
 	    .return_tile = w->return_to_tile,
 	    .order = w->strip_order,
+	    .row = w->strip_row,
+	    .row_weight = w->strip_weight,
 	    .width = w->strip_width,
 	    .weight = w->tile_weight,
 	    .split = p->tiled_splitratio,
@@ -99,7 +101,7 @@ static bool changed(struct State a, struct State b) {
 	return a.space != b.space || a.group != b.group || a.stack_id != b.stack_id || a.tab_hidden != b.tab_hidden ||
 	       a.paused != b.paused || a.floating != b.floating ||
 	       a.snap != b.snap || a.minimized != b.minimized || a.detached != b.detached ||
-	       a.order != b.order || a.width != b.width || a.weight != b.weight || a.slot != b.slot ||
+	       a.row != b.row || a.row_weight != b.row_weight || a.order != b.order || a.width != b.width || a.weight != b.weight || a.slot != b.slot ||
 	       (!a.floating && (a.split != b.split || a.bottom != b.bottom || a.depth != b.depth)) ||
 	       (a.floating && !scroll_mode && !mosaic &&
 	        (a.layout.x + a.pan_x != b.layout.x + b.pan_x ||
@@ -230,6 +232,8 @@ void binding_undo(struct Seat *s, union Arg arg) {
 				w->tile_weight = a.weight;
 				w->detached = a.detached;
 				w->strip_order = a.order;
+				w->strip_row = a.row;
+				w->strip_weight = a.row_weight;
 				w->strip_width = a.width;
 				if (!a.floating) {
 					p->tiled_splitratio = a.split;

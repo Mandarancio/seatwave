@@ -76,6 +76,12 @@ static void test_panels(void) {
 	panel_layout(&output);
 	panel_layout(&output);
 	assert(window.layout.x == -850 && window.layout.y == 170);
+	assert(g_file_set_contents(path, "{\"canvas\":true,\"canvas_grid_enabled\":false}", -1, NULL));
+	panel_read();
+	assert(canvas_grid == 1 && static_spaces == 1 && canvas_snap(-17) == -17);
+	window.layout.x = -853;
+	canvas_drop(&window);
+	assert(window.layout.x == -853);
 	assert(g_file_set_contents(path, "{\"workspaces\":9,\"tab_accent\":123456}", -1, NULL));
 	panel_read();
 	assert(!canvas_grid && static_spaces == 9);
@@ -133,6 +139,23 @@ static void test_frame_clip(void) {
 	assert(cairo_in_clip(cr, 2, 4.5));
 	cairo_destroy(cr);
 	cairo_surface_destroy(surface);
+}
+
+static void test_tab_hint(void) {
+	struct Rect bounds = {-1200, 40, 1200, 720};
+	struct Window target = {.layout = {-960, 320, 600, 350}, .stack_id = 1};
+	struct Rect hint = tab_hint_rect(&target, bounds);
+	assert(hint.x+hint.width/2 == target.layout.x+target.layout.width/2);
+	assert(hint.y >= bounds.y && hint.y+hint.height <= target.layout.y-titlebar_height-FRAME);
+	target.layout.y = bounds.y+titlebar_height+FRAME;
+	target.layout.x = -150;
+	hint = tab_hint_rect(&target, bounds);
+	assert(hint.y >= target.layout.y && hint.x+hint.width <= bounds.x+bounds.width);
+	target.stack_id = 0;
+	target.csd = true;
+	target.layout.x = -1500;
+	hint = tab_hint_rect(&target, bounds);
+	assert(hint.x >= bounds.x && hint.y >= target.layout.y+titlebar_height);
 }
 
 static void test_tab_base(void) {
@@ -335,7 +358,7 @@ static void test_navigation(void) {
 	wl_list_init(&wm.spaces);
 }
 
-static void test_live_zoom(void) {
+static void test_map_zoom(void) {
 	struct Output left = {.real = {0, 0, 900, 600}}, right = {.real = {900, 0, 900, 600}};
 	left.windowed = left.real;
 	right.windowed = right.real;
@@ -356,74 +379,80 @@ static void test_live_zoom(void) {
 	wl_list_insert(&wm.seats, &one.link);
 	wl_list_insert(&wm.seats, &two.link);
 	struct Gesture g = {.fingers = 2, .is_pinch = true, .scale = 1};
-	assert(!pinch_zoom(&g, 0.8) && !canvas_zoom_live(&one, 0.8));
+	assert(!pinch_zoom(&g, 0.8) && !canvas_pinch_map(&one, 0.8));
 	canvas_grid = 10;
 	g.scale = 1;
 	double factor = pinch_zoom(&g, 0.9);
 	factor *= pinch_zoom(&g, 0.5);
 	g_assert_cmpfloat_with_epsilon(factor, 0.5, 0.0001);
-	canvas_viewport(&left);
-	assert(canvas_zoom_live(&one, factor));
-	assert(left.canvas_scale == 0.5 && local.layout.x == 200);
-	left.real.width = 1800;
-	left.real.height = 1200;
-	canvas_viewport(&left);
-	assert(local.layout.x == 600 && local.layout.y == 450);
-	assert(local.layout.width == 400 && local.layout.height == 300);
-	assert(left.canvas_x == -400 && left.canvas_y == -300);
-	one.pointer_x = 800;
-	one.pointer_y = 600;
-	left.windowed = left.real;
-	assert(remote.layout.x == 1100 && remote.layout.width == 400 && !right.canvas_scale);
+	assert(!canvas_pinch_map(&one, factor));
+	one.view = (struct Navigation){.mode = VIEW_CANVAS, .scale = 0.5};
+	assert(canvas_pinch_map(&one, 2) && one.view.scale == 1);
+	assert(!canvas_pinch_map(&two, 2));
+	assert(local.layout.x == 200 && local.layout.width == 400 && remote.layout.x == 1100);
 	assert(seat_window(&one) == &local && seat_window(&two) == &remote);
-	assert(canvas_zoom_live(&one, pinch_zoom(&g, 1)));
-	left.real = left.windowed = (struct Rect){0, 0, 900, 600};
-	canvas_viewport(&left);
-	one.pointer_x = 400;
-	one.pointer_y = 300;
-	assert(!left.canvas_x && !left.canvas_y);
-	assert(local.layout.x == 200 && local.layout.y == 150);
-	assert(local.layout.width == 400 && local.layout.height == 300);
+	wm.locked = true;
+	assert(!canvas_pinch_map(&one, factor));
+	wm.locked = false;
+	one.view.pressed = true;
+	assert(!canvas_pinch_map(&one, factor));
 	g.fingers = 3;
 	assert(!pinch_zoom(&g, 0.6));
-	one.op_window = &local;
-	assert(!canvas_zoom_live(&one, 2));
-	assert(canvas_zoom_live(&two, 2));
-	assert(remote.layout.width == 400 && local.layout.width == 400 && right.canvas_scale == 2);
-	one.op_window = NULL;
-	wm.locked = true;
-	assert(!canvas_zoom_live(&one, 2));
-	wm.locked = false;
-	one.view = (struct Navigation){.mode = VIEW_CANVAS, .scale = 0.5};
-	assert(canvas_zoom_live(&one, 2) && one.view.scale == 1 && local.layout.width == 400);
-	one.view.mode = VIEW_NONE;
-	assert(canvas_zoom_live(&one, 0.01));
-	assert(left.canvas_scale == 0.5 && local.layout.width == 400);
-	assert(!canvas_zoom_live(&one, 0.8));
-	one.pointer_y = 599;
-	left.windowed.height = 550;
-	one.pending_zoom = 1.2;
-	canvas_reset_zoom(&one);
-	assert(left.canvas_scale == 1 && !one.pending_zoom && right.canvas_scale == 2);
-	double up = canvas_scroll_factor(-15);
-	assert(up > 1 && up < 1.1);
-	g_assert_cmpfloat_with_epsilon(up*canvas_scroll_factor(15), 1., 1e-10);
-	g_assert_cmpfloat_with_epsilon(canvas_scroll_factor(-10)*canvas_scroll_factor(-5), up, 1e-10);
-
-	// Clients can choose different cell dimensions under fractional scaling.
-	struct Window adjacent = {.space = &a, .floating = true, .layout = {640, 150, 400, 300}};
-	wl_list_insert(&wm.windows, &adjacent.link);
-	local.layout.width = 490;
-	canvas_reflow(&left);
-	assert(local.layout.x+local.layout.width < adjacent.layout.x);
-	local.layout.width = 400;
-	canvas_reflow(&left);
-	assert(local.layout.x == 200 && adjacent.layout.x == 640);
-	assert(seat_window(&one) == &local && seat_window(&two) == &remote);
 	canvas_grid = 0;
 	wl_list_init(&wm.windows);
 	wl_list_init(&wm.outputs);
 	wl_list_init(&wm.seats);
+}
+
+// Each launch focuses the new client and can pan the viewport. Compare
+// world positions so a pan cannot hide one-directional growth or a reflow.
+static void test_canvas_growth(int grid) {
+	struct Output o = {.windowed = {0, 0, 1280, 676}, .canvas_x = -17, .canvas_y = 33};
+	struct Space space = {.output = &o};
+	struct Window windows[9] = {0};
+	struct Rect placed[9];
+	o.active = &space;
+	wl_list_init(&wm.outputs);
+	wl_list_insert(&wm.outputs, &o.link);
+	wl_list_init(&wm.windows);
+	wl_list_init(&wm.seats);
+	canvas_grid = grid;
+	bool left = false, right = false, top = false, bottom = false;
+	for (int i = 0; i < 9; i++) {
+		struct Window *w = &windows[i];
+		w->layout = (struct Rect){400, 180, 470, 330};
+		w->floating = true;
+		w->space = &space;
+		wl_list_insert(&wm.windows, &w->link);
+		canvas_place(w, space.focused);
+		space.focused = w;
+		canvas_reveal(w);
+		struct Rect r = w->layout;
+		r.x += o.canvas_x;
+		r.y += o.canvas_y;
+		assert(r.x % grid == 0 && r.y % grid == 0);
+		assert(r.width == 470 && r.height == 330);
+		for (int j = 0; j < i; j++) {
+			assert(windows[j].layout.x+o.canvas_x == placed[j].x);
+			assert(windows[j].layout.y+o.canvas_y == placed[j].y);
+			assert(abs(r.x-placed[j].x) >= 470+2*FRAME+10 ||
+			       abs(r.y-placed[j].y) >= 330+2*FRAME+titlebar_height+10);
+		}
+		placed[i] = r;
+		left |= r.x < placed[0].x;
+		right |= r.x > placed[0].x;
+		top |= r.y < placed[0].y;
+		bottom |= r.y > placed[0].y;
+	}
+	assert(left && right && top && bottom);
+	// A replacement should reuse the central hole before extending the bounds.
+	windows[0].layout = (struct Rect){0, 0, 470, 330};
+	canvas_place(&windows[0], &windows[1]);
+	assert(windows[0].layout.x+o.canvas_x == placed[0].x);
+	assert(windows[0].layout.y+o.canvas_y == placed[0].y);
+	canvas_grid = 0;
+	wl_list_init(&wm.windows);
+	wl_list_init(&wm.outputs);
 }
 
 static void test_canvas_placement(void) {
@@ -501,14 +530,15 @@ static void test_canvas_placement(void) {
 	one.pointer_y = 300;
 	int held_x = anchor.layout.x, other_x = next->layout.x;
 	assert(canvas_edge_pan(&one, 100000));
-	assert(canvas_edge_pan(&one, 101000));
+	assert(canvas_edge_pan(&one, 116667));
 	assert(anchor.layout.x == held_x && next->layout.x == other_x - 20);
 	assert(remote.layout.x == 1030 && seat_window(&two) == &remote);
 	one.pointer_x = 450;
-	assert(!canvas_edge_pan(&one, 102000));
+	assert(!canvas_edge_pan(&one, 117000));
 	one.pointer_x = one.pointer_y = 0;
 	int other_y = next->layout.y;
-	assert(canvas_edge_pan(&one, 103000));
+	assert(canvas_edge_pan(&one, 118000));
+	assert(canvas_edge_pan(&one, 134667));
 	assert(next->layout.x == other_x && next->layout.y == other_y + 20);
 	one.op_edges = RIVER_WINDOW_V1_EDGES_LEFT;
 	assert(!canvas_edge_pan(&one, 120000));
@@ -517,6 +547,33 @@ static void test_canvas_placement(void) {
 	assert(!canvas_edge_pan(&one, 120000));
 	one.op_window = NULL;
 	one.dragged = false;
+
+	// Overlap survives a drop and a pan. Keep the pointer's grip while
+	// sliding the viewport, then round the final position in world space.
+	anchor.layout.x = next->layout.x+2;
+	anchor.layout.y = next->layout.y-2;
+	canvas_drop(&anchor);
+	assert(anchor.layout.x == next->layout.x && anchor.layout.y == next->layout.y);
+	one.op_window = &anchor;
+	held_x = anchor.layout.x;
+	canvas_pan(&a, 30, 0);
+	assert(anchor.layout.x == held_x && next->layout.x == held_x-30);
+	one.op_window = NULL;
+	one.view = (struct Navigation){.mode = VIEW_CANVAS, .pressed = true, .moved = true,
+	                               .drag = &anchor, .scale = 0.5, .x = 450, .y = 300};
+	one.x = 899;
+	one.y = 300;
+	one.edge_time = 0;
+	double relative = anchor.layout.x-one.view.x;
+	assert(canvas_edge_pan(&one, 180000));
+	assert(canvas_edge_pan(&one, 188333));
+	assert(canvas_edge_pan(&one, 196667));
+	assert(anchor.layout.x == held_x+40 && anchor.layout.x-one.view.x == relative);
+	assert(one.view.origin_x == 40 && remote.layout.x == 1030);
+	one.view = (struct Navigation){0};
+	left.canvas_x += 3;
+	canvas_drop(&anchor);
+	assert((left.canvas_x+anchor.layout.x)%10 == 0);
 	canvas_grid = 0;
 	canvas_sync(10);
 	assert(!anchor.floating && anchor.layout.x == 200);
@@ -539,6 +596,18 @@ static void test_launcher(void) {
 	binding_launcher(&a, (union Arg){0});
 	assert(output.menu_open && output.menu_seat == &a);
 	assert(output.menu_panel == -1 && output.menu_x == 500);
+	struct Rect menu = launcher_rect(&output, 1000, 720);
+	assert(menu.x == 133 && menu.y == 78);
+	struct Panel panel = {0};
+	struct Output other = {.menu_panel = 0, .menu_x = 30, .panels = &panel, .panel_count = 1};
+	menu = launcher_rect(&other, 1000, 720);
+	assert(menu.x == 8 && menu.y+menu.height == 712);
+	other.panels[0].top = true;
+	other.menu_x = 999;
+	menu = launcher_rect(&other, 1000, 720);
+	assert(menu.x+menu.width == 992 && menu.y == 8);
+	menu = launcher_rect(&other, 640, 480);
+	assert(menu.x == 8 && menu.y == 8 && menu.width == 624 && menu.height == 464);
 	binding_launcher(&b, (union Arg){0});
 	assert(output.menu_open && output.menu_seat == &b);
 	binding_launcher(&b, (union Arg){0});
@@ -856,6 +925,17 @@ static void test_keyconfig(void) {
 	g_autofree char *dir = g_dir_make_tmp("jrwm-keys-XXXXXX", NULL);
 	g_autofree char *path = g_build_filename(dir, "jrwm.conf", NULL);
 	wl_list_init(&wm.seats);
+	assert(g_file_set_contents(path, "XF86MonBrightnessUp = brightness-up\n"
+	                          "XF86MonBrightnessDown = brightness-down\n"
+	                          "XF86AudioRaiseVolume = volume-up\nXF86AudioLowerVolume = volume-down\n"
+	                          "XF86AudioMute = toggle-mute\nXF86AudioMicMute = toggle-mic-mute\n", -1, NULL));
+	assert(read_keyconfig(path, true));
+	assert(active_binds[0].key == XKB_KEY_XF86MonBrightnessUp && active_binds[0].arg.i == 1);
+	assert(active_binds[1].key == XKB_KEY_XF86MonBrightnessDown && active_binds[1].arg.i == -1);
+	assert(active_binds[2].key == XKB_KEY_XF86AudioRaiseVolume && !strcmp(active_binds[2].arg.v[3], "+5%"));
+	assert(active_binds[3].key == XKB_KEY_XF86AudioLowerVolume && !strcmp(active_binds[3].arg.v[3], "-5%"));
+	assert(active_binds[4].key == XKB_KEY_XF86AudioMute && !strcmp(active_binds[4].arg.v[1], "set-sink-mute"));
+	assert(active_binds[5].key == XKB_KEY_XF86AudioMicMute && !strcmp(active_binds[5].arg.v[1], "set-source-mute"));
 	assert(g_file_set_contents(path, "tile-gap = 7\nMeta+Y = toggle-tile\n"
 	                          "Ctrl+Alt+Return = exec foot -T 'Two words'\n", -1, NULL));
 	assert(read_keyconfig(path, true));
@@ -1188,14 +1268,61 @@ static void test_modes(void) {
 	assert(seat_window(&one) == &c);
 	scroll_layout(&space, (struct Rect){-650,0,650,680});
 	assert(c.layout.x >= -650 && c.layout.x+c.layout.width <= 0);
-	scroll_drop(&c, b.layout.x+10);
+	scroll_drop(&c, b.layout.x+10, b.layout.y+b.layout.height/2, true);
 	assert(c.strip_order > b.strip_order);
+	scroll_layout(&space, o.windowed);
+	// A second seat's grab protects its target from a split.
+	two.op_window = &b;
+	toggle_tile(&c);
+	assert(c.strip_order != b.strip_order);
+	two.op_window = NULL;
+	toggle_tile(&c);
+	scroll_layout(&space, o.windowed);
+	assert(b.layout.x == c.layout.x && b.layout.width == c.layout.width);
+	assert(b.layout.y+b.layout.height < c.layout.y);
+	binding_focus_tile(&one, (union Arg){.i = RIVER_WINDOW_V1_EDGES_TOP});
+	assert(seat_window(&one) == &b);
+	seat_focus_window(&two, &a);
+	binding_focus_tile(&one, (union Arg){.i = RIVER_WINDOW_V1_EDGES_BOTTOM});
+	assert(seat_window(&one) == &c && seat_window(&two) == &a);
+	int before = b.layout.height;
+	one.op_window = &b;
+	one.op_edges = RIVER_WINDOW_V1_EDGES_BOTTOM | RIVER_WINDOW_V1_EDGES_RIGHT;
+	struct Rect resized = b.layout;
+	resized.height += 40;
+	resized.width = 426;
+	scroll_resize(&one, resized);
+	one.op_window = NULL;
+	one.op_edges = 0;
+	scroll_layout(&space, o.windowed);
+	assert(b.layout.height == before+40 && c.layout.height < before);
+	assert(b.layout.width == 426 && c.layout.width == 426);
+	int left = a.strip_order;
+	struct Rect preview = scroll_drop(&a, b.layout.x+10, b.layout.y+5, false);
+	assert(preview.width && a.strip_order == left);
+	scroll_drop(&a, b.layout.x+10, b.layout.y+5, true);
+	scroll_layout(&space, o.windowed);
+	assert(a.layout.x == b.layout.x && a.layout.y < b.layout.y && b.layout.y < c.layout.y);
+	toggle_tile(&a);
+	scroll_layout(&space, o.windowed);
+	assert(a.layout.x > b.layout.x && b.layout.x == c.layout.x);
+	stack_window(&a, &b);
+	scroll_layout(&space, o.windowed);
+	assert(b.tab_hidden && !in_strip(&b) && same_stack(&a, &b));
+	assert(a.layout.x == c.layout.x && a.layout.y < c.layout.y);
+	select_tab(&b);
+	scroll_layout(&space, o.windowed);
+	assert(a.tab_hidden && !b.tab_hidden && b.layout.x == c.layout.x);
+	detach_tab(&a, &b);
+	scroll_layout(&space, o.windowed);
+	assert(!a.stack_id && !b.stack_id && a.layout.x > c.layout.x);
 	scroll_mode = false;
 	scroll_leave();
 	assert(a.layout.x == saved.x && a.layout.y == saved.y && a.layout.width == saved.width);
 	assert(c.layout.width == 470 && !c.strip_saved);
 	int x = a.layout.x, y = a.layout.y;
-	a.reveal_start = 0;
+	a.previous = a.painted = a.layout;
+	a.move_start = a.reveal_start = 0;
 	animation_frame();
 	animate_position(&a, &x, &y);
 	a.layout.x += 120;
@@ -1212,6 +1339,74 @@ static void test_modes(void) {
 	wl_list_init(&wm.outputs);
 	wl_list_init(&wm.seats);
 	wl_list_init(&wm.windows);
+}
+
+static void test_tab_drag(void) {
+	struct Output o = {.windowed = {0, 0, 1200, 800}, .real = {0, 0, 1200, 800}};
+	struct Space space = {.output = &o};
+	struct Seat a = {.focused = &space, .pointer_x = 360, .pointer_y = 150};
+	struct Seat b = {.focused = &space};
+	struct Window w[4] = {0};
+	o.active = &space;
+	wl_list_init(&wm.windows);
+	wl_list_init(&wm.outputs);
+	wl_list_init(&wm.seats);
+	wl_list_insert(&wm.outputs, &o.link);
+	wl_list_insert(&wm.seats, &a.link);
+	wl_list_insert(&wm.seats, &b.link);
+	for (int i = 0; i < 4; i++) {
+		w[i].space = &space;
+		w[i].floating = true;
+		w[i].layout = (struct Rect){64, 100, 300, 260};
+		wl_list_insert(&wm.windows, &w[i].link);
+		if (i && i < 3)
+			stack_window(&w[i], &w[i-1]);
+	}
+	w[3].layout.x = 380;
+	toggle_pair(&w[2]);
+	seat_focus_window(&b, &w[3]);
+	// A Ctrl-click with slight jitter selects the tab without detaching it.
+	start_pointer_op(&a, &w[2], 0);
+	a.op_pending = false;
+	a.op_detach = &w[1];
+	update_pointer_op(&a, 19, 0);
+	finish_pointer_op(&a);
+	manage_pointer_op(&a);
+	assert(seat_window(&a) == &w[1] && same_stack(&w[1], &w[2]));
+	// Drag a background tab, then the active tab. Only that client moves.
+	for (int i = 0; i < 2; i++) {
+		start_pointer_op(&a, &w[1], 0);
+		a.op_pending = false;
+		a.op_detach = &w[i];
+		update_pointer_op(&a, 15, 12);
+		manage_pointer_op(&a);
+		assert(!a.dragged && !a.edit && same_stack(&w[i], &w[2]));
+		assert(w[1].layout.x == 64 && w[1].layout.y == 100);
+		update_pointer_op(&a, 16, 12);
+		manage_pointer_op(&a);
+		assert(a.dragged && a.op_window == &w[i] && !w[i].stack_id);
+		assert(w[i].layout.x == 80 && w[i].layout.y == 112);
+		// Moving back inside the threshold must not stall or reattach.
+		update_pointer_op(&a, 1, 14);
+		manage_pointer_op(&a);
+		assert(w[i].layout.y == 114 && !w[i].stack_id);
+		update_pointer_op(&a, 50, 80+i*50);
+		finish_pointer_op(&a);
+		manage_pointer_op(&a);
+		assert(!w[i].stack_id && !w[i].group && !w[i].tab_hidden);
+		assert(w[i].layout.x == 114 && w[i].layout.y == 180+i*50);
+		assert(w[2].layout.x == 64 && w[2].layout.y == 100 && same_group(&w[2], &w[3]));
+		assert(seat_window(&a) == &w[i] && seat_window(&b) == &w[3]);
+		assert(!a.op_window && !a.op_detach);
+	}
+	assert(!w[2].stack_id && !w[2].tab_hidden);
+	history_clear(&a);
+	g_list_free(a.recent);
+	g_list_free(b.recent);
+	wm.last_seat = NULL;
+	wl_list_init(&wm.windows);
+	wl_list_init(&wm.seats);
+	wl_list_init(&wm.outputs);
 }
 
 static void test_grouped_stacks(void) {
@@ -1493,6 +1688,7 @@ static void test_launch_cursor(void) {
 
 int main(void) {
 	test_tabs();
+	test_tab_drag();
 	test_grouped_stacks();
 	test_tab_layout();
 	test_launch_cursor();
@@ -1504,12 +1700,16 @@ int main(void) {
 	test_keyconfig();
 	test_panels();
 	test_frame_clip();
+	test_tab_hint();
 	test_tab_base();
 	test_decoration_cursors();
 	test_gestures();
 	test_navigation();
 	test_canvas_placement();
-	test_live_zoom();
+	test_canvas_growth(1);
+	test_canvas_growth(5);
+	test_canvas_growth(10);
+	test_map_zoom();
 	test_launcher();
 	test_workspace_cycle();
 	test_workspace_count();
@@ -1555,6 +1755,14 @@ int main(void) {
 	assert(first.layout.x == 12 && first.layout.width == 600);
 	assert(second.layout.x == 800 && second.snap == FREE);
 
+	first.min_width = first.max_width = first.layout.width;
+	first.min_height = first.max_height = first.layout.height;
+	start_pointer_op(&b, &first, RIVER_WINDOW_V1_EDGES_RIGHT);
+	assert(!b.op_pending && !b.op_window && seat_window(&b) == &second);
+	set_snap(&first, MAXIMIZE);
+	toggle_tile(&first);
+	assert(first.snap == FREE && first.floating);
+	// A fixed-size window can still move while another seat resizes.
 	start_pointer_op(&a, &first, 0);
 	start_pointer_op(&b, &first, 0);
 	assert(a.op_pending && !b.op_pending);

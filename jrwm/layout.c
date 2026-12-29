@@ -17,6 +17,7 @@
 //
 // Copyright 2026 Isaac Freund, 2026 Jack Conger.  All rights reserved.
 
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <glib.h>
@@ -196,7 +197,8 @@ void replace_window(struct Window *window) {
 			seat->entered = NULL;
 		if (seat->last_title == window)
 			seat->last_title = NULL;
-		if (seat->op_window == window) {
+		if (seat->op_window == window || seat->op_detach == window) {
+			seat->op_detach = NULL;
 			seat->op_window = NULL;
 			seat->op_pending = false;
 			seat->op_release = seat->op_started;
@@ -274,7 +276,11 @@ static void join_tiles(struct Window *w, enum Snap side) {
 }
 
 void toggle_tile(struct Window *w) {
-	if (scroll_mode)
+	if (scroll_mode) {
+		scroll_toggle(w);
+		return;
+	}
+	if (fixed_size(w))
 		return;
 	leave_group(w);
 	if (mosaic) {
@@ -292,6 +298,8 @@ void toggle_tile(struct Window *w) {
 }
 
 void set_snap(struct Window *w, enum Snap snap) {
+	if (snap != FREE && fixed_size(w))
+		return;
 	leave_group(w);
 	if ((canvas_grid || scroll_mode) && snap != FREE && snap != MAXIMIZE)
 		return;
@@ -688,22 +696,28 @@ struct Output *pointer_output(struct Seat *seat) {
 void start_pointer_op(struct Seat *s, struct Window *w, uint32_t edges) {
 	if (!w || w->tab_hidden || w->fullscreen || !valid_rect(w->layout) || s->op_started || s->op_pending)
 		return;
+	if (edges) {
+		edges = allowed_edges(w, edges);
+		if (!edges)
+			return;
+	}
 	struct Seat *other;
 	wl_list_for_each(other, &wm.seats, link)
-		if (other->op_window == w || same_group(w, other->op_window))
+		if (other->op_window == w || same_group(w, other->op_window) ||
+		    (other->view.mode == VIEW_CANVAS && other->view.drag == w))
 			return;
 	seat_focus_window(s, w);
 	s->warp = false;
 	w->reveal_start = 0;
 	if (w->space->output)
 		reset_slide(w->space->output);
-	w->zoom_dx = w->zoom_dy = 0;
 	w->activity_until = 0;
 	w->space->shift_start = 0;
 	s->op_title = false;
+	s->op_detach = NULL;
 	s->op_window = w;
 	s->op_dx = s->op_dy = 0;
-	s->edge_next = 0;
+	s->edge_time = 0;
 	s->op_start_x = w->layout.x;
 	s->op_start_y = w->layout.y;
 	s->op_start_w = w->layout.width;
@@ -742,9 +756,20 @@ void manage_pointer_op(struct Seat *s) {
 		s->op_started = true;
 	}
 	int dx = s->op_dx, dy = s->op_dy;
-	if (w && (s->dragged || abs(dx) >= 3 || abs(dy) >= 3)) {
-		if (!s->dragged)
+	// Require a deliberate pull in any direction before splitting a stack.
+	// Keep the full cumulative delta so the tab stays under the pointer.
+	bool past_threshold = s->op_detach ? hypot(dx, dy) >= 20 : abs(dx) >= 3 || abs(dy) >= 3;
+	if (w && (s->dragged || past_threshold)) {
+		if (!s->dragged) {
 			history_begin(s);
+			if (s->op_detach && same_stack(w, s->op_detach)) {
+				detach_tab(s->op_detach, w);
+				w = s->op_window = s->op_detach;
+				seat_focus_window(s, w);
+				s->warp = false;
+			}
+			s->op_detach = NULL;
+		}
 		if (s->op_edges && !w->floating) {
 			resize_tiles(s, w);
 			s->dragged = true;
@@ -766,8 +791,13 @@ void manage_pointer_op(struct Seat *s) {
 		s->last_title = NULL;
 		struct Rect r = {s->op_start_x, s->op_start_y, s->op_start_w, s->op_start_h};
 		if (s->op_edges) {
-			w->layout = resize_rect(r, s->op_edges, dx, dy);
-			move_pair(s, w);
+			struct Rect resized = constrain_size(w, resize_rect(r, s->op_edges, dx, dy), s->op_edges);
+			if (in_strip(w))
+				scroll_resize(s, resized);
+			else {
+				w->layout = resized;
+				move_pair(s, w);
+			}
 		} else {
 			r.x += dx;
 			r.y += dy;
@@ -798,7 +828,7 @@ void manage_pointer_op(struct Seat *s) {
 					}
 				}
 				w->layout.y = MAX(w->layout.y, o->windowed.y + (w->csd && !w->stack_id ? 0 : titlebar_height) + FRAME);
-				enum Snap target = snap_at(o->real, s->pointer_x, s->pointer_y);
+				enum Snap target = fixed_size(w) ? FREE : snap_at(o->real, s->pointer_x, s->pointer_y);
 				if (target != FREE) {
 					w->layout = (struct Rect){s->op_start_x, s->op_start_y,
 						s->op_start_w, s->op_start_h};
@@ -813,11 +843,18 @@ void manage_pointer_op(struct Seat *s) {
 	}
 finish:
 	if (s->op_release) {
-		if (w && in_strip(w) && s->dragged) {
-			if (s->op_edges)
-				w->strip_width = w->layout.width;
+		if (s->op_detach && same_stack(w, s->op_detach)) {
+			s->op_window = NULL;
+			seat_focus_window(s, s->op_detach);
+			s->warp = false;
+		}
+		s->op_detach = NULL;
+		if (in_strip(w) && s->dragged && !s->op_edges) {
+			struct Window *target = s->op_title ? tab_target(w, s) : NULL;
+			if (target)
+				stack_window(w, target);
 			else
-				scroll_drop(w, s->pointer_x);
+				scroll_drop(w, s->pointer_x, s->pointer_y, true);
 		}
 		if (mosaic && w && s->dragged) {
 			if (s->op_edges)
@@ -825,10 +862,10 @@ finish:
 			else if (w->snap == FREE)
 				mosaic_drop(w, s->pointer_x, s->pointer_y);
 		}
-		if (w && s->dragged)
-			canvas_place(w, NULL);
-		if (w && canvas_grid && !s->op_edges)
-			s->reveal_focus = true;
+		if (w && s->dragged && canvas_window(w)) {
+			canvas_drop(w);
+			s->reveal_focus = false;
+		}
 		history_end(s);
 		if (s->op_started)
 			river_seat_v1_op_end(s->obj);
@@ -869,10 +906,7 @@ extern void manage_space(struct Space *space) {
 		if (!valid_rect(window->layout))
 			continue;
 		// Keep a title handle reachable after workspace moves or output changes.
-		if (canvas_window(window)) {
-			window->layout.x = canvas_snap(window->layout.x);
-			window->layout.y = canvas_snap(window->layout.y);
-		} else if (!in_strip(window) && window->floating && window->snap == FREE && !window->float_requested) {
+		if (!canvas_window(window) && !in_strip(window) && window->floating && window->snap == FREE && !window->float_requested) {
 			struct Seat *seat;
 			bool moving = false;
 			wl_list_for_each(seat, &wm.seats, link)
@@ -892,6 +926,10 @@ extern void manage_space(struct Space *space) {
 			river_window_v1_use_ssd(window->obj);
 		river_window_v1_set_tiled(window->obj,
 				(window->floating && window->snap == FREE) ? 0 : 15);
+		// Leave the first natural size up to the client. A dialog can change
+		// its own size when switching pages, even if its edges are fixed.
+		if (window->floating && window->snap == FREE && !window->float_requested)
+			window->layout = constrain_size(window, window->layout, 0);
 		river_window_v1_propose_dimensions(window->obj,
 				window->layout.width,
 				window->layout.height);
@@ -943,7 +981,7 @@ extern void render_space(struct Space *space) {
 			x += dx;
 			y += dy;
 		}
-		if (canvas_window(window) || in_strip(window)) {
+		if ((canvas_window(window) && !canvas_held(window)) || in_strip(window)) {
 			x += space->shift_x;
 			y += space->shift_y;
 		}

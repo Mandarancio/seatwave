@@ -109,6 +109,48 @@ static void test_cameras(void) {
 	canvas_grid = 0;
 }
 
+static void test_scroll_history(const char *path) {
+	struct Window notes = {.space = &a, .app_id = "notes", .title = "Notes",
+	                       .floating = true, .layout = {410, 100, 320, 250}};
+	struct Window tab = {.space = &a, .app_id = "chart", .title = "Chart",
+	                     .floating = true, .layout = {550, 100, 320, 250}};
+	wl_list_insert(&wm.windows, &notes.link);
+	wl_list_insert(&wm.windows, &tab.link);
+	scroll_mode = true;
+	scroll_layout(&a, left.windowed);
+	stack_window(&tab, &notes);
+	scroll_layout(&a, left.windowed);
+	assert(notes.tab_hidden && !tab.tab_hidden);
+	int column = tab.strip_order;
+	history_begin(&one);
+	toggle_tile(&tab);
+	history_end(&one);
+	scroll_layout(&a, left.windowed);
+	assert(tab.strip_order == x.strip_order && tab.strip_row > x.strip_row);
+	assert(activity_save("Studio"));
+	json_object *saved = json_object_from_file(path);
+	json_object *items = json_object_object_get(saved, "windows");
+	int count = 0;
+	for (int i = 0; i < json_object_array_length(items); i++) {
+		json_object *item = json_object_array_get_idx(items, i);
+		if (!json_object_get_int(json_object_object_get(item, "stack")))
+			continue;
+		assert(json_object_get_int(json_object_object_get(item, "order")) == tab.strip_order);
+		assert(json_object_get_int(json_object_object_get(item, "row")) == tab.strip_row);
+		count++;
+	}
+	assert(count == 2);
+	json_object_put(saved);
+	binding_undo(&one, (union Arg){0});
+	scroll_layout(&a, left.windowed);
+	assert(tab.strip_order == column && !tab.strip_row && notes.tab_hidden);
+	assert(seat_window(&two) == &y);
+	scroll_mode = false;
+	scroll_leave();
+	wl_list_remove(&tab.link);
+	wl_list_remove(&notes.link);
+}
+
 int main(void) {
 	g_autofree char *dir = g_dir_make_tmp("mpx-workflow-XXXXXX", NULL);
 	assert(dir && g_setenv("XDG_STATE_HOME", dir, true) && g_setenv("HOME", dir, true));
@@ -132,13 +174,14 @@ int main(void) {
 	test_search();
 	test_undo();
 	test_cameras();
+	g_autofree char *studio = g_build_filename(dir, "mpx-river", "activities", "Studio.json", NULL);
+	test_scroll_history(studio);
 	history_clear(&one);
 	history_clear(&two);
 	g_list_free(one.recent);
 	g_list_free(two.recent);
 	g_autofree char *base = g_build_filename(dir, "mpx-river", NULL);
 	g_autofree char *folder = g_build_filename(base, "activities", NULL);
-	g_autofree char *studio = g_build_filename(folder, "Studio.json", NULL);
 	g_autofree char *checkpoint = g_build_filename(folder, "Before%20disconnect.json", NULL);
 	assert(!g_remove(studio) && !g_remove(checkpoint));
 	assert(!g_rmdir(folder) && !g_rmdir(base) && !g_rmdir(dir));

@@ -211,12 +211,13 @@ static void window_handle_dimensions_hint(void *data, struct river_window_v1 *ob
 	struct Window *window = data;
 	window->min_width = min_width;
 	window->min_height = min_height;
-	bool is_fixed = max_width > 0 && max_height > 0 &&
-		max_width == min_width &&
-		max_height == min_height;
+	window->max_width = max_width;
+	window->max_height = max_height;
 	bool is_small = max_width > 0 && max_height > 0 &&
 		max_width < 600 && max_height < 400;
-	if (is_fixed || is_small)
+	if (fixed_size(window))
+		window->snap = FREE;
+	if (fixed_size(window) || is_small)
 		window->floating = true;
 	if (window->floating && !window->layout.width)
 		window->float_requested = true;
@@ -227,13 +228,12 @@ static void window_handle_dimensions(void *data, struct river_window_v1 *obj, in
 	if (window->fullscreen)
 		return;
 	struct Output *o = active_on_output(window->space);
-	bool scaling = o && canvas_window(window) && o->zoom_time &&
-	               g_get_monotonic_time()-o->zoom_time < 1000000;
-	if (!scaling && width < window->layout.width)
+	if (width < window->layout.width)
 		window->layout.x += (window->layout.width - width)/2;
-	if (!scaling && height < window->layout.height)
+	if (height < window->layout.height)
 		window->layout.y += (window->layout.height - height)/2;
-	bool resized = width != window->layout.width || height != window->layout.height;
+	window->client_width = width;
+	window->client_height = height;
 	window->layout.width = width;
 	window->layout.height = height;
 	// The first dimensions event gives us the footprint needed for placement.
@@ -264,11 +264,6 @@ static void window_handle_dimensions(void *data, struct river_window_v1 *obj, in
 				}
 			river_window_manager_v1_manage_dirty(window_manager_v1);
 		}
-	} else if (resized && scaling) {
-		o->zoom_reflow = true;
-	} else if (resized && canvas_window(window)) {
-		window->zoom_dx = window->zoom_dy = 0;
-		canvas_place(window, NULL);
 	}
 }
 
@@ -358,10 +353,6 @@ const struct river_window_v1_listener river_window_listener = {
 static void seat_handle_removed(void *data, struct river_seat_v1 *obj) {
 	struct Seat *seat = data;
 
-	struct Output *o;
-	wl_list_for_each(o, &wm.outputs, link)
-		if (o->zoom_seat == seat)
-			o->zoom_seat = NULL;
 	camera_release(seat);
 	history_clear(seat);
 	desktop_remove_seat(seat);
@@ -467,26 +458,27 @@ static uint32_t resize_edges_for(struct Seat *seat, struct Window *window) {
 
 static void pointer_binding_handle_pressed(void *data, struct river_pointer_binding_v1 *obj) {
 	struct Seat *seat = data;
-	if (seat->view.mode)
+	if (seat->view.mode || wm.locked)
 		return;
+	if (obj == seat->detach_binding) {
+		struct Window *tab = seat->detach_target;
+		if (!tab || seat->op_window)
+			return;
+		// Grab the visible client until motion distinguishes a drag from a click.
+		struct Window *front = tab;
+		while (front && front->tab_hidden) {
+			front = tab_neighbor(front, 1);
+			if (front == tab)
+				return;
+		}
+		start_pointer_op(seat, front, 0);
+		if (seat->op_window)
+			seat->op_detach = tab;
+		return;
+	}
 	// The window under the pointer is the target. seat->entered is tracked on
 	// pointer_enter (focus_follows_pointer); fall back to the focused window.
 	struct Window *window = seat->entered;
-	// The Meta wheel target may be covering the client under the pointer.
-	if (seat->scroll_surface) {
-		struct Output *o = pointer_output(seat);
-		struct Window *w;
-		wl_list_for_each(w, &wm.windows, link) {
-			struct Rect r = w->layout;
-			if (o && w->space == o->active && !w->minimized && !w->tab_hidden &&
-			    seat->pointer_x >= r.x-FRAME && seat->pointer_x < r.x+r.width+FRAME &&
-			    seat->pointer_y >= r.y-FRAME-(w->csd && !w->stack_id ? 0 : titlebar_height) && seat->pointer_y < r.y+r.height+FRAME) {
-				window = w;
-				if (w == seat_window(seat))
-					break;
-			}
-		}
-	}
 	if (window == NULL)
 		window = seat_window(seat);
 	if (window == NULL)
@@ -521,14 +513,27 @@ extern void init_pointer_bindings(struct Seat *seat) {
 			seat->obj, BTN_LEFT, RIVER_SEAT_V1_MODIFIERS_MOD4);
 	seat->resize_binding = river_seat_v1_get_pointer_binding(
 			seat->obj, BTN_RIGHT, RIVER_SEAT_V1_MODIFIERS_MOD4);
+	seat->detach_binding = river_seat_v1_get_pointer_binding(
+			seat->obj, BTN_LEFT, RIVER_SEAT_V1_MODIFIERS_CTRL);
+	river_pointer_binding_v1_add_listener(seat->detach_binding, &pointer_binding_listener, seat);
 	river_pointer_binding_v1_add_listener(seat->move_binding, &pointer_binding_listener, seat);
 	river_pointer_binding_v1_add_listener(seat->resize_binding, &pointer_binding_listener, seat);
 	seat->pb_enable_pending = true;
 }
 
-// Enable the pointer bindings once, during a manage sequence. Called from
-// wm_handle_manage_start for each seat.
+// Keep Ctrl+click available to applications outside this seat's tab strip.
 extern void manage_pointer_bindings(struct Seat *seat) {
+	// River sends wl_pointer.leave before the binding press. Remember the
+	// tab under the pointer when the binding was enabled for this seat.
+	seat->detach_target = wm.locked || seat->view.mode ? NULL : hovered_tab(seat);
+	bool enable = seat->detach_target != NULL;
+	if (enable != seat->detach_enabled) {
+		if (enable)
+			river_pointer_binding_v1_enable(seat->detach_binding);
+		else
+			river_pointer_binding_v1_disable(seat->detach_binding);
+		seat->detach_enabled = enable;
+	}
 	if (!seat->pb_enable_pending)
 		return;
 	river_pointer_binding_v1_enable(seat->move_binding);
@@ -537,6 +542,11 @@ extern void manage_pointer_bindings(struct Seat *seat) {
 }
 
 extern void destroy_pointer_bindings(struct Seat *seat) {
+	if (seat->detach_binding) {
+		river_pointer_binding_v1_destroy(seat->detach_binding);
+		seat->detach_binding = NULL;
+		seat->detach_enabled = false;
+	}
 	if (seat->move_binding != NULL) {
 		river_pointer_binding_v1_destroy(seat->move_binding);
 		seat->move_binding = NULL;
@@ -689,13 +699,15 @@ static void wm_handle_manage_start(void *data, struct river_window_manager_v1 *o
 		manage_pointer_op(op);
 	wl_list_for_each(op, &wm.seats, link) {
 		if (op->pending_zoom)
-			canvas_zoom_live(op, op->pending_zoom);
+			canvas_pinch_map(op, op->pending_zoom);
 		op->pending_zoom = 0;
 	}
 
 	struct Window *window;
 	wl_list_for_each(window, &wm.windows, link) {
-		if ((window->group || window->stack_id) && (canvas_grid || mosaic || scroll_mode))
+		if (scroll_mode && window->group)
+			leave_group(window);
+		if ((window->group || window->stack_id) && (canvas_grid || mosaic))
 			unpair(window);
 		activity_pending(window);
 		manage_window_deferred(window);
@@ -727,10 +739,6 @@ static void wm_handle_manage_start(void *data, struct river_window_manager_v1 *o
 
 static void wm_handle_render_start(void *data, struct river_window_manager_v1 *window_manager_v1) {
 	int64_t now = animation_frame();
-	struct Output *changed;
-	wl_list_for_each(changed, &wm.outputs, link)
-		if (changed->zoom_reflow)
-			canvas_reflow(changed);
 	struct Seat *seat;
 	wl_list_for_each(seat, &wm.seats, link)
 		if (canvas_edge_pan(seat, now))

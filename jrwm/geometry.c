@@ -50,6 +50,35 @@ struct Rect snap_rect(struct Rect r, enum Snap snap, bool csd) {
 	return r;
 }
 
+bool fixed_size(const struct Window *w) {
+	return w->max_width && w->max_width == w->min_width &&
+	       w->max_height && w->max_height == w->min_height;
+}
+
+uint32_t allowed_edges(const struct Window *w, uint32_t edges) {
+	if (w->max_width && w->min_width == w->max_width)
+		edges &= ~(RIVER_WINDOW_V1_EDGES_LEFT | RIVER_WINDOW_V1_EDGES_RIGHT);
+	if (w->max_height && w->min_height == w->max_height)
+		edges &= ~(RIVER_WINDOW_V1_EDGES_TOP | RIVER_WINDOW_V1_EDGES_BOTTOM);
+	return edges;
+}
+
+// Zero means unspecified. Keep the opposite edge anchored at a size limit.
+struct Rect constrain_size(const struct Window *w, struct Rect r, uint32_t edges) {
+	int width = MAX(r.width, w->min_width), height = MAX(r.height, w->min_height);
+	if (w->max_width)
+		width = MIN(width, w->max_width);
+	if (w->max_height)
+		height = MIN(height, w->max_height);
+	if (edges & RIVER_WINDOW_V1_EDGES_LEFT)
+		r.x += r.width-width;
+	if (edges & RIVER_WINDOW_V1_EDGES_TOP)
+		r.y += r.height-height;
+	r.width = width;
+	r.height = height;
+	return r;
+}
+
 struct Rect resize_rect(struct Rect r, uint32_t edges, int dx, int dy) {
 	if (edges & RIVER_WINDOW_V1_EDGES_LEFT) {
 		dx = MIN(dx, r.width - 144);

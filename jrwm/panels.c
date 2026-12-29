@@ -47,8 +47,10 @@ void panel_read(void) {
 	int count = json_object_get_int(json_object_object_get(preferences, "workspaces"));
 	static_spaces = count >= 1 && count <= 9 ? count : 9;
 	int grid = json_object_get_int(json_object_object_get(preferences, "canvas_grid"));
-	canvas_grid = json_object_get_boolean(json_object_object_get(preferences, "canvas")) ?
-	              (grid == 5 ? 5 : 10) : 0;
+	// Zero disables Canvas itself. A one-pixel step gives free placement.
+	canvas_grid = 0;
+	if (panel_flag(preferences, "canvas", false))
+		canvas_grid = panel_flag(preferences, "canvas_grid_enabled", true) ? (grid == 5 ? 5 : 10) : 1;
 	mosaic = !canvas_grid && json_object_get_boolean(json_object_object_get(preferences, "mosaic"));
 	scroll_mode = !canvas_grid && !mosaic && panel_flag(preferences, "scroll", false);
 	json_object *distance = json_object_object_get(preferences, "magnet_distance");
@@ -162,13 +164,6 @@ void panel_output(struct Output *o, struct wl_registry *registry, uint32_t id) {
 	wl_output_add_listener(o->display, &events, o);
 }
 
-char *canvas_frame_path(struct Output *o) {
-	g_autofree char *dir = panel_directory();
-	g_autofree char *base = g_path_get_basename(o->connector);
-	g_autofree char *file = g_strconcat(base, ".rgb", NULL);
-	return g_build_filename(dir, file, NULL);
-}
-
 // Publish cumulative offsets, so skipped frames never lose a pan. Use a
 // separate directory to avoid waking the panel configuration watcher.
 void canvas_publish(void) {
@@ -183,7 +178,7 @@ void canvas_publish(void) {
 		json_object *view = json_object_new_object();
 		json_object_object_add(view, "x", json_object_new_int64(o->canvas_x - (o->active ? o->active->shift_x : 0)));
 		json_object_object_add(view, "y", json_object_new_int64(o->canvas_y - (o->active ? o->active->shift_y : 0)));
-		json_object_object_add(view, "scale", json_object_new_double(o->canvas_scale ?: 1.));
+		json_object_object_add(view, "scale", json_object_new_double(1.));
 		json_object_object_add(state, o->connector, view);
 	}
 	const char *data = json_object_to_json_string(state);

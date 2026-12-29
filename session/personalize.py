@@ -5,7 +5,7 @@ from pathlib import Path
 from gi.repository import Gtk, Gio, Gdk, GLib
 
 import appearance as style
-from wallpaper import background
+from wallpaper import background, wallpaper_texture
 
 
 def action(title, callback, icon=None):
@@ -98,15 +98,17 @@ class WindowModes(Page):
         strip = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
         self.details.add_named(strip, "scroll")
         strip.append(text("Scroll"))
-        note = text("Open windows beside the current one. The strip moves just enough to show "
-                    "the focused window. Switch back to Standard to restore your previous layout.")
+        note = text("Drag a title bar onto another title bar to add a tab. Drop near the top or bottom "
+                    "of the window contents to split a column, or in the middle to swap positions.")
         note.set_wrap(True)
         note.add_css_class("hint")
         strip.append(note)
-        for label, keys in (("Move focus", "Meta + ← / →"), ("Switch workspaces", "Meta + ↑ / ↓"),
-                            ("Reorder windows", "Drag onto another window"),
-                            ("Change column width", "Drag a side border"),
-                            ("Navigate by touch", "Swipe left, right, up or down")):
+        for label, keys in (("Focus a column", "Meta + ← / →"),
+                            ("Focus a row, then switch workspace", "Meta + ↑ / ↓"),
+                            ("Join or leave a split column", "Meta + T"),
+                            ("Stack or detach a tab", "Meta + Ctrl + G"),
+                            ("Switch tabs", "Meta + Tab"),
+                            ("Resize a column or row", "Drag a border")):
             strip.append(line(text(label), Gtk.Label(label=keys)))
         mosaic = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
         self.details.add_named(mosaic, "mosaic")
@@ -128,20 +130,19 @@ class WindowModes(Page):
         canvas.append(text("Infinite canvas"))
         self.grid = options(["5 px", "10 px"], 0 if self.prefs["canvas_grid"] == 5 else 1,
                             lambda i: self.change("canvas_grid", (5, 10)[i]))
-        self.grid.set_sensitive(index == 2)
-        canvas.append(line(text("Snap windows to grid"), self.grid))
-        note = text("One canvas per display replaces workspaces and tiling. New windows open "
-                    "beside the focused window. Turn this off to restore your previous layout.")
+        enabled = Gtk.Switch(active=self.prefs["canvas_grid_enabled"], valign=Gtk.Align.CENTER)
+        enabled.connect("notify::active", lambda w, _: self.change("canvas_grid_enabled", w.get_active()))
+        self.grid.set_sensitive(enabled.get_active())
+        canvas.append(line(text("Show grid and snap windows"), self.grid, enabled))
+        note = text("One canvas per display replaces workspaces and tiling. New windows fill gaps "
+                    "around the focused window. Drag to overlap windows or press G on the map to spread them out.")
         note.set_wrap(True)
         note.add_css_class("hint")
         canvas.append(note)
         canvas.append(Gtk.Separator())
         for keys, description in (
                 ("Meta + arrows", "Focus the nearest window"),
-                ("Meta + scroll  /  two-finger pinch", "Zoom the canvas"),
-                ("Meta + plus  /  Meta + minus", "Zoom in or out"),
-                ("Meta + 0", "Reset canvas zoom"),
-                ("Meta + Z", "Open the canvas map"),
+                ("Meta + Z", "Open the live window map"),
                 ("Meta + Ctrl + arrows", "Pan the desktop"),
                 ("Scroll  /  drag", "Zoom the map or move a window"),
                 ("Drag the background", "Pan the desktop or map"),
@@ -155,13 +156,12 @@ class WindowModes(Page):
         self.details.set_visible_child_name(("standard", "mosaic", "canvas", "scroll")[index])
         self.prefs["canvas"] = index == 2
         self.prefs["mosaic"] = index == 1
-        self.grid.set_sensitive(index == 2)
         self.prefs["scroll"] = index == 3
         self.save("canvas", "mosaic", "scroll")
 
     def change(self, key, value):
         self.prefs[key] = value
-        self.grid.set_sensitive(self.prefs["canvas"])
+        self.grid.set_sensitive(self.prefs["canvas_grid_enabled"])
         self.save(key)
 
 
@@ -188,9 +188,10 @@ class Wallpaper(Page):
         fit = options(["Fill screen", "Fit image", "Stretch"], modes.index(self.prefs["fit"]),
                       lambda i: self.change_fit(modes[i]))
         self.append(line(self.filename, action("Choose image…", self.choose), fit))
-        dialog = Gtk.ColorDialog(title="Tab accent color", with_alpha=False)
-        self.color = Gtk.ColorDialogButton(dialog=dialog, tooltip_text="Choose tab accent color")
-        self.syncing_color = False
+        self.swatch = Gtk.DrawingArea(content_width=36, content_height=20)
+        self.swatch.set_draw_func(self.draw_accent)
+        self.color = action("Choose tab accent color", self.choose_accent)
+        self.color.set_child(self.swatch)
         self.follow = Gtk.CheckButton(label="Follow wallpaper", active=not self.prefs["accent_color"])
         self.follow.connect("toggled", self.toggle_accent)
         self.append(line(text("Tab accent color"), self.follow, self.color))
@@ -225,22 +226,36 @@ class Wallpaper(Page):
         self.append(line(text("Window decorations"), decorations))
         self.footer("Apply appearance", lambda: self.save("wallpaper", "fit", "accent", "accent_color", "icons"))
         self.refresh()
-        self.color.connect("notify::rgba", self.choose_accent)
 
     def toggle_accent(self, button):
         if button.get_active():
             self.prefs["accent_color"] = ""
             self.refresh()
         elif not self.prefs["accent_color"]:
-            self.choose_accent(self.color, None)
+            self.prefs["accent_color"] = style.highlight(self.prefs["accent"], "")
 
-    def choose_accent(self, button, _):
-        if self.syncing_color:
-            return
-        rgba = button.get_rgba()
-        self.prefs["accent_color"] = "#" + "".join(
-            f"{round(c*255):02x}" for c in (rgba.red, rgba.green, rgba.blue))
-        self.follow.set_active(False)
+    def draw_accent(self, area, cr, width, height):
+        cr.set_source_rgb(self.accent.red, self.accent.green, self.accent.blue)
+        cr.paint()
+
+    def choose_accent(self):
+        # The palette and custom editor have different natural sizes.
+        # Let GTK resize the dialog to its content on each page change.
+        dialog = Gtk.ColorChooserDialog(title="Tab accent color", transient_for=self.get_root(),
+                                        modal=True, use_alpha=False, resizable=False)
+        dialog.set_rgba(self.accent)
+
+        def selected(chooser, response):
+            if response == Gtk.ResponseType.OK:
+                self.accent = chooser.get_rgba()
+                self.prefs["accent_color"] = "#" + "".join(
+                    f"{round(c*255):02x}" for c in (self.accent.red, self.accent.green, self.accent.blue))
+                self.follow.set_active(False)
+                self.swatch.queue_draw()
+            chooser.destroy()
+
+        dialog.connect("response", selected)
+        dialog.present()
 
     def update_workspaces(self):
         prefs = style.read()
@@ -297,15 +312,14 @@ class Wallpaper(Page):
         self.prefs.update(wallpaper="", accent=name)
         self.refresh()
 
-    def refresh(self):
+    def refresh(self, texture=None):
         if self.picture:
             self.preview.remove_overlay(self.picture)
         color = Gdk.RGBA()
         color.parse(style.highlight(self.prefs["accent"], self.prefs["accent_color"]))
-        self.syncing_color = True
-        self.color.set_rgba(color)
-        self.syncing_color = False
-        self.picture = background(self.prefs)
+        self.accent = color
+        self.swatch.queue_draw()
+        self.picture = background(self.prefs, texture)
         self.preview.add_overlay(self.picture)
         self.filename.set_label(Path(self.prefs["wallpaper"]).name or self.prefs["accent"])
         self.status.set_label("Applies to all displays")
@@ -325,16 +339,18 @@ class Wallpaper(Page):
         images = Gtk.FileFilter()
         images.set_name("Images")
         images.add_pixbuf_formats()
+        images.add_mime_type("image/webp")
+        images.add_suffix("webp")
         dialog.add_filter(images)
 
         def selected(chooser, response):
             if response == Gtk.ResponseType.ACCEPT:
                 path = chooser.get_file().get_path()
                 try:
-                    Gdk.Texture.new_from_filename(path)
+                    texture = wallpaper_texture(path)
                     self.prefs["wallpaper"] = path
-                    self.refresh()
-                except (GLib.Error, TypeError):
+                    self.refresh(texture)
+                except (GLib.Error, TypeError, OSError, ImportError):
                     self.status.set_label("Choose a readable local image.")
             chooser.destroy()
 

@@ -269,6 +269,7 @@ class Panels:
         self.animation_speed = 100
         self.workspaces = 9
         self.canvas, self.canvas_grid, self.mosaic = False, 10, False
+        self.canvas_grid_enabled = True
         self.status = {"custom/notifications": [bell(0, False)]}
         self.busy = False
         self.count = 0
@@ -317,7 +318,7 @@ class Panels:
 
     def configure(self, layouts, ids, calendar_app="", animations=True, animation_speed=100, workspaces=9,
                   canvas=False, canvas_grid=10, mosaic=False, scroll=False, magnet_distance=12, effects=None,
-                  accent="Ocean", accent_color="", decoration_style="compact"):
+                  accent="Ocean", accent_color="", decoration_style="compact", canvas_grid_enabled=True):
         self.decoration_style = decoration_style
         self.accent = appearance.highlight(accent, accent_color)
         self.scroll = scroll and not (mosaic or canvas)
@@ -326,6 +327,7 @@ class Panels:
         self.mosaic = mosaic and not canvas
         self.canvas = canvas
         self.canvas_grid = 5 if canvas_grid == 5 else 10
+        self.canvas_grid_enabled = canvas_grid_enabled
         self.canvas_drags = {}
         self.workspaces = 1 if canvas else workspaces
         self.animation_speed = animation_speed
@@ -372,7 +374,8 @@ class Panels:
                                animations=self.animations, animation_speed=self.animation_speed,
                                scroll=self.scroll, magnet_distance=self.magnet_distance, effects=self.effects,
                                workspaces=self.workspaces, canvas=self.canvas, mosaic=self.mosaic,
-                               canvas_grid=self.canvas_grid, canvas_drags=self.canvas_drags))
+                               canvas_grid=self.canvas_grid, canvas_grid_enabled=self.canvas_grid_enabled,
+                               canvas_drags=self.canvas_drags))
         if self.last != data:
             save_file(self.path, data)
             self.last = data

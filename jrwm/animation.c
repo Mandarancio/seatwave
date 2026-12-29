@@ -101,7 +101,8 @@ void animate_position(struct Window *w, int *x, int *y) {
 	bool direct = wm.locked || w->fullscreen || canvas_grid ||
 	              (in_strip(w) && (w->space->shift_start || w->space->shift_x));
 	wl_list_for_each(s, &wm.seats, link)
-		if (s->op_window == w || same_group(w, s->op_window))
+		if (s->op_window == w || same_group(w, s->op_window) ||
+		    (in_strip(w) && s->op_edges && s->op_window && w->space == s->op_window->space))
 			direct = true;
 	if (direct || !effect("layout"))
 		w->move_start = 0;

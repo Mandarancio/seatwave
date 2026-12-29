@@ -15,7 +15,6 @@ gi.require_version("Gdk", "4.0")
 from gi.repository import Gtk4LayerShell as Layer, Gtk, Gdk, Gio, GLib, Pango
 import appearance as style
 from wallpaper import background, lock_background, CanvasBackground
-from canvas import Zoom
 from panel_status import Panels
 from notifications import Notifications
 
@@ -110,9 +109,6 @@ class Desktop:
         self.buttons = []
         self.pending = None
         self.panels = Panels()
-        self.zoom = Zoom()
-        self.zoom_timer = None
-        self.zoom_target = {}
         self.backgrounds = {}
         self.view_path = self.panels.path.parent / "canvas" / "view.json"
         self.view_path.parent.mkdir(parents=True, exist_ok=True)
@@ -166,35 +162,6 @@ class Desktop:
             view = views.get(name)
             if view:
                 area.move(view["x"], view["y"])
-        # A scale change reconfigures the output and all of its clients.
-        # Apply the final value of a scroll burst, never each intermediate frame.
-        target = {name: {"scale": v["scale"]} for name, v in views.items() if v["scale"] != 1}
-        if target != self.zoom_target:
-            self.zoom_target = target
-            if self.zoom_timer:
-                GLib.source_remove(self.zoom_timer)
-            self.zoom_timer = GLib.timeout_add(85 if target else 1, self.prepare_zoom)
-        return False
-
-    def prepare_zoom(self):
-        # The atomic rename wakes JrWM's panel watcher. Let the cover reach
-        # River before a smaller layer-shell allocation can expose black edges.
-        for name, area in self.backgrounds.items():
-            target = self.zoom_target.get(name, {}).get("scale", 1)
-            if self.zoom.requested.get(name, 1) != target and area.get_width() and area.get_height():
-                try:
-                    area.save_frame(self.panels.path.parent / (Path(name).name + ".rgb"))
-                except (OSError, ValueError, RuntimeError) as error:
-                    print(f"Canvas wallpaper unavailable: {error}", flush=True)
-        self.zoom_timer = GLib.timeout_add(40, self.apply_zoom)
-        return False
-
-    def apply_zoom(self):
-        self.zoom_timer = None
-        try:
-            self.zoom.update(self.zoom_target)
-        except (OSError, ValueError, subprocess.SubprocessError) as error:
-            print(f"Canvas zoom unavailable: {error}", flush=True)
         return False
 
     def config_changed(self, watcher, file, other, event):
@@ -286,7 +253,8 @@ class Desktop:
                               prefs["animations"], prefs["animation_speed"], prefs["workspaces"],
                               prefs["canvas"], prefs["canvas_grid"], prefs["mosaic"],
                               prefs["scroll"], prefs["magnet_distance"], prefs["effects"], accent=prefs["accent"],
-                              accent_color=prefs["accent_color"], decoration_style=prefs["decoration_style"])
+                              accent_color=prefs["accent_color"], decoration_style=prefs["decoration_style"],
+                              canvas_grid_enabled=prefs["canvas_grid_enabled"])
         lock_style = (prefs["accent"], prefs["wallpaper"], prefs["fit"])
         if lock_style != getattr(self, "lock_style", None):
             try:
