@@ -169,7 +169,7 @@ void float_window(struct Window *window) {
 	struct Output *output = active_on_output(window->space);
 	if (!output)
 		return;
-	struct Rect b = snap_rect(output->windowed, MAXIMIZE, window->csd && !window->tabbed);
+	struct Rect b = snap_rect(output->windowed, MAXIMIZE, window->csd && !window->stack_id);
 	struct Rect *r = &window->layout;
 	r->width = MIN(r->width, b.width);
 	r->height = MIN(r->height, b.height);
@@ -250,7 +250,7 @@ static void join_tiles(struct Window *w, enum Snap side) {
 		wl_list_init(&strip);
 		struct Window *p, *tmp;
 		wl_list_for_each_safe(p, tmp, &wm.windows, link) {
-			if (p == w || (w->tabbed && same_group(w, p))) {
+			if (p == w || same_stack(w, p)) {
 				wl_list_remove(&p->link);
 				wl_list_insert(strip.prev, &p->link);
 			}
@@ -276,8 +276,7 @@ static void join_tiles(struct Window *w, enum Snap side) {
 void toggle_tile(struct Window *w) {
 	if (scroll_mode)
 		return;
-	if (!w->tabbed)
-		unpair(w);
+	leave_group(w);
 	if (mosaic) {
 		set_snap(w, FREE);
 		w->detached = !w->detached;
@@ -293,8 +292,7 @@ void toggle_tile(struct Window *w) {
 }
 
 void set_snap(struct Window *w, enum Snap snap) {
-	if (!w->tabbed)
-		unpair(w);
+	leave_group(w);
 	if ((canvas_grid || scroll_mode) && snap != FREE && snap != MAXIMIZE)
 		return;
 	w->exit_fullscreen = w->fullscreen || w->fake_fullscreen;
@@ -361,7 +359,7 @@ extern void monocle_layout(struct Space *space, struct Rect bounds) {
 			river_window_v1_inform_maximized(window->obj);
 			window->maximized = true;
 		}
-		window->layout = snap_rect(bounds, MAXIMIZE, window->csd && !window->tabbed);
+		window->layout = snap_rect(bounds, MAXIMIZE, window->csd && !window->stack_id);
 	}
 }
 
@@ -472,7 +470,7 @@ void tiled_layout(struct Space *space, struct Rect bounds) {
 				w->snap = FREE;
 			else if (w->snap != FREE)
 				size_single_tile(w, bounds);
-			w->layout = snap_rect(w->tile, MAXIMIZE, w->csd && !w->tabbed);
+			w->layout = snap_rect(w->tile, MAXIMIZE, w->csd && !w->stack_id);
 		}
 	}
 }
@@ -558,7 +556,7 @@ extern void manage_window_deferred(struct Window *window) {
 		// Fullscreen hides a tab strip temporarily. Keep its membership
 		// and normal layout slot intact while River presents the client.
 		if (!window->tab_hidden && space->output && space->output->active == space) {
-			if (!window->tabbed)
+			if (!window->stack_id)
 				unpair(window);
 			river_window_v1_inform_fullscreen(window->obj);
 			river_window_v1_fullscreen(window->obj,
@@ -714,8 +712,13 @@ void start_pointer_op(struct Seat *s, struct Window *w, uint32_t edges) {
 	s->aligned = false;
 	struct Window *p;
 	wl_list_for_each(p, &wm.windows, link)
-		if (same_group(w, p))
-			p->group_start = w->tabbed ? w->layout : p->layout;
+		if (same_group(w, p) && !p->tab_hidden) {
+			p->group_start = p->layout;
+			// Hidden clients may still have the geometry of a previous layout.
+			for (struct Window *tab = tab_neighbor(p, 1); tab && tab != p;
+			     tab = tab_neighbor(tab, 1))
+				tab->group_start = p->layout;
+		}
 	s->op_edges = edges;
 	s->op_pending = true;
 	s->dragged = false;
@@ -757,7 +760,7 @@ void manage_pointer_op(struct Seat *s) {
 			s->op_start_w = w->restore.width;
 			s->op_start_h = w->restore.height;
 			s->op_start_x = s->pointer_x - dx - s->op_start_w / 2;
-			s->op_start_y = s->pointer_y - dy + (w->csd && !w->tabbed ? -titlebar_height / 2 : titlebar_height / 2);
+			s->op_start_y = s->pointer_y - dy + (w->csd && !w->stack_id ? -titlebar_height / 2 : titlebar_height / 2);
 		}
 		s->dragged = true;
 		s->last_title = NULL;
@@ -769,7 +772,7 @@ void manage_pointer_op(struct Seat *s) {
 			r.x += dx;
 			r.y += dy;
 			w->layout = r;
-			if (w->group && !w->tabbed && !w->pair_paused) {
+			if (w->group && !w->pair_paused) {
 				move_pair(s, w);
 				goto finish;
 			}
@@ -794,7 +797,7 @@ void manage_pointer_op(struct Seat *s) {
 						goto finish;
 					}
 				}
-				w->layout.y = MAX(w->layout.y, o->windowed.y + (w->csd && !w->tabbed ? 0 : titlebar_height) + FRAME);
+				w->layout.y = MAX(w->layout.y, o->windowed.y + (w->csd && !w->stack_id ? 0 : titlebar_height) + FRAME);
 				enum Snap target = snap_at(o->real, s->pointer_x, s->pointer_y);
 				if (target != FREE) {
 					w->layout = (struct Rect){s->op_start_x, s->op_start_y,
@@ -855,7 +858,7 @@ extern void manage_space(struct Space *space) {
 			continue;
 		if (window->floating) {
 			if (window->snap != FREE && (!mosaic || window->snap == MAXIMIZE))
-				window->layout = snap_rect(output->windowed, window->snap, window->csd && !window->tabbed);
+				window->layout = snap_rect(output->windowed, window->snap, window->csd && !window->stack_id);
 			bool max = window->snap == MAXIMIZE;
 			if (max != window->maximized) {
 				if (max) river_window_v1_inform_maximized(window->obj);
@@ -875,7 +878,7 @@ extern void manage_space(struct Space *space) {
 			wl_list_for_each(seat, &wm.seats, link)
 				if (seat->op_window == window) moving = true;
 			if (!moving) {
-				struct Rect b = snap_rect(output->windowed, MAXIMIZE, window->csd && !window->tabbed);
+				struct Rect b = snap_rect(output->windowed, MAXIMIZE, window->csd && !window->stack_id);
 				struct Rect *r = &window->layout;
 				r->width = MIN(b.width, r->width);
 				r->height = MIN(b.height, r->height);

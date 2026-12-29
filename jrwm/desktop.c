@@ -688,7 +688,7 @@ static int tab_inset(int row, int height) {
 
 bool tab_contains(struct Window *w, int x, int y) {
 	struct Rect r = w->tab_rect;
-	if (!w->tabbed || y < r.y || y >= r.y+r.height)
+	if (!w->stack_id || y < r.y || y >= r.y+r.height)
 		return false;
 	int inset = tab_inset(y-r.y, r.height);
 	return x >= r.x+inset && x < r.x+r.width-inset;
@@ -734,7 +734,7 @@ static void draw_tabs(struct Surface *s, cairo_t *cr, struct Window *w, int x, i
 	struct Window *p;
 	int selected = 0;
 	wl_list_for_each_reverse(p, &wm.windows, link) {
-		if (p != w && !same_group(w, p))
+		if (p != w && !same_stack(w, p))
 			continue;
 		if (p == w)
 			selected = tabs->len;
@@ -809,7 +809,7 @@ void render_frame(struct Window *w) {
 	}
 	// Suppress the client's exterior shadow, never its header or controls.
 	river_window_v1_set_content_clip_box(w->obj, 0, 0, w->csd ? width : 0, w->csd ? height : 0);
-	bool native = w->csd && !w->tabbed;
+	bool native = w->csd && !w->stack_id;
 	bool adwaita = !native && adwaita_controls();
 	int title_height = native ? 0 : titlebar_height;
 	int shadow = w->floating && w->snap == FREE ? SHADOW : 0;
@@ -831,7 +831,7 @@ void render_frame(struct Window *w) {
 	uint32_t signature = 0;
 	int rise = 0;
 	unsigned accent = 0;
-	if (w->tabbed) {
+	if (w->stack_id) {
 		struct Output *o = w->space->output;
 		if (o && shadow)
 			rise = CLAMP(w->layout.y-titlebar_height-FRAME-o->windowed.y, 0, TAB_RISE);
@@ -839,7 +839,7 @@ void render_frame(struct Window *w) {
 		signature = accent | (rise << 24);
 		struct Window *p;
 		wl_list_for_each(p, &wm.windows, link)
-			if (same_group(w, p))
+			if (same_stack(w, p))
 				signature = signature*33u + g_str_hash(title(p)) + window_id(p);
 	}
 	for (int i = 0; i < 4; i++) {
@@ -857,7 +857,7 @@ void render_frame(struct Window *w) {
 		s->offset_y = r.y;
 		river_decoration_v1_set_offset(s->decoration, r.x, r.y);
 		bool header = !i && !native;
-		if ((!header || (s->tab_signature == signature && s->adwaita == adwaita)) && s->tabbed == w->tabbed &&
+		if ((!header || (s->tab_signature == signature && s->adwaita == adwaita)) && s->tabbed == !!w->stack_id &&
 		    s->width == r.width && s->height == r.height && s->seats == seats &&
 		    s->shadow == shadow && s->paired == (w->group && !w->pair_paused) &&
 		    (!header || (s->maximized == (w->snap == MAXIMIZE) && s->caption &&
@@ -867,7 +867,7 @@ void render_frame(struct Window *w) {
 		s->shadow = shadow;
 		s->paired = w->group && !w->pair_paused;
 		s->csd = native;
-		s->tabbed = w->tabbed;
+		s->tabbed = w->stack_id;
 		s->tab_signature = signature;
 		if (header) {
 			s->adwaita = adwaita;
@@ -900,7 +900,7 @@ void render_frame(struct Window *w) {
 				    shadow ? MIN(CLIENT_RADIUS, width/2) : 0, 0x1c2537);
 			}
 			int x = badges(cr, w, shadow + edge - BADGE_RADIUS, center, start, 2*BADGE_RADIUS);
-			if (s->paired && !w->tabbed && x+24 <= start) {
+			if (s->paired && x+24 <= start) {
 				color(cr, 0x9dcaff);
 				cairo_set_line_width(cr, 1.5);
 				rounded(cr, x+2, center-5, 10, 7, 3);
@@ -909,7 +909,7 @@ void render_frame(struct Window *w) {
 				x += 24;
 			}
 			int inset = MAX(x, r.width - start);
-			if (w->tabbed)
+			if (w->stack_id)
 				draw_tabs(s, cr, w, x+4, center, start-x-8, rise, accent, NULL);
 			else {
 				bool centered = width >= 380;
@@ -1258,9 +1258,9 @@ static void render_menu(struct Output *o) {
 		return;
 	}
 	int width = 286;
-	bool pair = !w->tabbed && (w->group || pair_target(w, false));
-	bool stack = w->tabbed || tab_target(w, NULL);
-	int height = 50 + 3*34 + (pair ? 34 : 0) + (w->group && !w->tabbed ? 34 : 0) + (stack ? 34 : 0) +
+	bool pair = w->group || pair_target(w, false);
+	bool stack = w->stack_id || tab_target(w, NULL);
+	int height = 50 + 3*34 + (pair ? 34 : 0) + (w->group ? 34 : 0) + (stack ? 34 : 0) +
 	             (canvas_grid || scroll_mode ? 0 : 34+66) + (static_spaces > 1 ? 64 : 0) + 52;
 	double scale = MIN(1., MIN((double)b.width/width, (double)b.height/height))/(o->ui_scale ?: 1.);
 	int dw = MAX(1, round(width*scale)), dh = MAX(1, round(height*scale));
@@ -1292,10 +1292,10 @@ static void render_menu(struct Output *o) {
 	menu_row(s, cr, y+68, FULL, "Full screen");
 	y += 102;
 	if (stack) {
-		menu_row(s, cr, y, STACK_TAB, w->tabbed ? "Detach tab" : "Stack with nearest window");
+		menu_row(s, cr, y, STACK_TAB, w->stack_id ? "Detach tab" : "Stack with nearest window");
 		y += 34;
 	}
-	if (w->group && !w->tabbed) {
+	if (w->group) {
 		menu_row(s, cr, y, PAUSE_PAIR, w->pair_paused ? "Restore group layout" : "Pause group");
 		y += 34;
 	}
@@ -1334,7 +1334,7 @@ static void render_tasks(struct Output *o, struct Panel *bar, cairo_t *cr, int l
 	int cell = bar->compact ? 64 : 136;
 	// Prefer narrower labels over splitting a stack across pages.
 	wl_list_for_each(w, &wm.windows, link) {
-		if (w->space == o->active && w->tabbed) {
+		if (w->space == o->active && w->stack_id) {
 			cell = bar->compact ? 48 : 94;
 			break;
 		}
@@ -1358,13 +1358,13 @@ static void render_tasks(struct Output *o, struct Panel *bar, cairo_t *cr, int l
 			w->task_button = (struct Rect){o->windowed.x+logical(o, left+i*width), bar->y,
 			                               logical(o, width), bar->height};
 			int x = left + i*width;
-			bool linked = w->tabbed && same_group(previous, w);
+			bool linked = w->stack_id && same_stack(previous, w);
 			if (linked)
 				box(cr, x-8, y+1, 16, 30, 0, w->minimized ? 0x141b2a : 0x293c55);
 			button(s, cr, x, y, width, title(w), TASK, w, 0,
 			       w->minimized ? 0x141b2a : w == o->active->focused ? 0x284570 :
-			       w->tabbed ? 0x293c55 : 0x20293c);
-			if (w->tabbed) {
+			       w->stack_id ? 0x293c55 : 0x20293c);
+			if (w->stack_id) {
 				// Join the strip across cell boundaries, keeping each task clickable.
 				int start = x + (linked ? -8 : 8);
 				box(cr, start, y+29, x+width-8-start, 2, 0, tab_accent());
@@ -2583,7 +2583,7 @@ void desktop_render(void) {
 		render_view(seat);
 		o = pointer_output(seat);
 		enum Snap snap = !canvas_grid && !scroll_mode && o && seat->dragged && !seat->op_edges &&
-		                 seat->op_window && (!seat->op_window->group || seat->op_window->tabbed || seat->op_window->pair_paused)
+		                 seat->op_window && (!seat->op_window->group || seat->op_window->pair_paused)
 				     ? snap_at(o->real, seat->pointer_x, seat->pointer_y)
 				     : FREE;
 		struct Window *stack = o && seat->op_title && seat->op_window && seat->dragged
@@ -2591,7 +2591,7 @@ void desktop_render(void) {
 		if (stack) {
 			struct Surface *s = surface(&seat->preview, NULL, NULL);
 			struct Rect r = stack->layout;
-			int top = r.y-(stack->csd && !stack->tabbed ? 0 : titlebar_height);
+			int top = r.y-(stack->csd && !stack->stack_id ? 0 : titlebar_height);
 			// Preview the new strip without installing buttons or altering hit regions.
 			int rise = MAX(0, tab_height(stack, true, top-FRAME-o->windowed.y) - titlebar_height - FRAME);
 			s->tab_preview = true;
@@ -2619,7 +2619,7 @@ void desktop_render(void) {
 		}
 		struct Surface *s = surface(&seat->preview, NULL, NULL);
 		struct Rect r = aligned ? seat->op_window->layout : snap_rect(o->windowed, snap, false);
-		int header = aligned && seat->op_window->csd && !seat->op_window->tabbed ? 0 : titlebar_height;
+		int header = aligned && seat->op_window->csd && !seat->op_window->stack_id ? 0 : titlebar_height;
 		river_node_v1_set_position(s->node, r.x, r.y - header);
 		river_node_v1_place_top(s->node);
 		if (s->tab_preview || s->preview_snap != snap) {
@@ -2715,6 +2715,8 @@ static void click(struct Seat *seat, struct Output *o, struct Button b, bool rig
 		pause_pair(w);
 		break;
 	case PAIR:
+		if (w && w->tab_hidden)
+			seat_focus_window(seat, w);
 		toggle_pair(w);
 		break;
 	case TILE:
@@ -3079,7 +3081,7 @@ static void pressed(void *data, struct wl_pointer *p, uint32_t serial, uint32_t 
 static void axis(void *data, struct wl_pointer *p, uint32_t time, uint32_t axis, wl_fixed_t v) {
 	struct Seat *seat = data;
 	struct Surface *s = seat->hover;
-	if (s && s->edge == 1 && s->window && s->window->tabbed && v && !seat->op_window) {
+	if (s && s->edge == 1 && s->window && s->window->stack_id && v && !seat->op_window) {
 		struct Window *next = tab_neighbor(s->window, v > 0 ? 1 : -1);
 		if (next) {
 			seat_focus_window(seat, next);

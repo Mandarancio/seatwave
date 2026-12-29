@@ -480,7 +480,7 @@ static void pointer_binding_handle_pressed(void *data, struct river_pointer_bind
 			struct Rect r = w->layout;
 			if (o && w->space == o->active && !w->minimized && !w->tab_hidden &&
 			    seat->pointer_x >= r.x-FRAME && seat->pointer_x < r.x+r.width+FRAME &&
-			    seat->pointer_y >= r.y-FRAME-(w->csd && !w->tabbed ? 0 : titlebar_height) && seat->pointer_y < r.y+r.height+FRAME) {
+			    seat->pointer_y >= r.y-FRAME-(w->csd && !w->stack_id ? 0 : titlebar_height) && seat->pointer_y < r.y+r.height+FRAME) {
 				window = w;
 				if (w == seat_window(seat))
 					break;
@@ -695,7 +695,7 @@ static void wm_handle_manage_start(void *data, struct river_window_manager_v1 *o
 
 	struct Window *window;
 	wl_list_for_each(window, &wm.windows, link) {
-		if (window->group && (canvas_grid || mosaic || scroll_mode))
+		if ((window->group || window->stack_id) && (canvas_grid || mosaic || scroll_mode))
 			unpair(window);
 		activity_pending(window);
 		manage_window_deferred(window);

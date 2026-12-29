@@ -77,8 +77,8 @@ bool activity_save(const char *name) {
 		field(item, "workspace", workspace(w->space));
 		field(item, "id", window_id(w));
 		field(item, "group", w->group);
-		field(item, "tabbed", w->tabbed);
-		field(item, "selected", w->tabbed && !w->tab_hidden);
+		field(item, "stack", w->stack_id);
+		field(item, "selected", w->stack_id && !w->tab_hidden);
 		field(item, "x", r.x - (o ? o->windowed.x : 0));
 		field(item, "y", r.y - (o ? o->windowed.y : 0));
 		field(item, "restore_x", w->restore.x - (o ? o->windowed.x : 0));
@@ -218,27 +218,35 @@ static void place(struct Window *w, json_object *item) {
 	if (!space->focused && !w->minimized)
 		space->focused = w;
 	field(item, "live", window_id(w));
-	if (canvas_grid || mosaic || scroll_mode || (!number(item, "group") && !number(item, "pair")))
+	if (canvas_grid || mosaic || scroll_mode)
 		return;
+	// Older activities stored a stack in the group field with tabbed set.
+	int stack = number(item, "tabbed") ? number(item, "group") : number(item, "stack");
+	int group = number(item, "tabbed") ? 0 : number(item, "group");
+	int pair = number(item, "pair");
+	if (!stack && !group && !pair)
+		return;
+	struct Window *tab = NULL, *neighbor = NULL;
 	for (int i = 0; i < json_object_array_length(pending); i++) {
 		json_object *peer = json_object_array_get_idx(pending, i);
-		bool match = number(item, "group") ? number(peer, "group") == number(item, "group") :
-		             number(peer, "id") == number(item, "pair") && number(peer, "pair") == number(item, "id");
 		struct Window *mate = find_window(number(peer, "live"));
-		if (match && mate && mate != w && mate->space == space) {
-			if (number(item, "tabbed")) {
-				join_group(w, mate);
-				if (same_group(w, mate)) {
-					w->tabbed = mate->tabbed = true;
-					w->tab_hidden = true;
-					if (number(item, "selected"))
-						select_tab(w);
-				}
-			} else
-				join_group(w, mate);
-			break;
-		}
+		if (!mate || mate == w || mate->space != space)
+			continue;
+		int other = number(peer, "tabbed") ? number(peer, "group") : number(peer, "stack");
+		if (stack && stack == other)
+			tab = mate;
+		else if ((group && group == number(peer, "group") && !number(peer, "tabbed")) ||
+		         (pair && pair == number(peer, "id") && number(peer, "pair") == number(item, "id")))
+			neighbor = mate;
 	}
+	if (tab) {
+		join_stack(w, tab);
+		w->tab_hidden = true;
+		if (number(item, "selected"))
+			select_tab(w);
+	}
+	if (neighbor && !w->group)
+		join_group(w, neighbor);
 }
 
 void activity_pending(struct Window *w) {

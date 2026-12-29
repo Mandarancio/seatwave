@@ -163,10 +163,10 @@ struct Window {
 	struct Rect layout;
 
 	struct Space *space;    // Non-null
-	unsigned group;
+	unsigned group, stack_id; // Magnetic group and tab stack are independent.
 	struct Rect pair_home, group_start;
 	struct Rect tab_rect; // Active tab relative to the client origin
-	bool pair_paused, tabbed, tab_hidden;
+	bool pair_paused, tab_hidden;
 	int strip_width, strip_order;
 	bool strip_saved;
 	struct Window *canvas_anchor;
@@ -539,6 +539,9 @@ void arrange_tabs(void);
 void select_tab(struct Window *);
 void stack_window(struct Window *, struct Window *);
 void binding_tabs(struct Seat *, union Arg);
+void leave_group(struct Window *);
+void join_stack(struct Window *, struct Window *);
+bool same_stack(struct Window *, struct Window *);
 void join_group(struct Window *, struct Window *);
 bool same_group(struct Window *, struct Window *);
 void restore_group(struct Window *);

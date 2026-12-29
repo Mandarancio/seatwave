@@ -23,7 +23,8 @@ struct Window *find_window(uint64_t id) {
 
 struct State {
 	uint64_t id, space, group, revision, previous;
-	bool reordered, tabbed, tab_hidden;
+	unsigned stack_id;
+	bool reordered, tab_hidden;
 	struct Rect layout, restore, pair_home, preferred;
 	enum Snap snap, slot;
 	bool floating, minimized, paused, detached, return_tile;
@@ -69,7 +70,7 @@ static struct State capture(struct Window *w) {
 	    .revision = w->revision,
 	    .space = p->uid,
 	    .group = w->group,
-	    .tabbed = w->tabbed,
+	    .stack_id = w->stack_id,
 	    .tab_hidden = w->tab_hidden,
 	    .previous = window_id(previous_window(w)),
 	    .layout = w->layout,
@@ -95,7 +96,7 @@ static struct State capture(struct Window *w) {
 }
 
 static bool changed(struct State a, struct State b) {
-	return a.space != b.space || a.group != b.group || a.tabbed != b.tabbed || a.tab_hidden != b.tab_hidden ||
+	return a.space != b.space || a.group != b.group || a.stack_id != b.stack_id || a.tab_hidden != b.tab_hidden ||
 	       a.paused != b.paused || a.floating != b.floating ||
 	       a.snap != b.snap || a.minimized != b.minimized || a.detached != b.detached ||
 	       a.order != b.order || a.width != b.width || a.weight != b.weight || a.slot != b.slot ||
@@ -239,7 +240,7 @@ void binding_undo(struct Seat *s, union Arg arg) {
 					p->focused = w;
 				w->revision = a.revision;
 				w->group = a.group;
-				w->tabbed = a.tabbed;
+				w->stack_id = a.stack_id;
 				w->tab_hidden = a.tab_hidden;
 				w->pair_paused = w->group && a.paused;
 				w->pair_home = a.pair_home;
@@ -248,10 +249,11 @@ void binding_undo(struct Seat *s, union Arg arg) {
 			// pages accessible and restore focus only on the initiating seat.
 			struct Window *w;
 			wl_list_for_each(w, &wm.windows, link) {
-				if (!w->tabbed)
+				if (!w->stack_id)
 					continue;
 				if (!tab_neighbor(w, 1)) {
-					unpair(w);
+					w->stack_id = 0;
+					w->tab_hidden = false;
 					continue;
 				}
 				if (w->tab_hidden && (w->space->focused == w || s->focused_window == w)) {

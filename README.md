@@ -685,7 +685,7 @@ top border to resize the windows above it together.
 In **Standard** mode, drag a floating window by its MPX title bar onto
 another window’s title bar. Release when the [tab preview](screenshots/tab-drop.png)
 shows the incoming title with a plus sign. Repeat with additional windows to make a stack of any size.
-Windows can belong to one stack or magnetic group at a time.
+Each floating stack can also join a [magnetic group](#magnetic-snapping-and-grouping).
 
 The selected tab curves into the accent line at both lower corners. It rises
 above its neighbors when the stack floats. In the panel, one accent
@@ -708,7 +708,6 @@ Click any entry to select that tab, including when the stack is minimized.
 - Maximizing, tiling and restoring keep the tabs together. A [tiled stack](screenshots/tiled-tabs.png)
   uses one slot. Tiled and maximized tabs sit inside the normal title bar.
   Dragging a stack shows edge previews and snaps to nearby windows.
-  Stacks can align with magnetic groups but cannot join them.
 - **Appearance → Animation effects → Layout changes** controls the motion
   when adding and detaching tabs.
 
@@ -724,6 +723,13 @@ active member and press **Meta+G** on the new window. A link icon marks
 each member. Drag any title bar to move the group. Resizing a shared
 edge adjusts the neighbors touching that divider. Minimize or restore
 the group from any member.
+
+A floating tab stack counts as one member. To link two stacks, align
+their edges and press **Meta+G** on either selected tab. **Meta+Tab**
+switches tabs only in the focused stack. Pausing or leaving the group
+keeps each stack intact. Detaching a tab releases just that window.
+
+![Two linked stacks with separate tab strips and link icons](screenshots/tab-groups.png)
 
 - **Meta+Shift+G** pauses the group. Individual windows still snap to
   nearby edges. Press it again to restore the saved positions and sizes.
