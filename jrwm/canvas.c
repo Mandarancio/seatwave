@@ -15,7 +15,7 @@ bool canvas_offscreen(struct Window *w) {
 		return false;
 	struct Rect b = w->space->output->windowed, r = w->layout;
 	return r.x + r.width + FRAME <= b.x || r.x - FRAME >= b.x + b.width ||
-	       r.y + r.height + FRAME <= b.y || r.y - TITLE - FRAME >= b.y + b.height;
+	       r.y + r.height + FRAME <= b.y || r.y - titlebar_height - FRAME >= b.y + b.height;
 }
 
 int canvas_snap(int n) {
@@ -27,7 +27,7 @@ int canvas_snap(int n) {
 
 // Include server-side borders and the title bar when reserving space.
 static struct Rect footprint(struct Window *w, struct Rect r) {
-	int title = w->csd ? 0 : TITLE;
+	int title = w->csd ? 0 : titlebar_height;
 	return (struct Rect){r.x-FRAME, r.y-FRAME-title, r.width+2*FRAME, r.height+2*FRAME+title};
 }
 
@@ -76,7 +76,7 @@ void canvas_place(struct Window *w, struct Window *anchor) {
 		if (!neighbour(w, other))
 			continue;
 		struct Rect a = footprint(other, other->layout);
-		int title = w->csd ? 0 : TITLE;
+		int title = w->csd ? 0 : titlebar_height;
 		int x = canvas_snap(a.x+FRAME), y = canvas_snap(a.y+FRAME+title);
 		int xs[] = {grid_up(a.x+a.width+gap+FRAME), -grid_up(r.width+FRAME+gap-a.x), x, x};
 		int ys[] = {y, y, grid_up(a.y+a.height+gap+FRAME+title), -grid_up(r.height+FRAME+gap-a.y)};
@@ -453,7 +453,7 @@ void canvas_arrange(struct Seat *seat) {
 		n++;
 		int spacing = MAX(48, tiled_margin + 2*FRAME + canvas_grid);
 		width = MAX(width, w->layout.width + spacing);
-		height = MAX(height, w->layout.height + TITLE + spacing);
+		height = MAX(height, w->layout.height + titlebar_height + spacing);
 	}
 	if (!n)
 		return;
@@ -467,7 +467,7 @@ void canvas_arrange(struct Seat *seat) {
 			continue;
 		w->zoom_dx = w->zoom_dy = 0;
 		w->layout.x = canvas_snap(b.x + (b.width - cols*width)/2 + i%cols*width + 24);
-		w->layout.y = canvas_snap(b.y + (b.height - rows*height)/2 + i/cols*height + TITLE + 24);
+		w->layout.y = canvas_snap(b.y + (b.height - rows*height)/2 + i/cols*height + titlebar_height + 24);
 		i++;
 	}
 	canvas_fit(seat);

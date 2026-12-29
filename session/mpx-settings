@@ -12,6 +12,7 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Gdk", "4.0")
 from gi.repository import Gio, Gtk, GLib, Gdk
 import personalize
+import default_apps
 import touchpad
 import power
 from appearance import BASE, read
@@ -151,7 +152,7 @@ class DisplaySettings(Gtk.Box):
             widget.set_hexpand(True)
             self.controls.attach(widget, col, row+1, 1, 1)
 
-        enabled = Gtk.Switch(active=h["enabled"], halign=Gtk.Align.START)
+        enabled = Gtk.Switch(active=h["enabled"], halign=Gtk.Align.START, valign=Gtk.Align.CENTER)
         enabled.connect("notify::active", lambda w, _: update("enabled", w.get_active()))
         field(0, "Enabled", enabled)
         modes = h["modes"]
@@ -408,6 +409,7 @@ def open_settings(app):
     sections = [
         ("desktop", "Appearance", "preferences-desktop-wallpaper-symbolic", personalize.Wallpaper),
         ("panel", "Panels", "view-list-symbolic", personalize.Panel),
+        ("defaults", "Default apps", "preferences-desktop-default-applications-symbolic", default_apps.Defaults),
         ("shortcuts", "Shortcuts", "view-grid-symbolic", personalize.Launchers),
         ("seats", "Seats", "input-mouse-symbolic", seat_settings),
         ("touchpad", "Touchpad", "input-touchpad-symbolic", touchpad.page),

@@ -39,6 +39,8 @@ void panel_read(void) {
 	    "\"left\":[\"apps\",\"workspace\",\"pins\",\"tasks\"],\"center\":[],"
 	    "\"right\":[\"tray\",\"network\",\"bluetooth\",\"brightness\",\"pulseaudio\",\"battery\",\"custom/notifications\","
 	    "\"quick\",\"custom/settings\",\"custom/lock\",\"desktop\",\"clock\"]}]}}}");
+	const char *style = json_object_get_string(json_object_object_get(preferences, "decoration_style"));
+	titlebar_height = !g_strcmp0(style, "adwaita") ? ADWAITA_TITLE : COMPACT_TITLE;
 	json_object *motion = json_object_object_get(preferences, "animations");
 	int speed = json_object_get_int(json_object_object_get(preferences, "animation_speed"));
 	animation_configure(!motion || json_object_get_boolean(motion), speed);
@@ -55,6 +57,10 @@ void panel_read(void) {
 		static_spaces = 1;
 	else if (mosaic)
 		static_spaces = wl_list_length(&wm.spaces);
+}
+
+bool adwaita_controls(void) {
+	return titlebar_height == ADWAITA_TITLE;
 }
 
 unsigned tab_accent(void) {

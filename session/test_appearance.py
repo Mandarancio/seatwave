@@ -204,6 +204,40 @@ class TestAppearance(unittest.TestCase):
         self.assertEqual(snapshot["animation_speed"], 150)
         self.assertEqual(snapshot["workspaces"], 1)
 
+    def test_decoration_style(self):
+        self.assertEqual(appearance.read()["decoration_style"], "compact")
+        appearance.update(decoration_style="adwaita")
+        appearance.update(accent="Iris")
+        prefs = appearance.read()
+        panels = panel_status.Panels.__new__(panel_status.Panels)
+        panels.path = appearance.PREFS.with_name("panels.json")
+        panels.status = {}
+        panels.last = None
+        with patch.object(panels, "tick"), patch.object(panel_status, "calendar_command"):
+            panels.configure(appearance.profiles(prefs), [], decoration_style=prefs["decoration_style"])
+        panels.publish()
+        self.assertEqual(json.loads(panels.path.read_text())["decoration_style"], "adwaita")
+        appearance.update(decoration_style="unknown")
+        self.assertEqual(appearance.read()["decoration_style"], "compact")
+
+    def test_tab_accent_override(self):
+        appearance.update(accent="Forest", accent_color="#603Caf")
+        appearance.update(accent="Ocean")
+        prefs = appearance.read()
+        panels = panel_status.Panels.__new__(panel_status.Panels)
+        panels.path = appearance.PREFS.with_name("panels.json")
+        panels.status = {}
+        panels.last = None
+        with patch.object(panels, "tick"), patch.object(panel_status, "calendar_command"):
+            panels.configure(appearance.profiles(prefs), [], accent=prefs["accent"],
+                             accent_color=prefs["accent_color"])
+        panels.publish()
+        self.assertEqual(json.loads(panels.path.read_text())["tab_accent"], 0x603caf)
+        for invalid in ("", "fff", "#000000ff", "#xxxxxx", None):
+            appearance.update(accent_color=invalid)
+            self.assertEqual(appearance.read()["accent_color"], "")
+        self.assertEqual(appearance.highlight("Ocean"), "#53e6dc")
+
     def test_canvas_depth(self):
         start = wallpaper.canvas_offsets(0, 0, 1280, 720)
         moved = wallpaper.canvas_offsets(140, -80, 1280, 720)

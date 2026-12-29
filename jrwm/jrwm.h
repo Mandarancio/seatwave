@@ -41,7 +41,8 @@ struct Rect {
 
 enum Snap { FREE, LEFT_HALF, RIGHT_HALF, MAXIMIZE, BOTTOM_HALF,
             TOP_LEFT, TOP_RIGHT, BOTTOM_LEFT, BOTTOM_RIGHT };
-enum { FRAME = 4, TITLE = 28, PANEL = 44 };
+enum { FRAME = 4, COMPACT_TITLE = 28, ADWAITA_TITLE = 34, PANEL = 44 };
+extern int titlebar_height; // Client offset also includes the top FRAME.
 struct Surface;
 enum Snap snap_at(struct Rect, int x, int y);
 struct Rect snap_bounds(struct Rect, enum Snap);
@@ -323,8 +324,11 @@ bool camera_allowed(struct Seat *, struct Output *);
 // desktop.c
 struct _cairo;
 void frame_clip(struct _cairo *, int width, int height, int title, int shadow, int edge, int backing);
+void draw_tab_base(struct _cairo *, struct Rect, unsigned accent);
+int tab_height(struct Window *, bool active, int available);
 bool tab_contains(struct Window *, int, int);
 unsigned tab_accent(void);
+bool adwaita_controls(void);
 int frame_edges(int edge, bool csd, int width, int height, int x, int y);
 const char *frame_cursor(int edges, bool button);
 // preview.c
@@ -531,6 +535,7 @@ void binding_pair(struct Seat *, union Arg);
 void unpair(struct Window *);
 struct Window *tab_neighbor(struct Window *, int);
 struct Window *tab_target(struct Window *, struct Seat *);
+void arrange_tabs(void);
 void select_tab(struct Window *);
 void stack_window(struct Window *, struct Window *);
 void binding_tabs(struct Seat *, union Arg);
@@ -538,6 +543,7 @@ void join_group(struct Window *, struct Window *);
 bool same_group(struct Window *, struct Window *);
 void restore_group(struct Window *);
 struct Window *magnet(struct Window *, bool);
+struct Window *pair_target(struct Window *, bool);
 void move_pair(struct Seat *, struct Window *);
 void scroll_insert(struct Window *, struct Window *);
 void scroll_leave(void);

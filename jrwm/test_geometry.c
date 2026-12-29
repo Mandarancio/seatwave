@@ -20,10 +20,10 @@ int main(void) {
 	struct Rect b = snap_rect(output, BOTTOM_RIGHT, false);
 	struct Rect csd = snap_rect(output, TOP_LEFT, true);
 	assert(csd.x == a.x && csd.width == a.width);
-	assert(csd.y == a.y - TITLE && csd.height == a.height + TITLE);
-	assert(a.x - FRAME == output.x && a.y - FRAME - TITLE == output.y);
+	assert(csd.y == a.y - COMPACT_TITLE && csd.height == a.height + COMPACT_TITLE);
+	assert(a.x - FRAME == output.x && a.y - FRAME - COMPACT_TITLE == output.y);
 	assert(a.x + a.width + FRAME == b.x - FRAME);
-	assert(a.y + a.height + FRAME == b.y - TITLE - FRAME);
+	assert(a.y + a.height + FRAME == b.y - COMPACT_TITLE - FRAME);
 	assert(b.x + b.width + FRAME == 0);
 	assert(b.y + b.height + FRAME == 980 - PANEL);
 	struct Rect r = resize_rect(a, RIVER_WINDOW_V1_EDGES_RIGHT, 80, 90);

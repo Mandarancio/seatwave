@@ -7,7 +7,7 @@ window.mpx { background: #161c2a; color: #eef4ff; font-family: "Inter", "Noto Sa
 .mpx button:hover { background: #3a4b67; }
 .mpx button.suggested-action { background: #3574d4; color: white; font-weight: bold; padding: 9px 16px; }
 .mpx button.suggested-action:hover { background: #488af1; }
-.mpx .sidebar button { background: transparent; padding: 11px 14px; color: #bbc8df; }
+.mpx .sidebar button { background: transparent; padding: 8px 14px; color: #bbc8df; }
 .mpx .sidebar button:hover { background: #202b42; }
 .mpx .sidebar button:checked { background: #284570; color: white; font-weight: bold; }
 .mpx stackswitcher button {
@@ -40,7 +40,8 @@ window.mpx { background: #161c2a; color: #eef4ff; font-family: "Inter", "Noto Sa
     padding: 0;
     border-radius: 50%;
 }
-.mpx headerbar windowcontrols button image { padding: 0; background: transparent; }
+.mpx headerbar windowcontrols { border-spacing: 3px; }
+.mpx headerbar windowcontrols button image { min-width: 16px; min-height: 16px; margin: 0; padding: 0; background: transparent; }
 .mpx headerbar windowcontrols button.close:hover { background: #cd475e; }
 .mpx textview.config-editor, .mpx textview.config-editor text {
     background: #101623;
@@ -50,3 +51,12 @@ window.mpx { background: #161c2a; color: #eef4ff; font-family: "Inter", "Noto Sa
     caret-color: #9dcaff;
 }
 .mpx textview.config-editor text selection { background: #284570; color: white; }
+.mpx popover.app-picker > contents {
+    background: #161c2a;
+    color: #eef4ff;
+    border: 1px solid #40506b;
+    border-radius: 12px;
+}
+.mpx popover.app-picker > arrow { background: #161c2a; border-color: #40506b; }
+.mpx popover.app-picker row:hover { background: #32425e; }
+.mpx button.suggested-action:disabled { background: #2b364d; color: #a4b1c6; }

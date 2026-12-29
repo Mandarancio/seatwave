@@ -263,7 +263,8 @@ class Panels:
         self.path = Path(GLib.get_user_runtime_dir()) / "mpx-panels" / display / "panels.json"
         self.last = None
         self.scroll, self.magnet_distance, self.effects = False, 12, {}
-        self.accent = "Ocean"
+        self.accent = appearance.highlight("Ocean")
+        self.decoration_style = appearance.DEFAULTS["decoration_style"]
         self.animations = True
         self.animation_speed = 100
         self.workspaces = 9
@@ -271,6 +272,9 @@ class Panels:
         self.status = {"custom/notifications": [bell(0, False)]}
         self.busy = False
         self.count = 0
+        self.calendar_app = ""
+        self.app_monitor = Gio.AppInfoMonitor.get()
+        self.app_monitor.connect("changed", self.refresh_calendar)
         self.dnd = False
         try:
             self.tray = Tray(self.tray_changed)
@@ -280,6 +284,9 @@ class Panels:
         Gio.bus_watch_name(Gio.BusType.SESSION, "org.erikreider.swaync.cc",
                            Gio.BusNameWatcherFlags.NONE, self.watch_bell, None)
         GLib.timeout_add_seconds(1, self.tick)
+
+    def refresh_calendar(self, *_):
+        self.calendar = calendar_command(self.calendar_app)
 
     def watch_bell(self, bus, name, owner):
         for signal in ("Subscribe", "SubscribeV2"):
@@ -310,8 +317,9 @@ class Panels:
 
     def configure(self, layouts, ids, calendar_app="", animations=True, animation_speed=100, workspaces=9,
                   canvas=False, canvas_grid=10, mosaic=False, scroll=False, magnet_distance=12, effects=None,
-                  accent="Ocean"):
-        self.accent = accent
+                  accent="Ocean", accent_color="", decoration_style="compact"):
+        self.decoration_style = decoration_style
+        self.accent = appearance.highlight(accent, accent_color)
         self.scroll = scroll and not (mosaic or canvas)
         self.magnet_distance = magnet_distance
         self.effects = effects or {}
@@ -322,7 +330,8 @@ class Panels:
         self.workspaces = 1 if canvas else workspaces
         self.animation_speed = animation_speed
         self.animations = animations
-        self.calendar = calendar_command(calendar_app)
+        self.calendar_app = calendar_app
+        self.refresh_calendar()
         self.layouts = layouts
         self.keys = {key for layout in layouts.values() for bar in layout["bars"]
                      if bar.get("enabled", True) for side in appearance.SIDES for key in bar[side]}
@@ -358,8 +367,8 @@ class Panels:
         self.publish()
 
     def publish(self):
-        highlight = appearance.PALETTES.get(self.accent, appearance.PALETTES["Ocean"])[-1]
-        data = json.dumps(dict(panel_profiles=self.layouts, status=self.status, tab_accent=int(highlight[1:], 16),
+        data = json.dumps(dict(panel_profiles=self.layouts, status=self.status, tab_accent=int(self.accent[1:], 16),
+                               decoration_style=self.decoration_style,
                                animations=self.animations, animation_speed=self.animation_speed,
                                scroll=self.scroll, magnet_distance=self.magnet_distance, effects=self.effects,
                                workspaces=self.workspaces, canvas=self.canvas, mosaic=self.mosaic,

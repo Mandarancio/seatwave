@@ -75,7 +75,7 @@ struct Surface {
 	int offset_x, offset_y;
 	uint32_t seats, tab_signature;
 	char *caption;
-	bool maximized, csd, paired, tabbed;
+	bool maximized, csd, paired, tabbed, tab_preview, adwaita;
 	int shadow;
 	bool panel;
 	int64_t fade_start;
@@ -313,11 +313,11 @@ static void commit(struct Surface *s, cairo_t *cr) {
 }
 
 static void styled_label(cairo_t *cr, const char *str, int x, int y, int width, unsigned rgb,
-                         bool center, bool bold) {
+                         bool center, const char *description) {
 	if (!str || width < 6)
 		return;
 	PangoLayout *l = pango_cairo_create_layout(cr);
-	PangoFontDescription *font = pango_font_description_from_string(bold ? "Sans Bold 13px" : "Sans Medium 13px");
+	PangoFontDescription *font = pango_font_description_from_string(description);
 	pango_layout_set_font_description(l, font);
 	pango_font_description_free(font);
 	pango_layout_set_single_paragraph_mode(l, true);
@@ -335,7 +335,7 @@ static void styled_label(cairo_t *cr, const char *str, int x, int y, int width, 
 }
 
 static void label(cairo_t *cr, const char *str, int x, int y, int width, unsigned rgb, bool center) {
-	styled_label(cr, str, x, y, width, rgb, center, false);
+	styled_label(cr, str, x, y, width, rgb, center, "Sans Medium 13px");
 }
 
 static const char *title(struct Window *w) {
@@ -472,43 +472,98 @@ static void button(struct Surface *s, cairo_t *cr, int x, int y, int width, cons
 	      warning ? 0xff9aa6 : action == TASK && w->minimized ? 0x95a6bb : 0xf2f6ff, center);
 }
 
-enum { CONTROL_RADIUS = 9, CONTROL_INSET = 24 };
+// Use the same center distance from the top and side of the Adwaita frame.
+enum { BADGE_RADIUS = 9, ADWAITA_CENTER = FRAME + ADWAITA_TITLE / 2 };
 
-// Keep the full title row clickable around each smaller circular control.
+struct ControlLayout {
+	int inset, step;
+};
+
+static struct ControlLayout controls_for(bool adwaita) {
+	return adwaita ? (struct ControlLayout){ADWAITA_CENTER, 31} : (struct ControlLayout){26, 34};
+}
+
+static void adwaita_control(cairo_t *cr, enum Action action, bool hot, bool focused, bool maximized) {
+	// GNOME-style buttons have a 22 px disc and small, square-ended glyphs.
+	unsigned hover = action == CLOSE ? 0xcd475e : 0x3a4b67;
+	color(cr, hot ? hover : focused ? 0x2b364d : 0x252f41);
+	cairo_arc(cr, 0, 0, 11, 0, 2 * G_PI);
+	cairo_fill(cr);
+	color(cr, hot || focused ? 0xf3f6ff : 0x8992a1);
+	cairo_set_line_width(cr, 2);
+	if (action == CLOSE) {
+		cairo_move_to(cr, -3.5, -3.5);
+		cairo_line_to(cr, 3.5, 3.5);
+		cairo_move_to(cr, 3.5, -3.5);
+		cairo_line_to(cr, -3.5, 3.5);
+	} else if (action == MINIMIZE) {
+		cairo_move_to(cr, -4, 3);
+		cairo_line_to(cr, 4, 3);
+	} else if (maximized) {
+		cairo_rectangle(cr, -3, -1, 5, 5);
+		cairo_move_to(cr, -2, -4);
+		cairo_line_to(cr, 4, -4);
+		cairo_line_to(cr, 4, 2);
+	} else {
+		cairo_rectangle(cr, -3, -3, 6, 6);
+	}
+	cairo_stroke(cr);
+}
+
+// Keep the full title row clickable around each icon.
 static void window_control(struct Surface *s, cairo_t *cr, struct Window *w,
 			   int x, int y, int width, enum Action action) {
-	struct Rect hit = {x, y + FRAME, width, TITLE};
+	int height = s->window ? titlebar_height : COMPACT_TITLE;
+	struct Rect hit = {x, y + FRAME, width, height};
 	s->buttons[s->count++] = (struct Button){hit, action, w, 0};
 	bool hot = hovered(s, hit);
 	cairo_save(cr);
-	cairo_translate(cr, x + width / 2, y + (FRAME + TITLE) / 2);
-	color(cr, hot ? (action == CLOSE ? 0xcd475e : 0x526581) : 0x39465e);
-	cairo_arc(cr, 0, 0, s->window ? CONTROL_RADIUS : 10, 0, 2 * G_PI);
-	cairo_fill(cr);
-
-	color(cr, 0xf2f6ff);
-	cairo_set_line_width(cr, 1.5);
+	cairo_translate(cr, x + width / 2, y + (s->adwaita ? ADWAITA_CENTER : (FRAME + height) / 2));
+	if (s->adwaita) {
+		adwaita_control(cr, action, hot, s->seats != 0, w->snap == MAXIMIZE);
+		cairo_restore(cr);
+		return;
+	}
+	if (s->window) {
+		if (action == CLOSE)
+			box(cr, -width/2, -7, 1, 14, 0, 0x627588);
+		if (hot)
+			box(cr, -width/2+2, -12, width-4, 24, 6, action == CLOSE ? 0xd44957 : 0x5379a2);
+		color(cr, hot ? 0xffffff : action == CLOSE ? 0xffa99e : 0xdfebfb);
+		cairo_set_line_width(cr, 1.7);
+	} else {
+		// Overview controls sit on top of arbitrary application content.
+		color(cr, hot ? (action == CLOSE ? 0xcd475e : 0x526581) : 0x39465e);
+		cairo_arc(cr, 0, 0, 10, 0, 2 * G_PI);
+		cairo_fill(cr);
+		color(cr, 0xf2f6ff);
+		cairo_set_line_width(cr, 1.5);
+	}
 	cairo_set_line_cap(cr, CAIRO_LINE_CAP_ROUND);
 	cairo_set_line_join(cr, CAIRO_LINE_JOIN_ROUND);
+	double half = s->window ? 5 : 3.5;
 	if (action == CLOSE) {
-		cairo_move_to(cr, -3, -3);
-		cairo_line_to(cr, 3, 3);
-		cairo_move_to(cr, 3, -3);
-		cairo_line_to(cr, -3, 3);
+		double d = half - 0.5;
+		cairo_move_to(cr, -d, -d);
+		cairo_line_to(cr, d, d);
+		cairo_move_to(cr, d, -d);
+		cairo_line_to(cr, -d, d);
 	} else if (action == UNMINIMIZE) {
 		cairo_move_to(cr, -4, 2);
 		cairo_line_to(cr, 0, -2);
 		cairo_line_to(cr, 4, 2);
 	} else if (action == MINIMIZE) {
-		cairo_move_to(cr, -3.5, 2);
-		cairo_line_to(cr, 3.5, 2);
+		cairo_move_to(cr, -half, s->window ? 1 : 2);
+		cairo_line_to(cr, half, s->window ? 1 : 2);
 	} else if (w->snap == MAXIMIZE) {
+		if (s->window)
+			cairo_scale(cr, 1.25, 1.25);
 		cairo_rectangle(cr, -4, -2, 6, 6);
 		cairo_move_to(cr, -2, -4);
 		cairo_line_to(cr, 4, -4);
 		cairo_line_to(cr, 4, 2);
 	} else {
-		cairo_rectangle(cr, -3.5, -3.5, 7, 7);
+		cairo_rectangle(cr, -half, -half, 2*half, 2*half);
 	}
 	cairo_stroke(cr);
 	cairo_restore(cr);
@@ -593,21 +648,49 @@ void frame_clip(cairo_t *cr, int width, int height, int title, int shadow, int e
 	cairo_clip(cr);
 }
 
-enum { TAB_RADIUS = 8, TAB_RISE = 6 };
+enum { TAB_RADIUS = 8, TAB_RISE = 6, TAB_JOIN = 10, TAB_LINE = 2 };
 
-// Use the rounded silhouette for input above the frame, including drops.
-static int tab_inset(int row) {
-	if (row >= TAB_RADIUS)
+// Tiled and maximized tabs share one baseline and leave the top border
+// clear. The drop preview and pointer target use this same geometry.
+int tab_height(struct Window *w, bool active, int available) {
+	if (!active || !w->floating || w->snap != FREE)
+		return titlebar_height - 2;
+	return titlebar_height + FRAME + CLAMP(available, 0, TAB_RISE);
+}
+
+// Paint last so both concave corners extend over the neighboring tabs.
+// Each quarter circle is tangent to the tab edge and the accent line.
+void draw_tab_base(cairo_t *cr, struct Rect tab, unsigned accent) {
+	int left = tab.x, right = left + tab.width;
+	int y = tab.y + tab.height - TAB_LINE - TAB_JOIN;
+	cairo_new_path(cr);
+	cairo_arc_negative(cr, left-TAB_JOIN, y, TAB_JOIN, G_PI_2, 0);
+	cairo_line_to(cr, left, y+TAB_JOIN);
+	cairo_close_path(cr);
+	// Leave the label and icon between the two corners untouched.
+	cairo_move_to(cr, right, y+TAB_JOIN);
+	cairo_arc_negative(cr, right+TAB_JOIN, y, TAB_JOIN, G_PI, G_PI_2);
+	cairo_close_path(cr);
+	color(cr, accent);
+	cairo_fill(cr);
+}
+
+static int tab_inset(int row, int height) {
+	if (row < TAB_RADIUS) {
+		double d = TAB_RADIUS-row-0.5;
+		return round(TAB_RADIUS-sqrt(TAB_RADIUS*TAB_RADIUS-d*d));
+	}
+	double d = row+0.5-(height-TAB_LINE-TAB_JOIN);
+	if (d <= 0 || d >= TAB_JOIN)
 		return 0;
-	double d = TAB_RADIUS-row-0.5;
-	return round(TAB_RADIUS-sqrt(TAB_RADIUS*TAB_RADIUS-d*d));
+	return round(sqrt(TAB_JOIN*TAB_JOIN-d*d)-TAB_JOIN);
 }
 
 bool tab_contains(struct Window *w, int x, int y) {
 	struct Rect r = w->tab_rect;
 	if (!w->tabbed || y < r.y || y >= r.y+r.height)
 		return false;
-	int inset = tab_inset(y-r.y);
+	int inset = tab_inset(y-r.y, r.height);
 	return x >= r.x+inset && x < r.x+r.width-inset;
 }
 
@@ -623,7 +706,7 @@ static void frame_input(struct Surface *s, int underlay) {
 	if (s->edge == 1 && s->tabbed) {
 		struct Rect r = s->window->tab_rect;
 		for (int row = 0; row < r.height && r.y+row-s->offset_y < y; row++) {
-			int inset = tab_inset(row);
+			int inset = tab_inset(row, r.height);
 			wl_region_add(region, r.x-s->offset_x+inset, r.y+row-s->offset_y, r.width-2*inset, 1);
 		}
 	}
@@ -631,20 +714,35 @@ static void frame_input(struct Surface *s, int underlay) {
 	wl_region_destroy(region);
 }
 
+static unsigned tab_ink(unsigned accent) {
+	double light = 0;
+	const double weights[] = {0.0722, 0.7152, 0.2126};
+	for (int i = 0; i < 3; i++, accent >>= 8) {
+		double c = (accent & 255)/255.;
+		light += weights[i]*(c <= .04045 ? c/12.92 : pow((c+.055)/1.055, 2.4));
+	}
+	return light > .179 ? 0x000000 : 0xffffff;
+}
+
 // Allocate hit targets only for the visible portion. The stack itself has
 // no fixed size. Scrolling moves the active tab and the visible range.
 static void draw_tabs(struct Surface *s, cairo_t *cr, struct Window *w, int x, int center, int width,
-                      int rise, unsigned accent) {
-	w->tab_rect = (struct Rect){0};
+                      int rise, unsigned accent, struct Window *incoming) {
+	if (!incoming)
+		w->tab_rect = (struct Rect){0};
 	g_autoptr(GPtrArray) tabs = g_ptr_array_new();
 	struct Window *p;
 	int selected = 0;
 	wl_list_for_each_reverse(p, &wm.windows, link) {
-		if (!same_group(w, p))
+		if (p != w && !same_group(w, p))
 			continue;
 		if (p == w)
 			selected = tabs->len;
 		g_ptr_array_add(tabs, p);
+	}
+	if (incoming) {
+		selected = tabs->len;
+		g_ptr_array_add(tabs, incoming);
 	}
 	int n = tabs->len;
 	if (!n || width < 24)
@@ -655,42 +753,51 @@ static void draw_tabs(struct Surface *s, cairo_t *cr, struct Window *w, int x, i
 		snprintf(progress, sizeof progress, "%d/%d", selected+1, n);
 		struct Rect counter = {x+width-50, center-11, 50, 22};
 		struct Window *next = tabs->pdata[(selected+1)%n];
-		s->buttons[s->count++] = (struct Button){counter, SELECT_TAB, next, 0};
+		if (!incoming)
+			s->buttons[s->count++] = (struct Button){counter, SELECT_TAB, next, 0};
 		box(cr, counter.x, counter.y, 50, 22, 7, hovered(s, counter) ? 0x405579 : 0x192132);
 		label(cr, progress, counter.x, center, 50, 0xc3d0e4, true);
 		width -= 52;
 		visible = CLAMP(width/90, 1, visible);
 	}
+	struct Rect selected_tab = {0};
 	int bottom = s->height;
 	int first = CLAMP(selected-visible/2, 0, n-visible);
 	for (int i = 0; i < visible; i++) {
 		p = tabs->pdata[first+i];
 		int left = x+width*i/visible, length = x+width*(i+1)/visible-left;
-		bool active = p == w;
-		int top = active ? s->shadow-rise : bottom-26;
+		bool active = p == (incoming ? incoming : w);
+		int top = bottom - tab_height(w, active, rise);
 		int mid = (top+bottom)/2-1;
 		struct Rect hit = {left, top, length, bottom-top};
-		if (active)
-			w->tab_rect = (struct Rect){left+1+s->offset_x, top+s->offset_y, length-3, bottom-top};
-		else
+		if (active) {
+			selected_tab = (struct Rect){left+1, top, length-3, bottom-top};
+			if (!incoming)
+				w->tab_rect = (struct Rect){selected_tab.x+s->offset_x, top+s->offset_y,
+				                            selected_tab.width, selected_tab.height};
+		} else if (!incoming) {
 			s->buttons[s->count++] = (struct Button){hit, SELECT_TAB, p, 0};
+		}
 
-		// The strip ends at the client seam, clipping the lower arcs flat.
-		rounded(cr, left+1, top, length-3, bottom-top+TAB_RADIUS, TAB_RADIUS);
-		color(cr, active ? accent : 0x547495);
-		cairo_fill(cr);
-		rounded(cr, left+2, top+1, length-5, bottom-top+TAB_RADIUS, TAB_RADIUS-1);
-		color(cr, active ? accent : hovered(s, hit) ? 0x405579 : 0x293c55);
-		cairo_fill(cr);
+		// The client seam clips the lower arcs flat.
+		box(cr, left+1, top, length-3, bottom-top+TAB_RADIUS, TAB_RADIUS, active ? accent : 0x547495);
+		if (!active)
+			box(cr, left+2, top+1, length-5, bottom-top+TAB_RADIUS, TAB_RADIUS-1,
+			    hovered(s, hit) ? 0x405579 : 0x293c55);
 		int inset = 8;
 		if (length >= 80) {
 			app_icon(cr, left+8, mid-8, p->app_id, NULL, 16);
 			inset += 21;
 		}
-		styled_label(cr, title(p), left+inset, mid, length-inset-8,
-		             active ? 0x101c2a : 0xd3e0f1, false, active);
+		unsigned ink = active ? tab_ink(accent) : 0xd3e0f1;
+		bool adding = active && incoming && length >= 60;
+		if (adding)
+			styled_label(cr, "+", left+length-25, mid, 18, ink, true, "Sans Bold 13px");
+		styled_label(cr, title(p), left+inset, mid, length-inset-(adding ? 26 : 8),
+		             ink, false, active ? "Sans Bold 13px" : "Sans Medium 13px");
 	}
-	box(cr, s->shadow+FRAME, bottom-2, w->layout.width, 2, 0, accent);
+	draw_tab_base(cr, selected_tab, accent);
+	box(cr, incoming ? FRAME : s->shadow+FRAME, bottom-TAB_LINE, w->layout.width, TAB_LINE, 0, accent);
 }
 
 void render_frame(struct Window *w) {
@@ -703,7 +810,8 @@ void render_frame(struct Window *w) {
 	// Suppress the client's exterior shadow, never its header or controls.
 	river_window_v1_set_content_clip_box(w->obj, 0, 0, w->csd ? width : 0, w->csd ? height : 0);
 	bool native = w->csd && !w->tabbed;
-	int title_height = native ? 0 : TITLE;
+	bool adwaita = !native && adwaita_controls();
+	int title_height = native ? 0 : titlebar_height;
 	int shadow = w->floating && w->snap == FREE ? SHADOW : 0;
 	int margin = shadow + FRAME;
 	int underlay = native ? MIN(20, MIN(height, width)/2) : 0;
@@ -726,7 +834,7 @@ void render_frame(struct Window *w) {
 	if (w->tabbed) {
 		struct Output *o = w->space->output;
 		if (o && shadow)
-			rise = CLAMP(w->layout.y-TITLE-FRAME-o->windowed.y, 0, TAB_RISE);
+			rise = CLAMP(w->layout.y-titlebar_height-FRAME-o->windowed.y, 0, TAB_RISE);
 		accent = tab_accent();
 		signature = accent | (rise << 24);
 		struct Window *p;
@@ -749,7 +857,7 @@ void render_frame(struct Window *w) {
 		s->offset_y = r.y;
 		river_decoration_v1_set_offset(s->decoration, r.x, r.y);
 		bool header = !i && !native;
-		if ((!header || s->tab_signature == signature) && s->tabbed == w->tabbed &&
+		if ((!header || (s->tab_signature == signature && s->adwaita == adwaita)) && s->tabbed == w->tabbed &&
 		    s->width == r.width && s->height == r.height && s->seats == seats &&
 		    s->shadow == shadow && s->paired == (w->group && !w->pair_paused) &&
 		    (!header || (s->maximized == (w->snap == MAXIMIZE) && s->caption &&
@@ -762,6 +870,7 @@ void render_frame(struct Window *w) {
 		s->tabbed = w->tabbed;
 		s->tab_signature = signature;
 		if (header) {
+			s->adwaita = adwaita;
 			s->maximized = w->snap == MAXIMIZE;
 			free(s->caption);
 			s->caption = strdup(title(w));
@@ -776,14 +885,21 @@ void render_frame(struct Window *w) {
 		frame_background(cr, w, title_height, shadow);
 		cairo_restore(cr);
 		if (header) {
-			int step = MIN(28, width / 4);
+			struct ControlLayout controls = controls_for(adwaita);
+			int step = MIN(controls.step, width / 4);
 			// Mirror the badge and close control around the frame. Reduce
 			// padding before sacrificing the last badge on a narrow client.
-			int inset_limit = (width + 2*FRAME - 3*step + step/2 - CONTROL_RADIUS)/2;
-			int edge = shadow ? CLAMP(inset_limit, FRAME + step/2, CONTROL_INSET) : FRAME + step/2;
+			int inset_limit = (width + 2*FRAME - 3*step + step/2 - BADGE_RADIUS)/2;
+			int edge = adwaita ? controls.inset :
+			           shadow ? CLAMP(inset_limit, FRAME + step/2, controls.inset) : FRAME + step/2;
 			int start = shadow + width + 2*FRAME - edge - 2*step - step/2;
-			int center = shadow + (FRAME + TITLE) / 2;
-			int x = badges(cr, w, shadow + edge - CONTROL_RADIUS, center, start, 2*CONTROL_RADIUS);
+			int center = shadow + (adwaita ? ADWAITA_CENTER : (FRAME + titlebar_height) / 2);
+			if (adwaita) {
+				// Match the GTK header inside the seat-colored frame.
+				box(cr, margin, margin, width, title_height+CLIENT_RADIUS,
+				    shadow ? MIN(CLIENT_RADIUS, width/2) : 0, 0x1c2537);
+			}
+			int x = badges(cr, w, shadow + edge - BADGE_RADIUS, center, start, 2*BADGE_RADIUS);
 			if (s->paired && !w->tabbed && x+24 <= start) {
 				color(cr, 0x9dcaff);
 				cairo_set_line_width(cr, 1.5);
@@ -794,11 +910,17 @@ void render_frame(struct Window *w) {
 			}
 			int inset = MAX(x, r.width - start);
 			if (w->tabbed)
-				draw_tabs(s, cr, w, x+4, center, start-x-8, rise, accent);
-			else if (width >= 380)
-				label(cr, title(w), inset, center, r.width - 2*inset, 0xe7edf5, true);
-			else
-				label(cr, title(w), x, center, start - x - 6, 0xe7edf5, false);
+				draw_tabs(s, cr, w, x+4, center, start-x-8, rise, accent, NULL);
+			else {
+				bool centered = width >= 380;
+				int left = centered ? inset : x;
+				int room = centered ? r.width - 2*inset : start - x - 6;
+				if (adwaita)
+					styled_label(cr, title(w), left, center, room, seats ? 0xeef4ff : 0x8992a1,
+					             centered, "Inter, Noto Sans Bold 13px");
+				else
+					label(cr, title(w), left, center, room, 0xe7edf5, centered);
+			}
 			if (step >= 24) {
 				window_control(s, cr, w, start, s->shadow, step, MINIMIZE);
 				window_control(s, cr, w, start + step, s->shadow, step, ZOOM);
@@ -1136,7 +1258,7 @@ static void render_menu(struct Output *o) {
 		return;
 	}
 	int width = 286;
-	bool pair = !w->tabbed && (w->group || magnet(w, false));
+	bool pair = !w->tabbed && (w->group || pair_target(w, false));
 	bool stack = w->tabbed || tab_target(w, NULL);
 	int height = 50 + 3*34 + (pair ? 34 : 0) + (w->group && !w->tabbed ? 34 : 0) + (stack ? 34 : 0) +
 	             (canvas_grid || scroll_mode ? 0 : 34+66) + (static_spaces > 1 ? 64 : 0) + 52;
@@ -1210,6 +1332,13 @@ static void render_tasks(struct Output *o, struct Panel *bar, cairo_t *cr, int l
 	struct Surface *s = bar->surface;
 	struct Window *w;
 	int cell = bar->compact ? 64 : 136;
+	// Prefer narrower labels over splitting a stack across pages.
+	wl_list_for_each(w, &wm.windows, link) {
+		if (w->space == o->active && w->tabbed) {
+			cell = bar->compact ? 48 : 94;
+			break;
+		}
+	}
 	int slots = CLAMP(space / cell, 1, 100);
 	if (n > slots && space >= 100) {
 		button(s, cr, left, y, 32, "‹", PREV, NULL, 0, 0x20293c);
@@ -1221,14 +1350,28 @@ static void render_tasks(struct Output *o, struct Panel *bar, cairo_t *cr, int l
 	int width = MIN(bar->compact ? 64 : 216, space / MAX(1, MIN(slots, n)));
 	bar->page = CLAMP(bar->page, 0, MAX(0, n-1) / slots);
 	int i = -slots * bar->page;
+	struct Window *previous = NULL;
 	wl_list_for_each_reverse(w, &wm.windows, link) {
 		if (w->space != o->active)
 			continue;
 		if (i >= 0 && i < slots && width > 20) {
 			w->task_button = (struct Rect){o->windowed.x+logical(o, left+i*width), bar->y,
 			                               logical(o, width), bar->height};
-			button(s, cr, left + i * width, y, width, title(w), TASK, w, 0,
-			       w->minimized ? 0x141b2a : w == o->active->focused ? 0x284570 : 0x20293c);
+			int x = left + i*width;
+			bool linked = w->tabbed && same_group(previous, w);
+			if (linked)
+				box(cr, x-8, y+1, 16, 30, 0, w->minimized ? 0x141b2a : 0x293c55);
+			button(s, cr, x, y, width, title(w), TASK, w, 0,
+			       w->minimized ? 0x141b2a : w == o->active->focused ? 0x284570 :
+			       w->tabbed ? 0x293c55 : 0x20293c);
+			if (w->tabbed) {
+				// Join the strip across cell boundaries, keeping each task clickable.
+				int start = x + (linked ? -8 : 8);
+				box(cr, start, y+29, x+width-8-start, 2, 0, tab_accent());
+				if (!w->tab_hidden)
+					box(cr, x+8, y+26, width-16, 5, 2, tab_accent());
+			}
+			previous = w;
 		}
 		i++;
 	}
@@ -1725,7 +1868,7 @@ static void draw_overview(struct Seat *seat, cairo_t *cr, struct Surface *s, dou
 		bool controls = width >= 180 && s->count+3 <= G_N_ELEMENTS(s->buttons);
 		label(cr, tag, x+44, y+21, width-(controls ? 140 : 56), 0xb6cff6, false);
 		if (controls) {
-			int left = x+width-96, top = y+21-(FRAME+TITLE)/2;
+			int left = x+width-96, top = y+21-(FRAME+COMPACT_TITLE)/2;
 			window_control(s, cr, w, left, top, 30, w->minimized ? UNMINIMIZE : MINIMIZE);
 			window_control(s, cr, w, left+30, top, 30, ZOOM);
 			window_control(s, cr, w, left+60, top, 30, CLOSE);
@@ -2440,7 +2583,7 @@ void desktop_render(void) {
 		render_view(seat);
 		o = pointer_output(seat);
 		enum Snap snap = !canvas_grid && !scroll_mode && o && seat->dragged && !seat->op_edges &&
-		                 seat->op_window && (!seat->op_window->group || seat->op_window->pair_paused)
+		                 seat->op_window && (!seat->op_window->group || seat->op_window->tabbed || seat->op_window->pair_paused)
 				     ? snap_at(o->real, seat->pointer_x, seat->pointer_y)
 				     : FREE;
 		struct Window *stack = o && seat->op_title && seat->op_window && seat->dragged
@@ -2448,11 +2591,24 @@ void desktop_render(void) {
 		if (stack) {
 			struct Surface *s = surface(&seat->preview, NULL, NULL);
 			struct Rect r = stack->layout;
-			int top = r.y-(stack->csd && !stack->tabbed ? 0 : TITLE);
-			river_node_v1_set_position(s->node, r.x, top);
+			int top = r.y-(stack->csd && !stack->tabbed ? 0 : titlebar_height);
+			// Preview the new strip without installing buttons or altering hit regions.
+			int rise = MAX(0, tab_height(stack, true, top-FRAME-o->windowed.y) - titlebar_height - FRAME);
+			s->tab_preview = true;
+			s->shadow = rise;
+			river_node_v1_set_position(s->node, r.x-FRAME, top-FRAME-rise);
 			river_node_v1_place_top(s->node);
-			cairo_t *cr = begin(s, r.width, TITLE, 0x3466a4);
-			label(cr, "Release to add tab", 4, TITLE/2, r.width-8, 0xffffff, true);
+			cairo_t *cr = begin(s, r.width+2*FRAME, titlebar_height+FRAME+rise, 0);
+			cairo_set_operator(cr, CAIRO_OPERATOR_CLEAR);
+			cairo_paint(cr);
+			cairo_set_operator(cr, CAIRO_OPERATOR_OVER);
+			int pad = MIN(42, r.width/8);
+			struct ControlLayout layout = controls_for(adwaita_controls());
+			int controls = layout.inset + 2*layout.step + layout.step/2 + 4;
+			int span = s->width-pad-MIN(controls, r.width/3);
+			box(cr, pad-3, rise, span+6, titlebar_height+FRAME, 8, 0x1c293d);
+			draw_tabs(s, cr, stack, pad, rise+(titlebar_height+FRAME)/2, span,
+			          rise, tab_accent(), seat->op_window);
 			commit(s, cr);
 			continue;
 		}
@@ -2463,10 +2619,12 @@ void desktop_render(void) {
 		}
 		struct Surface *s = surface(&seat->preview, NULL, NULL);
 		struct Rect r = aligned ? seat->op_window->layout : snap_rect(o->windowed, snap, false);
-		int header = aligned && seat->op_window->csd ? 0 : TITLE;
+		int header = aligned && seat->op_window->csd && !seat->op_window->tabbed ? 0 : titlebar_height;
 		river_node_v1_set_position(s->node, r.x, r.y - header);
 		river_node_v1_place_top(s->node);
-		if (s->preview_snap != snap) {
+		if (s->tab_preview || s->preview_snap != snap) {
+			s->tab_preview = false;
+			s->shadow = 0;
 			s->preview_snap = snap;
 			s->fade_start = -1;
 		}
@@ -2510,7 +2668,7 @@ void set_desktop_visible(struct Output *o, bool visible) {
 			continue;
 		if (!visible && w->desktop_hidden) {
 			w->minimized = w->desktop_hidden = false;
-			w->reveal_start = -1;
+			w->reveal_start = w->tab_hidden ? 0 : -1;
 		} else if (visible && !w->minimized) {
 			w->desktop_hidden = true;
 			minimize_window(w);
@@ -2686,6 +2844,9 @@ void binding_launcher(struct Seat *seat, union Arg arg) {
 static int hover_index(struct Seat *seat) {
 	struct Surface *s = seat->hover;
 	if (!s)
+		return -1;
+	if (s->edge == 1 && s->tabbed &&
+	    tab_contains(s->window, seat->x+s->offset_x, seat->y+s->offset_y))
 		return -1;
 	for (int i = 0; i < s->count; i++) {
 		struct Rect r = s->buttons[i].rect;
@@ -2884,20 +3045,18 @@ static void pressed(void *data, struct wl_pointer *p, uint32_t serial, uint32_t 
 	}
 	int x = seat->x, y = seat->y;
 	river_window_manager_v1_manage_dirty(window_manager_v1);
-	for (int i = 0; i < s->count; i++) {
-		struct Button b = s->buttons[i];
-		struct Rect r = b.rect;
-		if (x >= r.x && x < r.x + r.width && y >= r.y && y < r.y + r.height) {
-			if (s->panel && ((b.action == APPS && code == BTN_LEFT) || b.action == TASK)) {
-				s->output->menu_panel = s->index;
-				s->output->menu_x = x;
-			}
-			if (b.action == STATUS)
-				status_click(seat, s->items[i], code == BTN_RIGHT ? "right" : "click");
-			else if (code == BTN_LEFT || b.action == TASK || b.action == SETTINGS || b.action == SWITCH_SPACE)
-				click(seat, s->output, b, code == BTN_RIGHT);
-			return;
+	int index = hover_index(seat);
+	if (index >= 0) {
+		struct Button b = s->buttons[index];
+		if (s->panel && ((b.action == APPS && code == BTN_LEFT) || b.action == TASK)) {
+			s->output->menu_panel = s->index;
+			s->output->menu_x = x;
 		}
+		if (b.action == STATUS)
+			status_click(seat, s->items[index], code == BTN_RIGHT ? "right" : "click");
+		else if (code == BTN_LEFT || b.action == TASK || b.action == SETTINGS || b.action == SWITCH_SPACE)
+			click(seat, s->output, b, code == BTN_RIGHT);
+		return;
 	}
 	struct Window *w = s->window;
 	if (!w)

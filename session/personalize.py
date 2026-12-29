@@ -60,6 +60,7 @@ class Page(Gtk.Box):
         button = action(title, apply)
         button.add_css_class("suggested-action")
         self.append(line(self.status, button))
+        return button
 
 
 class WindowModes(Page):
@@ -187,11 +188,18 @@ class Wallpaper(Page):
         fit = options(["Fill screen", "Fit image", "Stretch"], modes.index(self.prefs["fit"]),
                       lambda i: self.change_fit(modes[i]))
         self.append(line(self.filename, action("Choose image…", self.choose), fit))
+        dialog = Gtk.ColorDialog(title="Tab accent color", with_alpha=False)
+        self.color = Gtk.ColorDialogButton(dialog=dialog, tooltip_text="Choose tab accent color")
+        self.syncing_color = False
+        self.follow = Gtk.CheckButton(label="Follow wallpaper", active=not self.prefs["accent_color"])
+        self.follow.connect("toggled", self.toggle_accent)
+        self.append(line(text("Tab accent color"), self.follow, self.color))
         toggle = Gtk.Switch(active=self.prefs["icons"], valign=Gtk.Align.CENTER)
         toggle.connect("notify::active", lambda w, _: self.prefs.update(icons=w.get_active()))
         motion = Gtk.Switch(active=self.prefs["animations"], valign=Gtk.Align.CENTER)
         motion.connect("state-set", self.set_motion)
-        self.append(line(text("Show desktop icons"), toggle, text("Desktop animations"), motion))
+        effects = Gtk.MenuButton(label="Animation effects")
+        self.append(line(text("Show desktop icons"), toggle, text("Desktop animations"), motion, effects))
         rates = [50, 75, 100, 150, 200]
         rate = self.prefs["animation_speed"]
         self.speed = options([f"{r}%" for r in rates], rates.index(rate) if rate in rates else 2,
@@ -201,7 +209,6 @@ class Wallpaper(Page):
         self.spaces = spaces = options(["1 (off)", *map(str, range(2, 10))], self.prefs["workspaces"]-1,
                          lambda i: self.set_workspaces(i+1))
         self.append(line(text("Animation speed"), self.speed, text("Workspaces"), spaces))
-        effects = Gtk.MenuButton(label="Animation effects")
         popup = Gtk.Popover()
         rows = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
         for key, name in (("windows", "Launch and minimize"), ("layout", "Layout changes"),
@@ -211,9 +218,29 @@ class Wallpaper(Page):
             rows.append(check)
         popup.set_child(rows)
         effects.set_popover(popup)
-        self.append(effects)
-        self.footer("Apply wallpaper", lambda: self.save("wallpaper", "fit", "accent", "icons"))
+        decorations = options(["Compact", "Adwaita (GNOME)"],
+                              style.DECORATION_STYLES.index(self.prefs["decoration_style"]),
+                              self.set_decoration_style)
+        decorations.set_tooltip_text("Window buttons on MPX title bars")
+        self.append(line(text("Window decorations"), decorations))
+        self.footer("Apply appearance", lambda: self.save("wallpaper", "fit", "accent", "accent_color", "icons"))
         self.refresh()
+        self.color.connect("notify::rgba", self.choose_accent)
+
+    def toggle_accent(self, button):
+        if button.get_active():
+            self.prefs["accent_color"] = ""
+            self.refresh()
+        elif not self.prefs["accent_color"]:
+            self.choose_accent(self.color, None)
+
+    def choose_accent(self, button, _):
+        if self.syncing_color:
+            return
+        rgba = button.get_rgba()
+        self.prefs["accent_color"] = "#" + "".join(
+            f"{round(c*255):02x}" for c in (rgba.red, rgba.green, rgba.blue))
+        self.follow.set_active(False)
 
     def update_workspaces(self):
         prefs = style.read()
@@ -236,6 +263,10 @@ class Wallpaper(Page):
             return
         self.prefs["workspaces"] = count
         self.save("workspaces")
+
+    def set_decoration_style(self, index):
+        self.prefs["decoration_style"] = style.DECORATION_STYLES[index]
+        self.save("decoration_style")
 
     def set_speed(self, rate):
         self.prefs["animation_speed"] = rate
@@ -269,6 +300,11 @@ class Wallpaper(Page):
     def refresh(self):
         if self.picture:
             self.preview.remove_overlay(self.picture)
+        color = Gdk.RGBA()
+        color.parse(style.highlight(self.prefs["accent"], self.prefs["accent_color"]))
+        self.syncing_color = True
+        self.color.set_rgba(color)
+        self.syncing_color = False
         self.picture = background(self.prefs)
         self.preview.add_overlay(self.picture)
         self.filename.set_label(Path(self.prefs["wallpaper"]).name or self.prefs["accent"])

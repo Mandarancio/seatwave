@@ -252,8 +252,11 @@ window modes and lock the screen.
 All seats share the desktop. Open **Appearance** to choose a colour preset
 or a local image. **Fill screen** crops the image, **Fit image** keeps the
 whole picture visible and **Stretch** fills the screen without cropping.
-Use **Apply wallpaper** to save wallpaper and desktop icon changes.
-**Desktop animations**, **Animation speed** and **Workspaces** take effect
+Choose **Tab accent color** to set a custom color for tab strips, drop
+previews and linked panel entries. **Follow wallpaper** returns to the
+preset color. Use **Apply appearance** to save the wallpaper, tab accent
+and desktop icon changes.
+**Window decorations**, **Desktop animations**, **Animation speed** and **Workspaces** take effect
 immediately. Choose a speed from 50% to 200%. The default is 100%.
 Open **Animation effects** to control launch and minimize motion, layout
 changes, overview transitions, swipe feedback and Canvas momentum separately.
@@ -266,7 +269,25 @@ and disables workspace shortcuts and gestures. Each display keeps an active
 desktop. Reducing the count moves windows from removed workspaces onto a
 remaining desktop.
 
-![Appearance settings with the Animation effects menu open](screenshots/desktop.png)
+![Appearance settings with a custom tab accent](screenshots/desktop.png)
+
+### Default apps
+
+Open **Settings → Default apps** or run `mpx-settings --defaults`. Search
+for an application, then choose **Apply defaults**. Only the categories
+you change are saved. The page uses your account’s desktop associations
+for web links and HTML, email links, calendars, folders, plain text, PDFs,
+images, music and video. Hover over **Multiple apps** to see how individual
+formats are currently assigned. Choosing an app sets all listed formats
+in that row.
+
+**Terminal** changes the MPX **Meta+Return** shortcut. Custom commands and
+unbound shortcuts stay under **Edit config**. To make the clock follow
+the calendar default, choose **System default** in **Panels**.
+
+![Searching for a browser in Default apps](screenshots/default-apps.png)
+
+### Shortcuts
 
 Open **Shortcuts** and search for an application. Check **Panel** to pin it
 or **Desktop** to add a shortcut. Use the arrows to reorder pinned apps,
@@ -662,12 +683,14 @@ top border to resize the windows above it together.
 ## Window tabs
 
 In **Standard** mode, drag a floating window by its MPX title bar onto
-another window’s title bar. Release when the [blue tab preview](screenshots/tab-drop.png)
-appears. Repeat with additional windows to make a stack of any size.
+another window’s title bar. Release when the [tab preview](screenshots/tab-drop.png)
+shows the incoming title with a plus sign. Repeat with additional windows to make a stack of any size.
 Windows can belong to one stack or magnetic group at a time.
 
-The selected tab rises above its neighbors. Its color and the line below
-the strip follow the desktop palette in **Settings → Appearance**.
+The selected tab curves into the accent line at both lower corners. It rises
+above its neighbors when the stack floats. In the panel, one accent
+line connects the stack’s entries and thickens under the selected tab.
+Click any entry to select that tab, including when the stack is minimized.
 
 ![Four windows sharing one tab strip](screenshots/window-tabs.png)
 
@@ -678,8 +701,16 @@ the strip follow the desktop palette in **Settings → Appearance**.
 - **Meta+Ctrl+G** adds a floating window to the nearest eligible window or
   stack. This also works for apps that draw their own title bars.
 - To separate a window, select its tab and press **Meta+Ctrl+G** or
-  right-click the strip and choose **Detach tab**. Tiling, maximizing
-  and fullscreen also detach the selected window.
+  right-click the strip and choose **Detach tab**. The tab floats free
+  while the others keep their position.
+- **Meta+F** shows the selected app fullscreen. Press it again to return to
+  the same tab and layout. Switching tabs also exits fullscreen.
+- Maximizing, tiling and restoring keep the tabs together. A [tiled stack](screenshots/tiled-tabs.png)
+  uses one slot. Tiled and maximized tabs sit inside the normal title bar.
+  Dragging a stack shows edge previews and snaps to nearby windows.
+  Stacks can align with magnetic groups but cannot join them.
+- **Appearance → Animation effects → Layout changes** controls the motion
+  when adding and detaching tabs.
 
 ## Magnetic snapping and grouping
 
@@ -704,6 +735,14 @@ the group from any member.
 Floating frames use a 15 px inner corner radius to match GTK4 apps using
 libadwaita. The border follows the same curve. Tiled and maximized frames
 keep square edges. [See the GTK4 frame](screenshots/gtk4-frame.png).
+
+Choose **Settings → Appearance → Window decorations** to switch between
+**Compact** (default), with a 32 px title bar and a coral Close button, and
+**Adwaita (GNOME)**, with a 38 px title bar and round buttons. Both heights
+include the top border. This updates open MPX title bars
+and tab strips. Apps that draw their own title bars keep their own controls.
+
+![Compact and Adwaita window controls](screenshots/window-controls.png)
 
 ## Experimental Scroll
 

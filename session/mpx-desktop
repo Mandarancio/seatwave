@@ -285,7 +285,8 @@ class Desktop:
         self.panels.configure(layouts, prefs["pins"], prefs["calendar_app"],
                               prefs["animations"], prefs["animation_speed"], prefs["workspaces"],
                               prefs["canvas"], prefs["canvas_grid"], prefs["mosaic"],
-                              prefs["scroll"], prefs["magnet_distance"], prefs["effects"], accent=prefs["accent"])
+                              prefs["scroll"], prefs["magnet_distance"], prefs["effects"], accent=prefs["accent"],
+                              accent_color=prefs["accent_color"], decoration_style=prefs["decoration_style"])
         lock_style = (prefs["accent"], prefs["wallpaper"], prefs["fit"])
         if lock_style != getattr(self, "lock_style", None):
             try:

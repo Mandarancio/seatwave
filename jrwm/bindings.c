@@ -383,7 +383,7 @@ void binding_focus_tile(struct Seat *seat, union Arg arg) {
 	bool horizontal = arg.i == RIVER_WINDOW_V1_EDGES_LEFT || arg.i == RIVER_WINDOW_V1_EDGES_RIGHT;
 	int best_gap = 0, best_span = 0;
 	wl_list_for_each(w, &wm.windows, link) {
-		if (w == from || w->space != from->space || w->floating || w->minimized || w->fullscreen)
+		if (w == from || w->tab_hidden || w->space != from->space || w->floating || w->minimized || w->fullscreen)
 			continue;
 		struct Rect b = w->tile;
 		int gap;

@@ -6,19 +6,39 @@ bool scroll_mode;
 int magnet_distance = 12;
 enum { GAP = 8 };
 
-static bool standard(struct Window *w) {
-	return w && !canvas_grid && !mosaic && !scroll_mode && w->floating && w->snap == FREE &&
+static bool stackable(struct Window *w) {
+	return w && !canvas_grid && !mosaic && !scroll_mode && !w->tab_hidden &&
 	       !w->fullscreen && !w->dialog && !w->minimized && w->layout.width > 0;
+}
+
+static bool standard(struct Window *w) {
+	return stackable(w) && w->floating && w->snap == FREE;
 }
 
 static struct Rect outer(struct Window *w) {
 	struct Rect r = w->layout;
-	int title = w->csd ? 0 : TITLE;
+	int title = w->csd && !w->tabbed ? 0 : titlebar_height;
 	return (struct Rect){r.x-FRAME, r.y-FRAME-title, r.width+2*FRAME, r.height+2*FRAME+title};
 }
 
 bool same_group(struct Window *w, struct Window *p) {
 	return w && p && w->group && w->group == p->group && !w->pair_paused && !p->pair_paused;
+}
+
+// Only the front client participates in layout. Protocol state such as
+// inform_maximized stays with each client when the front changes.
+static void inherit_slot(struct Window *w, struct Window *front) {
+	w->previous = w->painted = w->layout = front->layout;
+	w->move_start = w->reveal_start = 0;
+	w->floating = front->floating;
+	w->float_requested = front->float_requested;
+	w->restore = front->restore;
+	w->snap = front->snap;
+	w->return_to_tile = front->return_to_tile;
+	w->tile_slot = front->tile_slot;
+	w->tile_group = front->tile_group;
+	w->tile_weight = front->tile_weight;
+	w->tile = front->tile;
 }
 
 void unpair(struct Window *w) {
@@ -29,7 +49,7 @@ void unpair(struct Window *w) {
 		struct Window *next = tab_neighbor(w, 1);
 		if (next) {
 			next->tab_hidden = false;
-			next->layout = w->layout;
+			inherit_slot(next, w);
 		}
 	}
 	w->tabbed = w->tab_hidden = false;
@@ -66,7 +86,7 @@ void restore_group(struct Window *w) {
 	wl_list_for_each(p, &wm.windows, link) {
 		if (p != w && same_group(w, p) && p->minimized) {
 			p->source = p->task_button;
-			p->reveal_start = -1;
+			p->reveal_start = p->tab_hidden ? 0 : -1;
 			p->minimized = p->desktop_hidden = false;
 		}
 	}
@@ -108,6 +128,25 @@ struct Window *tab_neighbor(struct Window *w, int direction) {
 	}
 }
 
+// Keep members adjacent after detaching a middle tab, restoring a saved
+// activity or reordering windows. Layout and the panel use this same list.
+void arrange_tabs(void) {
+	g_autoptr(GHashTable) tails = NULL;
+	struct Window *w, *tmp;
+	wl_list_for_each_safe(w, tmp, &wm.windows, link) {
+		if (!w->tabbed)
+			continue;
+		if (!tails)
+			tails = g_hash_table_new(g_direct_hash, g_direct_equal);
+		struct Window *tail = g_hash_table_lookup(tails, GUINT_TO_POINTER(w->group));
+		if (tail && tail->link.next != &w->link) {
+			wl_list_remove(&w->link);
+			wl_list_insert(&tail->link, &w->link);
+		}
+		g_hash_table_insert(tails, GUINT_TO_POINTER(w->group), w);
+	}
+}
+
 void select_tab(struct Window *w) {
 	if (!w || !w->tabbed)
 		return;
@@ -119,8 +158,10 @@ void select_tab(struct Window *w) {
 		if (!same_group(w, p))
 			continue;
 		if (changing && !p->tab_hidden) {
-			w->previous = w->painted = w->layout = p->layout;
-			w->move_start = 0;
+			// A hidden client skips manage_space, including its focus-loss exit.
+			if (p->fullscreen)
+				p->exit_fullscreen = true;
+			inherit_slot(w, p);
 		}
 		p->tab_hidden = p != w;
 		if (p == w)
@@ -142,15 +183,15 @@ struct Window *tab_target(struct Window *w, struct Seat *drag) {
 	struct Window *best = NULL, *p;
 	int64_t score = INT64_MAX;
 	wl_list_for_each(p, &wm.windows, link) {
-		if (p == w || p->space != w->space || !standard(p) || p->tab_hidden ||
+		if (p == w || p->space != w->space || !stackable(p) ||
 		    (p->group && !p->tabbed) || group_busy(p))
 			continue;
 		struct Rect r = p->layout;
 		if (drag) {
-			int top = r.y - (p->csd && !p->tabbed ? 0 : TITLE);
+			int top = r.y - (p->csd && !p->tabbed ? 0 : titlebar_height);
 			if (tab_contains(p, drag->pointer_x-r.x, drag->pointer_y-r.y) ||
 			    (drag->pointer_x >= r.x && drag->pointer_x < r.x+r.width &&
-			     drag->pointer_y >= top && drag->pointer_y < top+TITLE))
+			     drag->pointer_y >= top && drag->pointer_y < top+titlebar_height))
 				return p;
 			continue;
 		}
@@ -165,13 +206,22 @@ struct Window *tab_target(struct Window *w, struct Seat *drag) {
 }
 
 void stack_window(struct Window *w, struct Window *target) {
-	if (!target || !standard(w) || !standard(target) || w->group ||
+	if (!target || !standard(w) || !stackable(target) || w->group ||
 	    (target->group && !target->tabbed) || group_busy(target))
 		return;
 	join_group(w, target);
 	if (!w->group)
 		return;
 	w->tabbed = target->tabbed = true;
+	// Append at the end of the displayed strip (reverse window order).
+	struct Window *first;
+	wl_list_for_each(first, &wm.windows, link)
+		if (first != w && same_group(first, target))
+			break;
+	wl_list_remove(&w->link);
+	wl_list_insert(first->link.prev, &w->link);
+	struct Rect from = w->layout;
+	inherit_slot(w, target);
 	struct Rect r = target->layout;
 	r.width = MAX(r.width, w->min_width);
 	r.height = MAX(r.height, w->min_height);
@@ -183,6 +233,10 @@ void stack_window(struct Window *w, struct Window *target) {
 		p->move_start = p->reveal_start = 0;
 	}
 	select_tab(w);
+	w->move_from = from;
+	if (abs(from.x-r.x) < 10 && abs(from.y-r.y) < 10)
+		w->move_from.y += 18;
+	w->move_start = -1;
 }
 
 void binding_tabs(struct Seat *seat, union Arg arg) {
@@ -196,7 +250,13 @@ void binding_tabs(struct Seat *seat, union Arg arg) {
 		return;
 	}
 	if (w->tabbed) {
+		struct Rect from = w->layout;
 		unpair(w);
+		// Detaching leaves the original slot with the remaining tabs.
+		w->return_to_tile = false;
+		set_snap(w, FREE);
+		w->previous = w->painted = from;
+		w->reveal_start = 0;
 		w->layout.x += 36;
 		w->layout.y += 36;
 	} else {
@@ -206,15 +266,15 @@ void binding_tabs(struct Seat *seat, union Arg arg) {
 }
 
 // Only join facing edges with a useful overlap. Align the adjacent ends too.
-struct Window *magnet(struct Window *w, bool apply) {
-	if (!standard(w) || (w->group && !w->pair_paused) || !magnet_distance)
+static struct Window *attract(struct Window *w, bool apply, bool pairing) {
+	if (!standard(w) || (w->group && !w->tabbed && !w->pair_paused) || !magnet_distance)
 		return NULL;
 	struct Rect a = outer(w);
 	struct Window *p, *best = NULL;
 	int dx = 0, dy = 0, distance = magnet_distance+1;
 	wl_list_for_each(p, &wm.windows, link) {
-		if (p == w || p->space != w->space || !standard(p) || p->tabbed || grabbed(p) ||
-		    (!apply && p->pair_paused) || (!p->pair_paused && group_busy(p)))
+		if (p == w || p->space != w->space || !standard(p) || (pairing && p->tabbed) || grabbed(p) ||
+		    (pairing && p->pair_paused) || (!p->pair_paused && group_busy(p)))
 			continue;
 		struct Rect b = outer(p);
 		int x = b.x > a.x ? b.x-a.x-a.width-GAP : b.x+b.width+GAP-a.x;
@@ -239,6 +299,15 @@ struct Window *magnet(struct Window *w, bool apply) {
 	return best;
 }
 
+struct Window *magnet(struct Window *w, bool apply) {
+	return attract(w, apply, false);
+}
+
+// Snapping to a stack is allowed, but stacks already own a group.
+struct Window *pair_target(struct Window *w, bool apply) {
+	return w->tabbed ? NULL : attract(w, apply, true);
+}
+
 void toggle_pair(struct Window *w) {
 	if (!w || w->tabbed || group_busy(w))
 		return;
@@ -246,7 +315,7 @@ void toggle_pair(struct Window *w) {
 		unpair(w);
 		return;
 	}
-	struct Window *p = magnet(w, true);
+	struct Window *p = pair_target(w, true);
 	if (p)
 		join_group(w, p);
 }
@@ -278,7 +347,7 @@ static struct Rect adjacent(struct Seat *s, struct Window *w, struct Window *p) 
 	if (w->tabbed)
 		return w->layout;
 	struct Rect a = w->group_start, b = p->group_start, r = w->layout;
-	int top = w->csd ? 0 : TITLE, other = p->csd ? 0 : TITLE;
+	int top = w->csd ? 0 : titlebar_height, other = p->csd ? 0 : titlebar_height;
 	int gap = GAP+2*FRAME;
 	if (MIN(a.y+a.height,b.y+b.height) > MAX(a.y-top,b.y-other)) {
 		if (a.x+a.width+gap == b.x && (s->op_edges & RIVER_WINDOW_V1_EDGES_RIGHT)) {
@@ -308,7 +377,7 @@ void move_pair(struct Seat *s, struct Window *w) {
 		struct Rect r = p->group_start;
 		if (!s->op_edges) {
 			dx = CLAMP(dx, b.x+FRAME-r.x, b.x+b.width-FRAME-r.x-r.width);
-			dy = CLAMP(dy, b.y+FRAME+(p->csd && !p->tabbed ? 0 : TITLE)-r.y, b.y+b.height-FRAME-r.y-r.height);
+			dy = CLAMP(dy, b.y+FRAME+(p->csd && !p->tabbed ? 0 : titlebar_height)-r.y, b.y+b.height-FRAME-r.y-r.height);
 		} else {
 			r = p == w ? w->layout : adjacent(s, w, p);
 			if (r.width < MIN(p->group_start.width, MAX(144,p->min_width)) ||

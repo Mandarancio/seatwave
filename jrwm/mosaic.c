@@ -171,7 +171,7 @@ static void occupy(GArray *rooms, struct Rect used, int gap) {
 
 static struct Rect outer(struct Window *w) {
 	struct Rect r = w->layout;
-	int title = w->csd ? 0 : TITLE;
+	int title = w->csd ? 0 : titlebar_height;
 	return (struct Rect){r.x-FRAME, r.y-FRAME-title, r.width+2*FRAME, r.height+2*FRAME+title};
 }
 
@@ -201,7 +201,7 @@ void place_floating(struct Window *w, struct Rect bounds) {
 			struct Rect room = g_array_index(rooms, struct Rect, i);
 			int width = MIN(ideal.width, room.width), height = MIN(ideal.height, room.height);
 			if (width < MAX(w->min_width+2*FRAME, MIN(ideal.width, 192)) ||
-			    height < MAX(w->min_height+2*FRAME+(w->csd ? 0 : TITLE), MIN(ideal.height, 132)))
+			    height < MAX(w->min_height+2*FRAME+(w->csd ? 0 : titlebar_height), MIN(ideal.height, 132)))
 				continue;
 			int64_t area = (int64_t)width*height;
 			if (full_only && (width != ideal.width || height != ideal.height))
@@ -260,7 +260,7 @@ struct Limits {
 };
 
 static struct Limits limits_for(struct Window *w, struct Rect b) {
-	int title = w->csd ? 0 : TITLE;
+	int title = w->csd ? 0 : titlebar_height;
 	int pw = MIN(b.width, MAX(w->min_width, w->preferred.width)+2*FRAME);
 	int ph = MIN(b.height, MAX(w->min_height, w->preferred.height)+2*FRAME+title);
 	int mw = MAX(w->min_width+2*FRAME, MIN(pw, MAX(440, pw*55/100)));
@@ -282,7 +282,7 @@ static bool pack(GPtrArray *windows, struct Rect b, bool apply) {
 		struct Window *w = windows->pdata[i];
 		if (w->snap != FREE) {
 			struct Rect tile = snap_bounds(b, w->snap);
-			if (tile.width >= w->min_width+2*FRAME && tile.height >= w->min_height+2*FRAME+(w->csd ? 0 : TITLE)) {
+			if (tile.width >= w->min_width+2*FRAME && tile.height >= w->min_height+2*FRAME+(w->csd ? 0 : titlebar_height)) {
 				pinned = i;
 				trial[i] = tile;
 				break;

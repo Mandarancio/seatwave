@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "jrwm.h"
 
+int titlebar_height = COMPACT_TITLE;
+
 // All coordinates are logical pixels. Split odd dimensions without losing a pixel.
 enum Snap snap_at(struct Rect r, int x, int y) {
 	x -= r.x;
@@ -39,7 +41,7 @@ struct Rect snap_bounds(struct Rect r, enum Snap snap) {
 }
 
 struct Rect snap_rect(struct Rect r, enum Snap snap, bool csd) {
-	int title = csd ? 0 : TITLE;
+	int title = csd ? 0 : titlebar_height;
 	r = snap_bounds(r, snap);
 	r.x += FRAME;
 	r.y += title + FRAME;

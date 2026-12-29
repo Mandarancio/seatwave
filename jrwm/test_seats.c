@@ -17,6 +17,7 @@ static void test_panels(void) {
 	struct Output output = {.available = {-1280, 40, 1280, 680}, .connector = "DP-1"};
 	struct Output second = {.available = {0, 0, 1920, 1080}, .connector = "HDMI-A-1"};
 	panel_read();
+	assert(!adwaita_controls());
 	panel_layout(&output);
 	json_object *left = json_object_object_get(output.panels[0].config, "left");
 	assert(!strcmp(json_object_get_string(json_object_array_get_idx(left, 0)), "apps"));
@@ -79,6 +80,24 @@ static void test_panels(void) {
 	panel_read();
 	assert(!canvas_grid && static_spaces == 9);
 	assert(tab_accent() == 123456);
+	assert(g_file_set_contents(path, "{\"decoration_style\":\"adwaita\"}", -1, NULL));
+	panel_read();
+	assert(adwaita_controls());
+	struct Rect bounds = {50, 20, 800, 600};
+	struct Rect tall = snap_rect(bounds, MAXIMIZE, false);
+	struct Rect native = snap_rect(bounds, MAXIMIZE, true);
+	assert(tall.y == bounds.y + 38 && tall.y + tall.height + FRAME == 620);
+	assert(native.y == bounds.y + FRAME);
+	struct Window tab = {.tabbed = true};
+	assert(tab_height(&tab, true, 6) == 32);
+	tab.floating = true;
+	assert(tab_height(&tab, true, 6) == 44);
+	assert(g_file_set_contents(path, "{\"decoration_style\":\"compact\"}", -1, NULL));
+	panel_read();
+	assert(!adwaita_controls());
+	struct Rect compact = snap_rect(bounds, MAXIMIZE, false);
+	assert(compact.y == bounds.y + 32 && compact.height == tall.height + 6);
+	assert(snap_rect(bounds, MAXIMIZE, true).height == native.height);
 	wl_list_init(&wm.windows);
 	g_remove(path);
 	g_rmdir(config);
@@ -105,9 +124,9 @@ static void test_frame_clip(void) {
 	assert(!cairo_in_clip(cr, 54, 5));
 	cairo_reset_clip(cr);
 	// Server-side headers meet the client along a straight seam.
-	frame_clip(cr, 100, 80, TITLE, 24, 4, 0);
-	assert(!cairo_in_clip(cr, 4.5, FRAME+TITLE+0.5));
-	assert(cairo_in_clip(cr, 4.5, FRAME+TITLE+79.5));
+	frame_clip(cr, 100, 80, COMPACT_TITLE, 24, 4, 0);
+	assert(!cairo_in_clip(cr, 4.5, FRAME+COMPACT_TITLE+0.5));
+	assert(cairo_in_clip(cr, 4.5, FRAME+COMPACT_TITLE+79.5));
 	cairo_reset_clip(cr);
 	frame_clip(cr, 100, 80, 0, 0, 4, 20);
 	assert(!cairo_in_clip(cr, 4.5, 4.5));
@@ -116,9 +135,47 @@ static void test_frame_clip(void) {
 	cairo_surface_destroy(surface);
 }
 
+static void test_tab_base(void) {
+	uint32_t pixels[26][100] = {0};
+	cairo_surface_t *surface = cairo_image_surface_create_for_data(
+	    (unsigned char *)pixels, CAIRO_FORMAT_ARGB32, 100, 26, sizeof pixels[0]);
+	cairo_t *cr = cairo_create(surface);
+	cairo_move_to(cr, 72, 2); // A label can leave a current point.
+	draw_tab_base(cr, (struct Rect){20, 0, 60, 26}, 0xffffff);
+	cairo_surface_flush(surface);
+	for (int y = 0; y < 26; y++)
+		for (int x = 0; x < 100; x++)
+			if (y < 14 || y >= 24 || (x >= 20 && x < 80))
+				assert(!pixels[y][x]);
+	assert(pixels[23][16] && pixels[23][83]);
+	assert(!pixels[15][16] && !pixels[15][83]);
+	cairo_destroy(cr);
+	cairo_surface_destroy(surface);
+}
+
 static void test_decoration_cursors(void) {
 	struct Window tab = {.tabbed = true, .tab_rect = {42, -38, 140, 38}};
+	assert(tab_height(&tab, true, 80) == COMPACT_TITLE-2);
+	tab.floating = true;
+	tab.snap = MAXIMIZE;
+	assert(tab_height(&tab, true, 80) == tab_height(&tab, false, 80));
+	tab.snap = FREE;
+	assert(tab_height(&tab, true, 80) == 38);
+	assert(tab_height(&tab, true, 2) == COMPACT_TITLE+FRAME+2);
 	assert(tab_contains(&tab, 100, -38));
+	assert(!tab_contains(&tab, 41, -12));
+	assert(tab_contains(&tab, 41, -6));
+	assert(tab_contains(&tab, 188, -3));
+	assert(!tab_contains(&tab, 189, -3));
+	assert(!tab_contains(&tab, 41, -2));
+	const int insets[] = {5, 3, 2, 1, 1, 0, 0, 0};
+	for (int row = 0; row < G_N_ELEMENTS(insets); row++) {
+		int inset = insets[row];
+		assert(!tab_contains(&tab, 41+inset, -38+row));
+		assert(tab_contains(&tab, 42+inset, -38+row));
+		assert(tab_contains(&tab, 181-inset, -38+row));
+		assert(!tab_contains(&tab, 182-inset, -38+row));
+	}
 	assert(tab_contains(&tab, 42, -28));
 	assert(!tab_contains(&tab, 42, -38));
 	assert(!tab_contains(&tab, 181, -38));
@@ -417,8 +474,8 @@ static void test_canvas_placement(void) {
 			struct Rect p = w->layout, q = other->layout;
 			int pad = 2*FRAME + 10;
 			assert(p.x+p.width+pad <= q.x || q.x+q.width+pad <= p.x ||
-			       p.y+p.height+pad <= q.y-(other->csd ? 0 : TITLE) ||
-			       q.y+q.height+pad <= p.y-(w->csd ? 0 : TITLE));
+			       p.y+p.height+pad <= q.y-(other->csd ? 0 : COMPACT_TITLE) ||
+			       q.y+q.height+pad <= p.y-(w->csd ? 0 : COMPACT_TITLE));
 		}
 	}
 	struct Window *next = &windows[0];
@@ -1157,6 +1214,102 @@ static void test_modes(void) {
 	wl_list_init(&wm.windows);
 }
 
+static void test_tab_layout(void) {
+	struct Output o = {.windowed = {0, 0, 1200, 800}};
+	struct Space space = {.output = &o, .layout = tiled_layout,
+	                      .tiled_max_depth = 1, .tiled_splitratio = .5f};
+	struct Seat a = {.focused = &space}, b = {.focused = &space};
+	struct Window tabs[4] = {0};
+	struct Window neighbor = {.space = &space, .floating = true, .layout = {520,100,400,300}};
+	o.active = &space;
+	wl_list_init(&wm.windows);
+	wl_list_init(&wm.outputs);
+	wl_list_init(&wm.seats);
+	wl_list_insert(&wm.outputs, &o.link);
+	wl_list_insert(&wm.seats, &a.link);
+	wl_list_insert(&wm.seats, &b.link);
+	wl_list_insert(&wm.windows, &neighbor.link);
+	seat_focus_window(&b, &neighbor);
+	for (int i = 0; i < 4; i++) {
+		struct Window *w = &tabs[i];
+		w->space = &space;
+		w->floating = true;
+		w->layout = (struct Rect){100+20*i,100,400,300};
+		wl_list_insert(&wm.windows, &w->link);
+		seat_focus_window(&a, w);
+		if (i) {
+			stack_window(w, &tabs[i-1]);
+			assert(w->move_start && w->move_from.x == 100+20*i);
+		}
+	}
+	struct Window *front = &tabs[3];
+	assert(magnet(front, true) == &neighbor);
+	assert(front->layout.x+400+2*FRAME+8 == neighbor.layout.x);
+	assert(magnet(&neighbor, true) == front);
+	toggle_pair(&neighbor);
+	assert(!neighbor.group && front->tabbed);
+	set_snap(front, LEFT_HALF);
+	toggle_tile(&neighbor);
+	tiled_layout(&space, o.windowed);
+	struct Rect slot = front->tile;
+	assert(slot.x == 0 && slot.width == neighbor.tile.width && slot.height == 800);
+	tabs[1].csd = true;
+	for (int i = 0; i < 4; i++) {
+		seat_focus_window(&a, &tabs[i]);
+		tiled_layout(&space, o.windowed);
+		assert(!tabs[i].floating && tabs[i].tile_slot == LEFT_HALF);
+		assert(tabs[i].tile.x == slot.x && tabs[i].tile.width == slot.width);
+		assert(tabs[i].layout.y == COMPACT_TITLE+FRAME && seat_window(&b) == &neighbor);
+	}
+	// Switching tabs during fullscreen must release the old client and
+	// preserve the tile in the same group, including the other seat's focus.
+	unsigned group = front->group;
+	front->fullscreen = true;
+	seat_focus_window(&a, &tabs[1]);
+	assert(front->exit_fullscreen && front->tab_hidden && front->group == group);
+	assert(!tabs[1].fullscreen && tabs[1].group == group && tabs[1].tile.width == slot.width);
+	assert(seat_window(&b) == &neighbor);
+	front->fullscreen = front->exit_fullscreen = false;
+	seat_focus_window(&a, front);
+	set_snap(front, MAXIMIZE);
+	minimize_window(front);
+	for (int i = 0; i < 4; i++) {
+		assert(tabs[i].minimized);
+		assert(!!tabs[i].minimize_start == (&tabs[i] == front));
+	}
+	seat_focus_window(&a, &tabs[1]);
+	assert(tabs[1].snap == MAXIMIZE && tabs[1].return_to_tile && tabs[1].reveal_start);
+	assert(!front->reveal_start && !front->minimized);
+	set_snap(&tabs[1], FREE);
+	tiled_layout(&space, o.windowed);
+	assert(tabs[1].tile.width == slot.width && !tabs[1].floating);
+	minimize_window(&tabs[1]);
+	tiled_layout(&space, o.windowed);
+	assert(neighbor.tile.width == 1200);
+	seat_focus_window(&a, &tabs[1]);
+	tiled_layout(&space, o.windowed);
+	assert(neighbor.tile.width == slot.width);
+	binding_tabs(&a, (union Arg){0});
+	arrange_tabs();
+	assert(tabs[1].floating && !tabs[1].tabbed && tabs[1].layout.width == 400);
+	assert(!tabs[2].tab_hidden && !tabs[2].floating && tabs[2].tile_slot == LEFT_HALF);
+	stack_window(&tabs[1], &tabs[2]);
+	assert(!tabs[1].floating && tabs[1].tabbed);
+	unpair(&tabs[1]);
+	wl_list_remove(&tabs[1].link);
+	tiled_layout(&space, o.windowed);
+	assert(!tabs[0].tab_hidden && tabs[0].tile.width == slot.width);
+	toggle_tile(&tabs[0]);
+	assert(tabs[0].floating && tabs[0].tabbed && tabs[0].layout.width == 400);
+	assert(seat_window(&b) == &neighbor);
+	g_list_free(a.recent);
+	g_list_free(b.recent);
+	wm.last_seat = NULL;
+	wl_list_init(&wm.windows);
+	wl_list_init(&wm.seats);
+	wl_list_init(&wm.outputs);
+}
+
 static void test_tabs(void) {
 	struct Output o = {.windowed = {0, 0, 1200, 800}};
 	struct Space space = {.output = &o};
@@ -1258,6 +1411,7 @@ static void test_launch_cursor(void) {
 
 int main(void) {
 	test_tabs();
+	test_tab_layout();
 	test_launch_cursor();
 	test_modes();
 	test_floating_placement();
@@ -1267,6 +1421,7 @@ int main(void) {
 	test_keyconfig();
 	test_panels();
 	test_frame_clip();
+	test_tab_base();
 	test_decoration_cursors();
 	test_gestures();
 	test_navigation();

@@ -2,6 +2,7 @@
 from copy import deepcopy
 import json
 import os
+import re
 from pathlib import Path
 
 from gi.repository import Gio
@@ -39,8 +40,10 @@ DEFAULTS = {
     "scroll": False, "magnet_distance": 12,
     "effects": {"windows": True, "layout": True, "overview": True, "swipe": True, "momentum": True},
     "mosaic": False, "canvas": False, "canvas_grid": 10, "wallpaper": os.getenv("MPX_WALLPAPER", ""), "fit": "cover",
-    "accent": "Ocean", "shortcuts": [], "calendar_app": "",
+    "decoration_style": "compact",
+    "accent": "Ocean", "accent_color": "", "shortcuts": [], "calendar_app": "",
 }
+DECORATION_STYLES = ("compact", "adwaita")
 PALETTES = {
     "Ocean": ("#091631", "#1555a5", "#53e6dc"),
     "Iris": ("#171434", "#6839b2", "#ff9cb8"),
@@ -57,6 +60,10 @@ def app_info(app_id):
         return None
 
 
+def highlight(palette, custom=""):
+    return custom or PALETTES.get(palette, PALETTES["Ocean"])[-1]
+
+
 def read():
     result = deepcopy(DEFAULTS)
     result["pins"] = [app for app in ("org.kde.dolphin.desktop", "firefox.desktop",
@@ -64,6 +71,10 @@ def read():
                       if app_info(app)]
     if PREFS.exists():
         result.update(json.loads(PREFS.read_text()))
+    if not re.fullmatch(r"#[a-fA-F0-9]{6}", str(result["accent_color"])):
+        result["accent_color"] = ""
+    if result["decoration_style"] not in DECORATION_STYLES:
+        result["decoration_style"] = DEFAULTS["decoration_style"]
     count = result["workspaces"]
     if type(count) is not int or not 1 <= count <= 9:
         result["workspaces"] = 9
