@@ -323,21 +323,21 @@ static void test_navigation(void) {
 	canvas_reveal(&first);
 	animation_frame();
 	step_view(&a);
-	assert(a.shift_x == -1180 && a.shift_y == 0);
+	assert(a.shift_x == -1206 && a.shift_y == 0);
 	a.shift_start -= 80000;
 	step_view(&a);
-	assert(a.shift_x < 0 && a.shift_x > -1180);
+	assert(a.shift_x < 0 && a.shift_x > -1206);
 	a.shift_start -= 400000;
 	step_view(&a);
 	assert(!a.shift_x && !a.shift_start);
-	assert(!canvas_offscreen(&first) && first.layout.x == -990 && first.layout.y == 230);
+	assert(!canvas_offscreen(&first) && first.layout.x == -964 && first.layout.y == 230);
 	canvas_grid = 5;
 	assert(canvas_snap(-23) == -25 && canvas_snap(22) == 20);
 	assert(apply_gesture(&one, GESTURE_CANVAS));
 	assert(one.view.mode == VIEW_CANVAS && one.view.scale > 0);
 	canvas_arrange(&one);
 	assert(other.layout.x >= first.layout.x + first.layout.width);
-	assert(!(other.layout.x % 5) && !(first.layout.y % 5));
+	assert(!((other.layout.x+left.canvas_x) % 5) && !((first.layout.y+left.canvas_y) % 5));
 	double anchor = one.view.x + 68/one.view.scale;
 	canvas_zoom(&one.view, 1.25, 68, 0);
 	g_assert_cmpfloat_with_epsilon(anchor, one.view.x + 68/one.view.scale, 0.001);
@@ -455,6 +455,99 @@ static void test_canvas_growth(int grid) {
 	wl_list_init(&wm.outputs);
 }
 
+static void test_canvas_neighbors(void) {
+	struct Output o = {.windowed = {0, 0, 1200, 780}};
+	struct Space space = {.output = &o}, other = {0};
+	struct Window w[10] = {0};
+	struct Seat a = {.focused = &space}, b = {.focused = &space};
+	o.active = &space;
+	wl_list_init(&wm.windows);
+	wl_list_init(&wm.outputs);
+	wl_list_init(&wm.seats);
+	wl_list_insert(&wm.outputs, &o.link);
+	wl_list_insert(&wm.seats, &a.link);
+	wl_list_insert(&wm.seats, &b.link);
+	canvas_grid = 10;
+	int down = 180+titlebar_height+20;
+	for (int i = 0; i < G_N_ELEMENTS(w); i++) {
+		w[i].space = &space;
+		w[i].floating = true;
+		w[i].layout = (struct Rect){300+i*260,300,240,180};
+		wl_list_insert(&wm.windows, &w[i].link);
+	}
+	w[3].layout.x = 40;
+	w[4].layout = (struct Rect){300,300+down,240,180};
+	w[5].layout = (struct Rect){300,300-down,240,180};
+	w[6].layout.x = 325; // Deliberate overlap.
+	w[7].layout = w[1].layout;
+	w[7].space = &other;
+	w[8].layout = w[1].layout;
+	w[8].minimized = true;
+	seat_focus_window(&a, &w[0]);
+	seat_focus_window(&b, &w[2]);
+	struct Rect original = w[0].layout;
+	struct Rect larger = {300,300,290,215};
+	canvas_resize(w, larger, false);
+	assert(w[1].layout.x == 610 && w[2].layout.x == 870 && w[2].layout.width == 240);
+	assert(w[4].layout.y == 335+down && w[5].layout.y == 300-down);
+	assert(w[3].layout.x == 40 && w[6].layout.x == 325 && w[7].layout.x == 560 && w[8].layout.x == 560);
+	canvas_resize(w, original, false);
+	assert(w[1].layout.x == 560 && w[2].layout.x == 820 && w[4].layout.y == 300+down);
+	b.op_window = &w[1];
+	canvas_resize(w, larger, false);
+	assert(w[1].layout.x == 560 && w[2].layout.x == 820);
+	canvas_resize(w, original, false);
+	b.op_window = NULL;
+
+	set_snap(w, MAXIMIZE);
+	assert(w[1].layout.x == 1216 && w[2].layout.x == 1476 && w[3].layout.x == -256);
+	assert(w[4].layout.y == 780+16+titlebar_height && w[5].layout.y == -196);
+	canvas_pan(&space, 30, -10);
+	set_snap(w, FREE);
+	assert(w[0].layout.x == 270 && w[0].layout.y == 310);
+	assert(w[1].layout.x == 530 && w[2].layout.x == 790 && w[3].layout.x == 10);
+	assert(w[4].layout.y == 310+down && w[5].layout.y == 310-down);
+	canvas_pan(&space, -30, 10);
+
+	w[2].layout.x = 1600; // Only the stack is in magnetic range.
+	stack_window(&w[9], w);
+	assert(same_stack(w, &w[9]) && !canvas_window(w) && canvas_window(&w[9]));
+	toggle_pair(&w[1]);
+	assert(same_group(&w[9], &w[1]) && w[1].layout.x == 556);
+	seat_focus_window(&a, &w[9]);
+	set_snap(&w[9], MAXIMIZE);
+	binding_tabs(&a, (union Arg){.i=1});
+	assert(seat_window(&a) == w && w->snap == MAXIMIZE && seat_window(&b) == &w[2]);
+	set_snap(w, FREE);
+	assert(w[1].layout.x == 556 && same_group(w, &w[1]));
+	canvas_move(w, -300, -60);
+	assert(w[1].layout.x == -44 && w[1].layout.y == -60);
+	a.view = (struct Navigation){.mode=VIEW_CANVAS, .drag=w};
+	assert(canvas_held(&w[1]));
+	start_pointer_op(&b, &w[1], 0);
+	assert(!b.op_window);
+	a.view = (struct Navigation){0};
+	canvas_arrange(&a);
+	assert(w[1].layout.x-w->layout.x == 256 && w[1].layout.y == w->layout.y);
+	assert(w[9].tab_hidden && seat_window(&b) == &w[2]);
+
+	// The active stack survives mode switches on one workspace. Returning
+	// clients to different home workspaces must not leave a hidden orphan.
+	w[9].home = &other;
+	w[9].home_floating = true;
+	canvas_grid = 0;
+	canvas_sync(10);
+	assert(!w[9].tab_hidden && !w[9].stack_id && w[9].space == &other);
+	assert(!w->stack_id && same_group(w, &w[1]));
+	g_list_free(a.recent);
+	g_list_free(b.recent);
+	wm.last_seat = NULL;
+	canvas_grid = 0;
+	wl_list_init(&wm.windows);
+	wl_list_init(&wm.outputs);
+	wl_list_init(&wm.seats);
+}
+
 static void test_canvas_placement(void) {
 	struct Output left = {.windowed = {0, 0, 900, 600}}, right = {.windowed = {900, 0, 900, 600}};
 	struct Space a = {.output = &left}, b = {.output = &right}, inactive = {.output = &left};
@@ -513,7 +606,7 @@ static void test_canvas_placement(void) {
 	binding_focus_tile(&one, (union Arg){.i = RIVER_WINDOW_V1_EDGES_RIGHT});
 	assert(seat_window(&one) == next);
 	canvas_reveal(next);
-	assert(next->layout.x + next->layout.width + FRAME <= 900);
+	assert(next->layout.x + next->layout.width + FRAME == 900-32);
 	assert(seat_window(&two) == &remote && remote.layout.x == 1030);
 	binding_focus_tile(&one, (union Arg){.i = RIVER_WINDOW_V1_EDGES_LEFT});
 	assert(seat_window(&one) == &anchor);
@@ -574,6 +667,57 @@ static void test_canvas_placement(void) {
 	left.canvas_x += 3;
 	canvas_drop(&anchor);
 	assert((left.canvas_x+anchor.layout.x)%10 == 0);
+
+	// A corner drop fits the decorated frame, then gently overshoots the inset.
+	one.pointer_x = 899;
+	one.pointer_y = 599;
+	one.op_window = &anchor;
+	one.op_start_x = 560;
+	one.op_start_y = 380;
+	one.op_start_w = 360;
+	one.op_start_h = 240;
+	one.dragged = one.op_release = true;
+	animation_configure(true, 100);
+	manage_pointer_op(&one);
+	assert(!one.op_window && anchor.layout.x+360+FRAME == 900-32);
+	assert(anchor.layout.y+240+FRAME == 600-32);
+	animation_frame();
+	step_view(&a);
+	assert(a.shift_x > 32 && a.shift_y > 32);
+	a.shift_start -= 110000;
+	step_view(&a);
+	assert(a.shift_x < 0 && a.shift_y < 0);
+	a.shift_start -= 160000;
+	step_view(&a);
+	assert(!a.shift_x && !a.shift_y);
+
+	// Tight fits split the spare pixels. An exact fit stays flush.
+	anchor.layout = (struct Rect){-1, -8, 900-2*FRAME-12, 600-2*FRAME-titlebar_height};
+	canvas_reveal(&anchor);
+	assert(anchor.layout.x == FRAME+6 && anchor.layout.y == FRAME+titlebar_height);
+	animation_configure(false, 100);
+	step_view(&a);
+	assert(!a.shift_x && !a.shift_y);
+	animation_configure(true, 100);
+
+	// Swipe travel is cumulative, reversible and independent of grid spacing.
+	int x = left.canvas_x, y = left.canvas_y;
+	struct Gesture swipe = {.fingers = 3, .swipe = 3, .dx = -17.3, .dy = 11.6};
+	swipe_motion(&one, swipe, false, false);
+	assert(left.canvas_x == x+17 && left.canvas_y == y-12);
+	swipe.previous_dx = swipe.dx;
+	swipe.previous_dy = swipe.dy;
+	swipe.dx = swipe.dy = 0;
+	swipe_motion(&one, swipe, false, false);
+	assert(left.canvas_x == x && left.canvas_y == y);
+	swipe_motion(&one, swipe, true, false);
+	left.pilot = &two;
+	swipe_motion(&one, swipe, false, false);
+	left.pilot = NULL;
+	swipe.swipe = 0;
+	swipe_motion(&one, swipe, false, false);
+	assert(left.canvas_x == x && left.canvas_y == y);
+	assert(remote.layout.x == 1030 && seat_window(&two) == &remote);
 	canvas_grid = 0;
 	canvas_sync(10);
 	assert(!anchor.floating && anchor.layout.x == 200);
@@ -1743,6 +1887,7 @@ int main(void) {
 	test_decoration_cursors();
 	test_gestures();
 	test_navigation();
+	test_canvas_neighbors();
 	test_canvas_placement();
 	test_canvas_growth(1);
 	test_canvas_growth(5);

@@ -2397,8 +2397,8 @@ static void view_motion(struct Seat *seat) {
 		v->origin_x = x;
 		v->origin_y = y;
 	} else if (canvas_window(v->drag) && v->drag->space == seat->focused) {
-		v->drag->layout.x = round(CLAMP(v->origin_x + dx/v->scale, -1e8, 1e8));
-		v->drag->layout.y = round(CLAMP(v->origin_y + dy/v->scale, -1e8, 1e8));
+		canvas_move(v->drag, round(CLAMP(v->origin_x + dx/v->scale, -1e8, 1e8)),
+		            round(CLAMP(v->origin_y + dy/v->scale, -1e8, 1e8)));
 	}
 	river_window_manager_v1_manage_dirty(window_manager_v1);
 }

@@ -7,7 +7,7 @@
 int canvas_grid;
 
 bool canvas_window(struct Window *w) {
-	return canvas_grid && w->floating && w->snap == FREE && !w->fullscreen && !w->float_requested;
+	return canvas_grid && !w->tab_hidden && w->floating && w->snap == FREE && !w->fullscreen && !w->float_requested;
 }
 
 bool canvas_offscreen(struct Window *w) {
@@ -27,7 +27,7 @@ int canvas_snap(int n) {
 
 // Include server-side borders and the title bar when reserving space.
 static struct Rect footprint(struct Window *w, struct Rect r) {
-	int title = w->csd ? 0 : titlebar_height;
+	int title = w->csd && !w->stack_id ? 0 : titlebar_height;
 	return (struct Rect){r.x-FRAME, r.y-FRAME-title, r.width+2*FRAME, r.height+2*FRAME+title};
 }
 
@@ -38,6 +38,101 @@ static int grid_up(int n) {
 static bool neighbour(struct Window *w, struct Window *other) {
 	return other != w && other->space == w->space && canvas_window(other) &&
 	       other->layout.width > 0 && other->layout.height > 0;
+}
+
+// Follow facing frame edges, never an overlap or just a touching corner.
+// Include the extra rounding introduced by automatic grid placement.
+static bool beside(struct Rect a, struct Rect b, int side) {
+	int gap;
+	if (side < 2) {
+		if (MIN(a.y+a.height, b.y+b.height) <= MAX(a.y, b.y))
+			return false;
+		gap = side == 0 ? a.x-b.x-b.width : b.x-a.x-a.width;
+	} else {
+		if (MIN(a.x+a.width, b.x+b.width) <= MAX(a.x, b.x))
+			return false;
+		gap = side == 2 ? a.y-b.y-b.height : b.y-a.y-a.height;
+	}
+	return gap >= 0 && gap <= MAX(magnet_distance, MAX(10, tiled_margin)+canvas_grid);
+}
+
+struct Shift {
+	struct Window *window;
+	struct Rect frame;
+	int dx, dy;
+};
+
+// Resolve both axes from the same geometry. Each frame can be reached by
+// several paths through a cluster but must move at most once per axis.
+void canvas_resize(struct Window *w, struct Rect next, bool maximizing) {
+	struct Rect a = footprint(w, w->layout), b = footprint(w, next);
+	// Left, right, top and bottom edge travel in logical pixels.
+	int delta[] = {b.x-a.x, b.x+b.width-a.x-a.width, b.y-a.y, b.y+b.height-a.y-a.height};
+	if (!delta[0] && !delta[1] && !delta[2] && !delta[3])
+		return;
+	int n = 1;
+	g_autofree struct Shift *items = g_new0(struct Shift, wl_list_length(&wm.windows)+1);
+	items[0] = (struct Shift){.window=w, .frame=a};
+	struct Window *p;
+	wl_list_for_each(p, &wm.windows, link) {
+		if (!neighbour(w, p) || p->minimized || p->pair_paused ||
+		    (canvas_held(p) && !same_group(w, p)))
+			continue;
+		items[n++] = (struct Shift){.window=p, .frame=footprint(p, p->layout)};
+	}
+	g_autofree int *queue = g_new(int, n);
+	for (int side = 0; side < 4; side++) {
+		if (!delta[side])
+			continue;
+		int count = 1;
+		queue[0] = 0;
+		for (int j = 0; j < count; j++) {
+			struct Shift *from = &items[queue[j]];
+			for (int i = 1; i < n; i++) {
+				struct Shift *to = &items[i];
+				int *shift = side < 2 ? &to->dx : &to->dy;
+				// Move a neighboring group as a unit, unless the
+				// resized window itself owns that group.
+				bool linked = j && same_group(from->window, to->window) &&
+				              !same_group(w, to->window);
+				if (*shift || (!linked && !beside(from->frame, to->frame, side)))
+					continue;
+				*shift = delta[side];
+				queue[count++] = i;
+			}
+		}
+	}
+	for (int i = 1; i < n; i++) {
+		struct Shift *s = &items[i];
+		p = s->window;
+		if (!s->dx && !s->dy)
+			continue;
+		p->layout.x += s->dx;
+		p->layout.y += s->dy;
+		if (maximizing) {
+			p->push_owner = window_id(w);
+			p->push_x = s->dx;
+			p->push_y = s->dy;
+		}
+	}
+	w->layout = next;
+}
+
+// Reversing the original displacements avoids pulling unrelated windows
+// that only became neighbours after the maximize.
+void canvas_restore_neighbors(struct Window *w) {
+	if (!canvas_grid || w->snap != MAXIMIZE || w->tab_hidden)
+		return;
+	struct Window *p;
+	wl_list_for_each(p, &wm.windows, link) {
+		if (!p->push_owner || p->push_owner != window_id(w))
+			continue;
+		if (p->space == w->space && (!canvas_held(p) || same_group(w, p))) {
+			p->layout.x -= p->push_x;
+			p->layout.y -= p->push_y;
+		}
+		p->push_owner = 0;
+	}
 }
 
 static bool available(struct Window *w, struct Rect r, int gap) {
@@ -123,7 +218,7 @@ void canvas_place(struct Window *w, struct Window *anchor) {
 
 	struct Rect origin = anchor ? footprint(anchor, anchor->layout) : footprint(w, r);
 	struct Rect group = cluster(w, origin, gap+canvas_grid);
-	int title = w->csd ? 0 : titlebar_height;
+	int title = w->csd && !w->stack_id ? 0 : titlebar_height;
 	double best = G_MAXDOUBLE;
 	struct Window *other;
 	wl_list_for_each(other, &wm.windows, link) {
@@ -161,11 +256,12 @@ void canvas_sync(int previous_grid) {
 	if (!canvas_grid && !previous_grid)
 		return;
 	if (!canvas_grid)
-		wl_list_for_each(seat,&wm.seats,link)
+		wl_list_for_each(seat, &wm.seats, link)
 			camera_release(seat);
 	wl_list_for_each(w, &wm.windows, link) {
 		if (!canvas_grid) {
 			w->canvas_anchor = NULL;
+			w->push_owner = 0;
 			if (!w->home)
 				continue;
 			if (w->space->focused == w && w->space != w->home)
@@ -178,7 +274,7 @@ void canvas_sync(int previous_grid) {
 			w->restore = w->home_restore;
 			if (w->home_layout.width > 0)
 				w->layout = w->home_layout;
-			if (!w->space->focused && !w->minimized)
+			if (!w->space->focused && !w->minimized && !w->tab_hidden)
 				w->space->focused = w;
 			continue;
 		}
@@ -190,8 +286,11 @@ void canvas_sync(int previous_grid) {
 			w->home_floating = w->floating;
 			w->home_snap = w->snap;
 			w->home_return = w->return_to_tile;
-			if (!w->floating && w->restore.width > 0)
-				w->layout = w->restore;
+			if (!w->floating) {
+				if (w->restore.width > 0)
+					w->layout = w->restore;
+				w->snap = FREE;
+			}
 			w->floating = true;
 			w->return_to_tile = false;
 			if (w->layout.width <= 0) {
@@ -209,21 +308,48 @@ void canvas_sync(int previous_grid) {
 			w->space = o->active;
 			place = true;
 		}
-		if (w->snap == MAXIMIZE && w != w->space->focused) {
+		if (!w->tab_hidden && w->snap == MAXIMIZE && w != w->space->focused) {
 			set_snap(w, FREE);
-			place = true;
 		}
+		// Keep magnetic gaps exact, even when they fall between grid lines.
+		if (w->group && !w->pair_paused)
+			continue;
 		if (previous_grid != canvas_grid && canvas_window(w)) {
 			canvas_drop(w);
 		} else if (place) {
 			canvas_place(w, NULL);
 		}
 	}
+	if (!canvas_grid) {
+		// Split off hidden tabs returning to another workspace before
+		// checking their group's remaining members.
+		struct Window *p;
+		wl_list_for_each(w, &wm.windows, link) {
+			if (!w->tab_hidden)
+				continue;
+			wl_list_for_each(p, &wm.windows, link)
+				if (!p->tab_hidden && p->space != w->space && same_stack(w, p)) {
+					unpair(w);
+					if (!w->space->focused && !w->minimized)
+						w->space->focused = w;
+					break;
+				}
+		}
+		wl_list_for_each(w, &wm.windows, link) {
+			if (!w->group)
+				continue;
+			wl_list_for_each(p, &wm.windows, link)
+				if (w->group == p->group && w->space != p->space) {
+					leave_group(w);
+					break;
+				}
+		}
+	}
 	// Wait for all former tiles to have their canvas dimensions. Keep the
 	// focused client stationary while resolving collisions around it.
 	if (canvas_grid && !previous_grid)
 		wl_list_for_each(w, &wm.windows, link)
-			if (w != w->space->focused)
+			if (w != w->space->focused && (!w->group || w->pair_paused))
 				canvas_place(w, NULL);
 	wl_list_for_each(seat, &wm.seats, link) {
 		if (canvas_grid && !active_on_output(seat->focused) && seat->focused->output)
@@ -235,22 +361,36 @@ void canvas_sync(int previous_grid) {
 	}
 }
 
-// Align to the world grid only when dropping. The viewport can move by
-// single pixels and the grabbed window follows the pointer without stepping.
+void canvas_move(struct Window *w, int x, int y) {
+	int dx = x-w->layout.x, dy = y-w->layout.y;
+	if (w->group && !w->pair_paused) {
+		struct Window *p;
+		wl_list_for_each(p, &wm.windows, link) {
+			if (p == w || !same_group(w, p) || p->space != w->space || p->tab_hidden)
+				continue;
+			p->layout.x += dx;
+			p->layout.y += dy;
+		}
+	}
+	w->layout.x = x;
+	w->layout.y = y;
+}
+
+// Only grid the final position, so the pointer stays attached during a drag.
 void canvas_drop(struct Window *w) {
 	if (!canvas_window(w))
 		return;
 	struct Output *o = active_on_output(w->space);
 	int x = o ? o->canvas_x % canvas_grid : 0;
 	int y = o ? o->canvas_y % canvas_grid : 0;
-	w->layout.x = canvas_snap(w->layout.x+x)-x;
-	w->layout.y = canvas_snap(w->layout.y+y)-y;
+	canvas_move(w, canvas_snap(w->layout.x+x)-x, canvas_snap(w->layout.y+y)-y);
 }
 
 bool canvas_held(struct Window *w) {
 	struct Seat *seat;
 	wl_list_for_each(seat, &wm.seats, link)
-		if (seat->op_window == w || (seat->view.mode == VIEW_CANVAS && seat->view.drag == w))
+		if (seat->op_window == w || same_group(w, seat->op_window) ||
+		    (seat->view.mode == VIEW_CANVAS && (seat->view.drag == w || same_group(w, seat->view.drag))))
 			return true;
 	return false;
 }
@@ -269,6 +409,14 @@ static void translate(struct Space *space, int dx, int dy, bool smooth) {
 	}
 	struct Window *w;
 	wl_list_for_each(w, &wm.windows, link) {
+		if (w->space == space && w->snap == MAXIMIZE) {
+			w->restore.x -= dx;
+			w->restore.y -= dy;
+		}
+		if (w->space == space && w->pair_paused) {
+			w->pair_home.x -= dx;
+			w->pair_home.y -= dy;
+		}
 		if (w->space != space || !canvas_window(w) || canvas_held(w))
 			continue;
 		w->layout.x = CLAMP(w->layout.x - dx, -100000000, 100000000);
@@ -288,6 +436,12 @@ static void pan(struct Space *space, int dx, int dy, bool smooth) {
 
 void canvas_pan(struct Space *space, int dx, int dy) {
 	pan(space, canvas_snap(dx), canvas_snap(dy), false);
+}
+
+void canvas_swipe(struct Space *space, int dx, int dy) {
+	// Take over from the last painted frame without snapping to the grid.
+	if (space && (dx || dy))
+		pan(space, dx-space->shift_x, dy-space->shift_y, false);
 }
 
 // Ramp up over the outer 48 pixels. Preserve fractional travel between
@@ -337,30 +491,47 @@ bool canvas_edge_pan(struct Seat *s, int64_t now) {
 		v->y += dy;
 		v->origin_x += dx;
 		v->origin_y += dy;
-		w->layout.x += dx;
-		w->layout.y += dy;
+		canvas_move(w, w->layout.x+dx, w->layout.y+dy);
 	} else if (dx || dy) {
 		pan(w->space, dx, dy, false);
 	}
 	return true;
 }
 
-void canvas_reveal(struct Window *w) {
+// Use work-area coordinates, independent of the window placement grid.
+static int reveal_axis(int start, int spare, bool drop, int *spring) {
+	if (spare <= 0)
+		return start;
+	if (!drop && start > 0 && start < spare)
+		return 0;
+	int inset = MIN(32, spare/2);
+	int delta = start - CLAMP(start, inset, spare-inset);
+	if (drop)
+		*spring = CLAMP(delta, -inset, inset);
+	return delta;
+}
+
+static void reveal(struct Window *w, bool drop) {
 	struct Output *o = active_on_output(w->space);
 	if (!o || !canvas_window(w))
 		return;
 	struct Rect b = o->windowed, r = footprint(w, w->layout);
-	int dx = 0, dy = 0;
-	if (r.x < b.x || r.width > b.width)
-		dx = -grid_up(b.x-r.x);
-	else if (r.x+r.width > b.x+b.width)
-		dx = grid_up(r.x+r.width-b.x-b.width);
-	if (r.y < b.y || r.height > b.height)
-		dy = -grid_up(b.y-r.y);
-	else if (r.y+r.height > b.y+b.height)
-		dy = grid_up(r.y+r.height-b.y-b.height);
-	if (dx || dy)
+	int sx = 0, sy = 0;
+	int dx = reveal_axis(r.x-b.x, b.width-r.width, drop, &sx);
+	int dy = reveal_axis(r.y-b.y, b.height-r.height, drop, &sy);
+	if (dx || dy) {
 		pan(w->space, dx, dy, true);
+		w->space->spring_x = sx;
+		w->space->spring_y = sy;
+	}
+}
+
+void canvas_reveal(struct Window *w) {
+	reveal(w, false);
+}
+
+void canvas_settle(struct Window *w) {
+	reveal(w, true);
 }
 
 // Map navigation never requests a display scale or changes client sizes.
@@ -420,17 +591,32 @@ void canvas_fit(struct Seat *seat) {
 	                         MAX(1, b.height-160)/(double)MAX(1, bottom-top)));
 }
 
-// Explicitly unpack overlapping windows without resizing clients.
+// Arrange a linked group in one cell using its entire decorated footprint.
 void canvas_arrange(struct Seat *seat) {
+	struct Cell {
+		struct Window *lead;
+		struct Rect bounds;
+	};
+	g_autofree struct Cell *cells = g_new0(struct Cell, wl_list_length(&wm.windows));
 	struct Window *w;
 	int n = 0, width = 0, height = 0;
+	int spacing = MAX(48, tiled_margin + 2*FRAME + canvas_grid);
 	wl_list_for_each(w, &wm.windows, link) {
-		if (w->space != seat->focused || !canvas_window(w))
+		if (w->space != seat->focused || !canvas_window(w) || canvas_held(w))
 			continue;
-		n++;
-		int spacing = MAX(48, tiled_margin + 2*FRAME + canvas_grid);
-		width = MAX(width, w->layout.width + spacing);
-		height = MAX(height, w->layout.height + titlebar_height + spacing);
+		int i = n;
+		if (w->group && !w->pair_paused) {
+			i = 0;
+			while (i < n && !same_group(w, cells[i].lead))
+				i++;
+		}
+		struct Rect r = footprint(w, w->layout);
+		if (i == n)
+			cells[n++] = (struct Cell){w, r};
+		else
+			cells[i].bounds = enclosing(cells[i].bounds, r);
+		width = MAX(width, cells[i].bounds.width + spacing);
+		height = MAX(height, cells[i].bounds.height + spacing);
 	}
 	if (!n)
 		return;
@@ -438,14 +624,13 @@ void canvas_arrange(struct Seat *seat) {
 	while (cols * cols < n)
 		cols++;
 	struct Rect b = seat->focused->output->windowed;
-	int rows = (n+cols-1)/cols, i = 0;
-	wl_list_for_each(w, &wm.windows, link) {
-		if (w->space != seat->focused || !canvas_window(w))
-			continue;
-		w->layout.x = b.x + (b.width - cols*width)/2 + i%cols*width + 24;
-		w->layout.y = b.y + (b.height - rows*height)/2 + i/cols*height + titlebar_height + 24;
+	int rows = (n+cols-1)/cols;
+	for (int i = 0; i < n; i++) {
+		w = cells[i].lead;
+		int x = b.x + (b.width - cols*width)/2 + i%cols*width + 24;
+		int y = b.y + (b.height - rows*height)/2 + i/cols*height + 24;
+		canvas_move(w, x+w->layout.x-cells[i].bounds.x, y+w->layout.y-cells[i].bounds.y);
 		canvas_drop(w);
-		i++;
 	}
 	canvas_fit(seat);
 }
@@ -506,11 +691,14 @@ bool handoff(struct Seat *from, struct Seat *to) {
 	    !from->camera || to->op_window || from->op_window || !w || w->space != from->camera->active ||
 	    !canvas_window(w))
 		return false;
+	if (canvas_held(w))
+		return false;
 	struct Seat *s;
 	wl_list_for_each (s, &wm.seats, link)
-		if (s->op_window == w || s->view.drag == w || (s != from && seat_window(s) == w))
+		if (s != from && seat_window(s) == w)
 			return false;
 	history_begin(from);
+	unpair(w);
 	replace_window(w);
 	w->space = to->camera->active;
 	float_window(w);

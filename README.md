@@ -511,6 +511,7 @@ The seat configurator reapplies them at login and when a touchpad connects.
   or canvas map, or do nothing. The canvas map requires **Settings → Window modes → Canvas**
   to be enabled.
   Choose three or four fingers for each gesture group, or turn it off.
+  In Canvas, swipes pan the desktop and override the four directional actions.
   Two-finger pinch zooms the Canvas map while it is open.
   Applications that handle pinch themselves may respond at the same time.
 
@@ -802,7 +803,7 @@ windows, or use **Meta+W** to move applications with their own title bars.
 
 [▶ Stack windows, switch tabs and pull one free](media/features/tabs.mp4?raw=true) · 0:09
 
-In **Standard** mode, drag a floating window by its Seatwave title bar onto
+In **Standard** or **Canvas**, drag a floating window by its Seatwave title bar onto
 another window’s title bar. Drop it when the [Release to add tab](screenshots/tab-drop.png)
 hint appears above the destination or just below its title bar near the top
 of the screen. Repeat with additional windows to make a stack of any size.
@@ -839,16 +840,16 @@ Click any entry to select that tab, including when the stack is minimized.
 
 [▶ Link windows and bring the group forward](media/features/grouping.mp4?raw=true) · 0:17
 
-In **Standard** mode, move a floating window close to a neighbor. A tint
+In **Standard** or **Canvas**, move a floating window close to a neighbor. A tint
 previews the alignment with an 8 px gap. Adjust the 12 px capture distance
 in **Settings → Window modes**, or set it to zero to disable snapping.
 
 Press **Meta+G** or right-click the aligned title bar and choose **Group
 with neighbor**. To add a third or subsequent window, align it with any
 active member and press **Meta+G** on the new window. A link icon marks
-each member. Drag any title bar to move the group. Resizing a shared
-edge adjusts the neighbors touching that divider. Minimize or restore
-the group from any member. Focusing one member brings the others forward
+each member. Drag any title bar to move the group. In Standard, dragging a
+shared divider resizes both sides. In Canvas, the neighbors move with the edge.
+Minimize or restore the group from any member. Focusing one member brings the others forward
 and restores minimized members. The focused window stays on top, each
 stack keeps its selected tab and other seats keep their keyboard focus.
 Pause the group to focus its members independently.
@@ -1030,14 +1031,35 @@ less panning. Existing windows keep their size and position on the canvas.
 
 ![Nine windows of different sizes arranged automatically around the first window](screenshots/canvas-growth.png)
 
+Swipe with **three fingers** in any direction to move the canvas under your
+fingers. Choose four fingers or disable swipes in **Settings → Touchpad**.
+
 Drag a title bar to reposition a window. The window follows the pointer while the
 canvas pans underneath it. Move closer to an edge or corner to pan faster.
-Release to snap to the grid when enabled. Windows can overlap, both on the desktop and
+Release to snap to the grid when enabled. At the edge, the viewport springs
+back to leave room around the frame. Windows can overlap, both on the desktop and
 on the map. Press **G** in the map to spread them apart again.
 
+**Tabs and groups.** Drag a window onto a title bar or press **Meta+Ctrl+G**
+to stack it with the nearest window. **Meta+Tab** switches tabs. Bring two
+edges together and press **Meta+G** to link them. A tab stack moves as one
+window. Drag a group on the desktop or map to move it together. **G** on
+the map keeps linked windows in the same grid cell. **Meta+Shift+G** pauses
+or restores a group. Standard and Canvas share the magnetic distance setting.
+
+![A linked window beside a two-tab stack on the Canvas](screenshots/canvas-group.png)
+
+**Resize and maximize.** Drag a border to move nearby windows along with
+it. Each neighbor keeps its size and its gap from the moving edge. The
+movement continues through the row or column until it reaches open space.
+Dragging a corner can move both rows and columns. **Meta+M** makes room
+on all four sides for a maximized window. Press it again to restore the
+previous positions. Overlapping windows, paused neighbors and windows
+being moved by another seat stay independent.
+
 Use **Meta+Arrow** to focus the nearest window in that direction. The
-viewport pans just enough to reveal the window and its title bar. Drag an
-empty part of the wallpaper to pan directly, or use **Meta+Ctrl+Arrow** to
+viewport brings the entire frame into view with up to 32 px of space at
+the edge. Maximized windows stay flush with the work area. Drag an empty part of the wallpaper to pan directly, or use **Meta+Ctrl+Arrow** to
 move half a screen at a time. Panning affects only that display. The light
 dots track the canvas while the wallpaper moves more slowly behind them.
 Desktop shortcuts stay in place.
@@ -1070,7 +1092,8 @@ scaling are [on hold](ROADMAP.md#canvas-navigation).
 Use **Meta+W** to find a window even if it is completely off-screen.
 Turning the canvas off restores the previous workspace assignments and
 tiling for windows that were already open. Windows opened on the canvas
-stay on the active desktop. The canvas setting and grid size persist
+stay on the active desktop. Tabs and groups split when their members
+return to different workspaces. The canvas setting and grid size persist
 across logins. Window positions last for the current session.
 
 ### Independent Canvas navigation on separate displays

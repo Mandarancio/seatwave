@@ -280,7 +280,7 @@ void toggle_tile(struct Window *w) {
 		scroll_toggle(w);
 		return;
 	}
-	if (fixed_size(w))
+	if (fixed_size(w) || canvas_grid)
 		return;
 	leave_group(w);
 	if (mosaic) {
@@ -288,8 +288,6 @@ void toggle_tile(struct Window *w) {
 		w->detached = !w->detached;
 		return;
 	}
-	if (canvas_grid)
-		return;
 	w->exit_fullscreen = w->fullscreen || w->fake_fullscreen;
 	if (w->floating)
 		join_tiles(w, FREE);
@@ -300,9 +298,10 @@ void toggle_tile(struct Window *w) {
 void set_snap(struct Window *w, enum Snap snap) {
 	if (snap != FREE && fixed_size(w))
 		return;
-	leave_group(w);
 	if ((canvas_grid || scroll_mode) && snap != FREE && snap != MAXIMIZE)
 		return;
+	if (!canvas_grid)
+		leave_group(w);
 	w->exit_fullscreen = w->fullscreen || w->fake_fullscreen;
 	if (snap != FREE && snap != MAXIMIZE) {
 		if (mosaic) {
@@ -319,6 +318,7 @@ void set_snap(struct Window *w, enum Snap snap) {
 		return;
 	}
 	if (snap == FREE) {
+		canvas_restore_neighbors(w);
 		if (w->return_to_tile) {
 			w->floating = w->return_to_tile = false;
 			w->snap = w->tile_slot;
@@ -327,8 +327,13 @@ void set_snap(struct Window *w, enum Snap snap) {
 		}
 		return;
 	}
-	if (w->floating && w->snap == FREE)
+	if (w->floating && w->snap == FREE) {
 		w->restore = w->layout;
+		if (canvas_window(w) && active_on_output(w->space)) {
+			struct Rect b = w->space->output->windowed;
+			canvas_resize(w, snap_rect(b, MAXIMIZE, w->csd && !w->stack_id), true);
+		}
+	}
 	w->return_to_tile = snap == MAXIMIZE && (!w->floating || w->return_to_tile);
 	w->floating = true;
 	w->float_requested = false;
@@ -564,7 +569,7 @@ extern void manage_window_deferred(struct Window *window) {
 		// Fullscreen hides a tab strip temporarily. Keep its membership
 		// and normal layout slot intact while River presents the client.
 		if (!window->tab_hidden && space->output && space->output->active == space) {
-			if (!window->stack_id)
+			if (!window->stack_id && !canvas_grid)
 				unpair(window);
 			river_window_v1_inform_fullscreen(window->obj);
 			river_window_v1_fullscreen(window->obj,
@@ -704,7 +709,7 @@ void start_pointer_op(struct Seat *s, struct Window *w, uint32_t edges) {
 	struct Seat *other;
 	wl_list_for_each(other, &wm.seats, link)
 		if (other->op_window == w || same_group(w, other->op_window) ||
-		    (other->view.mode == VIEW_CANVAS && other->view.drag == w))
+		    (other->view.mode == VIEW_CANVAS && (other->view.drag == w || same_group(w, other->view.drag))))
 			return;
 	seat_focus_window(s, w);
 	s->warp = false;
@@ -772,6 +777,7 @@ int edge_workspace(struct Seat *s, struct Output *o) {
 // Process the final cumulative motion before ending the grab and proposing sizes.
 void manage_pointer_op(struct Seat *s) {
 	struct Window *w = s->op_window;
+	bool joined = false;
 	if (s->op_pending) {
 		river_seat_v1_op_start_pointer(s->obj);
 		s->op_pending = false;
@@ -799,6 +805,11 @@ void manage_pointer_op(struct Seat *s) {
 			goto finish;
 		}
 		bool snapped = !w->floating || w->snap != FREE;
+		if (canvas_grid && snapped) {
+			canvas_restore_neighbors(w);
+			if (w->restore.width > 0)
+				w->layout = w->restore;
+		}
 		w->floating = true;
 		w->return_to_tile = false;
 		w->snap = FREE;
@@ -814,7 +825,9 @@ void manage_pointer_op(struct Seat *s) {
 		struct Rect r = {s->op_start_x, s->op_start_y, s->op_start_w, s->op_start_h};
 		if (s->op_edges) {
 			struct Rect resized = constrain_size(w, resize_rect(r, s->op_edges, dx, dy), s->op_edges);
-			if (in_strip(w))
+			if (canvas_window(w))
+				canvas_resize(w, resized, false);
+			else if (in_strip(w))
 				scroll_resize(s, resized);
 			else {
 				w->layout = resized;
@@ -823,6 +836,10 @@ void manage_pointer_op(struct Seat *s) {
 		} else {
 			r.x += dx;
 			r.y += dy;
+			if (canvas_grid && w->group && !w->pair_paused) {
+				canvas_move(w, r.x, r.y);
+				goto finish;
+			}
 			w->layout = r;
 			if (w->group && !w->pair_paused) {
 				move_pair(s, w);
@@ -851,15 +868,18 @@ void manage_pointer_op(struct Seat *s) {
 					seat_focus_window(s, w);
 					s->warp = false;
 				}
-				if (canvas_grid || scroll_mode)
+				if (scroll_mode)
 					goto finish;
 				if (s->op_title) {
 					struct Window *target = tab_target(w, s);
 					if (target) {
 						stack_window(w, target);
+						joined = same_stack(w, target);
 						goto finish;
 					}
 				}
+				if (canvas_grid)
+					goto finish;
 				w->layout.y = MAX(w->layout.y, o->windowed.y + (w->csd && !w->stack_id ? 0 : titlebar_height) + FRAME);
 				enum Snap target = fixed_size(w) ? FREE : snap_at(o->real, s->pointer_x, s->pointer_y);
 				if (target != FREE) {
@@ -895,8 +915,12 @@ finish:
 			else if (w->snap == FREE)
 				mosaic_drop(w, s->pointer_x, s->pointer_y);
 		}
+		bool settle = false;
 		if (w && s->dragged && canvas_window(w)) {
-			canvas_drop(w);
+			settle = !s->op_edges && !joined && !wm.locked &&
+			         camera_allowed(s, active_on_output(w->space));
+			if (!s->aligned && !s->op_edges && !joined)
+				canvas_drop(w);
 			s->reveal_focus = false;
 		}
 		history_end(s);
@@ -904,6 +928,9 @@ finish:
 			river_seat_v1_op_end(s->obj);
 		s->op_window = NULL;
 		s->op_started = s->op_release = s->dragged = false;
+		// Release the grab first so the window travels with the viewport.
+		if (settle)
+			canvas_settle(w);
 	}
 }
 

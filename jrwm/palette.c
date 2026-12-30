@@ -230,7 +230,7 @@ void palette_update(struct Palette *p, struct Seat *s, GPtrArray *apps) {
 		if ((i == UNDO && !s->undo) || (i >= CLAIM && !canvas_grid) || (i == CLAIM && s->camera) ||
 		    (i > CLAIM && !s->camera) || (i == UNFOLLOW && !s->camera->follow) ||
 		    (i == SHARE && s->receive_windows) || (i == STOP_SHARE && !s->receive_windows) ||
-		    (i == PAIR_WINDOWS && (canvas_grid || mosaic || scroll_mode)) ||
+		    (i == PAIR_WINDOWS && (mosaic || scroll_mode)) ||
 		    (i == TILE_WINDOW && canvas_grid))
 			continue;
 		const char *detail =

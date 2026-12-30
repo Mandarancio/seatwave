@@ -157,6 +157,13 @@ void swipe_motion(struct Seat *seat, struct Gesture g, bool end, bool cancel) {
 	if (!o || seat->op_window || seat->view.mode || cancel ||
 	    (o->swipe_seat && o->swipe_seat != seat))
 		return;
+	if (canvas_grid) {
+		// Round cumulative travel so small motions survive across events.
+		if (!end && camera_allowed(seat, o))
+			canvas_swipe(o->active, round(g.previous_dx) - round(g.dx),
+			             round(g.previous_dy) - round(g.dy));
+		return;
+	}
 	bool horizontal = fabs(g.dx) > fabs(g.dy);
 	enum GestureAction action = horizontal ? (g.dx < 0 ? g.left : g.right) : (g.dy < 0 ? g.up : g.down);
 	if (!end) {
@@ -255,6 +262,8 @@ static void process(struct libinput_event *event) {
 			configure(g);
 		break;
 	case LIBINPUT_EVENT_GESTURE_SWIPE_UPDATE:
+		g->previous_dx = g->dx;
+		g->previous_dy = g->dy;
 		g->dx += libinput_event_gesture_get_dx(ev);
 		g->dy += libinput_event_gesture_get_dy(ev);
 		if (g->fingers >= 3 && g->fingers == g->swipe)

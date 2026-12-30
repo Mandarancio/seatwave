@@ -8,7 +8,7 @@ int magnet_distance = 12;
 enum { GAP = 8 };
 
 static bool stackable(struct Window *w) {
-	return w && !canvas_grid && !mosaic && !w->tab_hidden &&
+	return w && !mosaic && !w->tab_hidden &&
 	       !w->fullscreen && !w->dialog && !fixed_size(w) && !w->minimized && w->layout.width > 0;
 }
 
@@ -52,6 +52,17 @@ static void inherit_slot(struct Window *w, struct Window *front) {
 		w->strip_width = front->strip_width;
 	}
 	w->pair_home = front->pair_home;
+	if (canvas_grid) {
+		w->push_owner = front->push_owner;
+		w->push_x = front->push_x;
+		w->push_y = front->push_y;
+		if (front->snap == MAXIMIZE) {
+			struct Window *p;
+			wl_list_for_each(p, &wm.windows, link)
+				if (p->push_owner && p->push_owner == window_id(front))
+					p->push_owner = window_id(w);
+		}
+	}
 }
 
 static void set_group(struct Window *w, unsigned id) {
@@ -139,7 +150,8 @@ static bool group_busy(struct Window *w) {
 	struct Seat *s;
 	wl_list_for_each(s, &wm.seats, link) {
 		struct Window *p = s->op_window;
-		if (p && (p == w || same_stack(w, p) || (w->group && w->group == p->group)))
+		if ((p && (p == w || same_stack(w, p) || (w->group && w->group == p->group))) ||
+		    (s->view.mode == VIEW_CANVAS && (s->view.drag == w || same_group(w, s->view.drag))))
 			return true;
 	}
 	return false;

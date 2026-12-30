@@ -22,7 +22,8 @@ struct Window *find_window(uint64_t id) {
 }
 
 struct State {
-	uint64_t id, space, group, revision, previous;
+	uint64_t id, space, group, revision, previous, push_owner;
+	int push_x, push_y;
 	unsigned stack_id;
 	bool reordered, tab_hidden;
 	struct Rect layout, restore, pair_home, preferred;
@@ -75,6 +76,9 @@ static struct State capture(struct Window *w) {
 	    .previous = window_id(previous_window(w)),
 	    .layout = w->layout,
 	    .restore = w->restore,
+	    .push_owner = w->push_owner,
+	    .push_x = w->push_x,
+	    .push_y = w->push_y,
 	    .pair_home = w->pair_home,
 	    .preferred = w->preferred,
 	    .snap = w->snap,
@@ -223,6 +227,9 @@ void binding_undo(struct Seat *s, union Arg arg) {
 					w->layout.y += a.pan_y - p->output->canvas_y;
 				}
 				w->restore = a.restore;
+				w->push_owner = a.push_owner;
+				w->push_x = a.push_x;
+				w->push_y = a.push_y;
 				w->preferred = a.preferred;
 				w->floating = a.floating;
 				w->snap = a.snap;

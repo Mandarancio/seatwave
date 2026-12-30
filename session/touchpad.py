@@ -108,7 +108,8 @@ def page():
 
     gesture("Swipes", "swipe")
     gesture("Pinch and spread", "pinch")
-    status = text("Hide desktop brings back the windows hidden by Show desktop.")
+    status = text("In Canvas, swipes pan the desktop in any direction. "
+                  "Hide desktop brings back the windows hidden by Show desktop.")
     status.add_css_class("hint")
     status.set_wrap(True)
     status.set_max_width_chars(45)

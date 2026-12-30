@@ -233,7 +233,7 @@ static void place(struct Window *w, json_object *item) {
 	if (!space->focused && !w->minimized)
 		space->focused = w;
 	field(item, "live", window_id(w));
-	if (canvas_grid || mosaic)
+	if (mosaic)
 		return;
 	// Older activities stored a stack in the group field with tabbed set.
 	int stack = number(item, "tabbed") ? number(item, "group") : number(item, "stack");

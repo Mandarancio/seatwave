@@ -134,16 +134,21 @@ class WindowModes(Page):
         enabled.connect("notify::active", lambda w, _: self.change("canvas_grid_enabled", w.get_active()))
         self.grid.set_sensitive(enabled.get_active())
         canvas.append(line(text("Show grid and snap windows"), self.grid, enabled))
-        note = text("One canvas per display replaces workspaces and tiling. New windows fill gaps "
-                    "around the focused window. Drag to overlap windows or press G on the map to spread them out.")
+        magnetic = Gtk.SpinButton(adjustment=distance.get_adjustment(), climb_rate=1)
+        canvas.append(line(text("Magnetic distance in pixels (0 disables)"), magnetic))
+        note = text("Each display has one canvas. Resize or maximize a window to move nearby "
+                    "windows with its edges. Drag a title bar onto another to stack tabs.")
         note.set_wrap(True)
         note.add_css_class("hint")
         canvas.append(note)
         canvas.append(Gtk.Separator())
         for keys, description in (
+                ("Meta + G", "Group or ungroup aligned windows"),
+                ("Meta + Ctrl + G", "Stack or detach a tab"),
+                ("Meta + M", "Maximize or restore"),
                 ("Meta + arrows", "Focus the nearest window"),
                 ("Meta + Z", "Open the live window map"),
-                ("Meta + Ctrl + arrows", "Pan the desktop"),
+                ("Swipe or Meta + Ctrl + arrows", "Pan the desktop"),
                 ("Scroll  /  drag", "Zoom the map or move a window"),
                 ("Drag the background", "Pan the desktop or map"),
                 ("G  /  0", "Arrange in a grid or fit all windows"),

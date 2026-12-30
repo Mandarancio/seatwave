@@ -61,6 +61,7 @@ struct Space {
 
 	int strip_offset;
 	int shift_x, shift_y, from_x, from_y;
+	int spring_x, spring_y;
 	int64_t shift_start;
 	struct Rect packed_bounds;
 	int packed_count;
@@ -164,6 +165,8 @@ struct Window {
 	int strip_width, strip_order, strip_row, strip_weight;
 	bool strip_saved;
 	struct Window *canvas_anchor;
+	uint64_t push_owner;
+	int push_x, push_y;
 	struct Rect preferred, manual_layout;
 	enum Snap manual_snap;
 	bool manual_floating, manual_return;
@@ -359,9 +362,14 @@ int canvas_snap(int);
 bool canvas_edge_pan(struct Seat *, int64_t now);
 void canvas_pan(struct Space *, int, int);
 void canvas_reveal(struct Window *);
+void canvas_settle(struct Window *);
+void canvas_swipe(struct Space *, int, int);
 void canvas_place(struct Window *, struct Window *);
 void canvas_sync(int previous_grid);
 bool canvas_held(struct Window *);
+void canvas_resize(struct Window *, struct Rect, bool maximizing);
+void canvas_restore_neighbors(struct Window *);
+void canvas_move(struct Window *, int, int);
 void canvas_drop(struct Window *);
 void canvas_viewport(struct Output *);
 void canvas_publish(void);
@@ -453,6 +461,7 @@ struct Gesture {
 	bool is_pinch;
 	enum GestureAction left, right, up, down, inward, outward;
 	double dx, dy, scale;
+	double previous_dx, previous_dy;
 };
 double pinch_zoom(struct Gesture *, double scale);
 enum GestureAction gesture_action(struct Gesture);

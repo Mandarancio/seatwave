@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include <glib.h>
+#include <math.h>
 #include "jrwm.h"
 
 // All transitions in one River render sequence share the same clock.
@@ -81,6 +82,7 @@ struct Rect overview_rect(struct Rect card, struct Rect window, struct Rect boun
 // All clients in a viewport share one displacement, including windows
 // which were completely hidden at the start of the transition.
 void shift_view(struct Space *space, int dx, int dy) {
+	space->spring_x = space->spring_y = 0;
 	space->from_x = space->shift_x += dx;
 	space->from_y = space->shift_y += dy;
 	space->shift_start = -1;
@@ -90,6 +92,14 @@ void step_view(struct Space *space) {
 	if ((!canvas_grid && !scroll_mode) || !effect("layout"))
 		space->shift_start = 0;
 	double t = animation_step(&space->shift_start);
+	// Only the extra inset springs past its target, even on a long pan.
+	if (t && (space->spring_x || space->spring_y)) {
+		double p = MAX(0., (double)(frame_time-space->shift_start)/duration_us);
+		double bounce = 3*p*(1-p)*(1-p);
+		space->shift_x = round(space->from_x*t - space->spring_x*bounce);
+		space->shift_y = round(space->from_y*t - space->spring_y*bounce);
+		return;
+	}
 	space->shift_x = space->from_x*t;
 	space->shift_y = space->from_y*t;
 }

@@ -160,6 +160,8 @@ static void window_handle_closed(void *data, struct river_window_v1 *obj) {
 	wl_list_for_each(other, &wm.windows, link)
 		if (other->canvas_anchor == window)
 			other->canvas_anchor = NULL;
+	if (!tab_neighbor(window, 1))
+		canvas_restore_neighbors(window);
 	unpair(window);
 	struct Seat *seat;
 	wl_list_for_each(seat, &wm.seats, link) {
@@ -714,7 +716,7 @@ static void wm_handle_manage_start(void *data, struct river_window_manager_v1 *o
 	wl_list_for_each(window, &wm.windows, link) {
 		if (scroll_mode && window->group)
 			leave_group(window);
-		if ((window->group || window->stack_id) && (canvas_grid || mosaic))
+		if ((window->group || window->stack_id) && mosaic)
 			unpair(window);
 		activity_pending(window);
 		manage_window_deferred(window);
