@@ -5,7 +5,7 @@ It provides a stacking desktop with independent keyboard focus
 for up to six named mouse and keyboard pairs. Everyone shares the same applications,
 files, workspace layout and session lock. Use it with trusted participants.
 
-[Install](#install-and-start) · [Debian and Ubuntu](#debian-and-ubuntu) · [Arch Linux](#arch-linux) · [Fedora](#fedora) · [Build and launch](#build-and-launch) · [X11 apps](#run-x11-apps) · [Panels](#configure-panels) · [Seats](#pair-devices) · [Displays](#arrange-displays) · [Roadmap](ROADMAP.md)
+[Project website](https://mandarancio.github.io/seatwave/) · [Install](#install-and-start) · [Debian and Ubuntu](#debian-and-ubuntu) · [Arch Linux](#arch-linux) · [Fedora](#fedora) · [Build and launch](#build-and-launch) · [X11 apps](#run-x11-apps) · [Panels](#configure-panels) · [Seats](#pair-devices) · [Displays](#arrange-displays) · [Roadmap](ROADMAP.md)
 
 [![Two seats type in separate windows, drag them simultaneously and exchange focus](media/seatwave.webp)](media/seatwave.mp4?raw=true)
 

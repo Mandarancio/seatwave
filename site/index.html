@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Seatwave — A shared desktop for River</title>
+  <meta name="description" content="Pair up to six keyboards and mice on a shared Wayland desktop. Explore Seatwave’s four window modes and watch two seats work side by side.">
+  <meta name="theme-color" content="#070c18">
+  <meta property="og:image" content="https://mandarancio.github.io/seatwave/screenshots/two-seats.png">
+  <link rel="icon" href="mark.svg">
+  <link rel="preload" href="inter.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="style.css">
+  <script defer src="site.js"></script>
+</head>
+<body id="top">
+<svg class="symbols" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+  <symbol id="play" viewBox="0 0 24 24"><path d="M7 4.5v15L20 12z" fill="currentColor"/></symbol>
+  <symbol id="next" viewBox="0 0 24 24"><path d="M4 12h16m-7-7 7 7-7 7"/></symbol>
+  <symbol id="pointer" viewBox="0 0 36 40"><path d="M3 3l29 17-13 3-7 13z" fill="currentColor" stroke="white" stroke-width="2.3" stroke-linejoin="round"/></symbol>
+</svg>
+<header class="wrap">
+  <a class="brand" href="#top"><img src="mark.svg" alt="" width="36" height="34">Seatwave</a>
+  <nav aria-label="Main"><a href="#seats">Multi-seat</a><a href="#modes">Window modes</a><a href="#features">Features</a><a href="#install">Install</a></nav>
+  <a class="github" href="https://github.com/Mandarancio/seatwave">
+    <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 .7a11.5 11.5 0 0 0-3.63 22.42c.58.1.79-.25.79-.56v-2.14c-3.21.7-3.88-1.36-3.88-1.36-.53-1.33-1.29-1.68-1.29-1.68-1.05-.72.08-.71.08-.71 1.16.08 1.77 1.19 1.77 1.19 1.03 1.76 2.7 1.25 3.36.96.1-.75.4-1.25.73-1.54-2.56-.29-5.25-1.28-5.25-5.69 0-1.26.45-2.29 1.19-3.1-.12-.29-.52-1.47.11-3.06 0 0 .97-.31 3.17 1.18a11 11 0 0 1 5.77 0c2.2-1.49 3.17-1.18 3.17-1.18.63 1.59.23 2.77.11 3.06a4.49 4.49 0 0 1 1.19 3.1c0 4.43-2.7 5.4-5.27 5.69.42.36.79 1.06.79 2.14v3.14c0 .31.21.67.8.56A11.5 11.5 0 0 0 12 .7Z"/></svg>
+    GitHub ↗
+  </a>
+</header>
+<main>
+  <section class="hero" aria-labelledby="headline">
+    <svg id="waves" viewBox="0 0 1600 700" preserveAspectRatio="none" aria-hidden="true">
+      <defs><linearGradient id="spectrum"><stop stop-color="#7882ff"/><stop offset=".45" stop-color="#387cff"/><stop offset="1" stop-color="#36efd6"/></linearGradient></defs>
+    </svg>
+    <div class="intro">
+      <h1 id="headline">One desktop. <span>Many hands.</span></h1>
+      <p>Seatwave is a multi-seat desktop for River on Wayland. Up to six people can type, click and move windows at the same time.</p>
+      <div class="actions">
+        <a class="button primary" href="#install">Get started <svg class="arrow" viewBox="0 0 24 24"><use href="#next"/></svg></a>
+        <a class="button" href="media/seatwave.mp4" data-video="Seatwave walkthrough"><svg><use href="#play"/></svg>Watch tour <small>4:43</small></a>
+      </div>
+      <div class="cursor first" aria-hidden="true"><svg><use href="#pointer"/></svg><b>Seat 1</b></div>
+      <div class="cursor second" aria-hidden="true"><svg><use href="#pointer"/></svg><b>Seat 2</b></div>
+    </div>
+    <figure id="seats">
+      <div class="screen">
+        <video muted loop playsinline preload="metadata" poster="screenshots/two-seats.png" aria-label="Two keyboards typing and exchanging focus on a shared desktop">
+          <source src="media/features/multi-seat.mp4" type="video/mp4">
+        </video>
+        <img src="screenshots/two-seats.png" alt="Seat 1 controls Settings while seat 2 types in Release notes.">
+        <button id="pause" aria-label="Play seat demo"><svg viewBox="0 0 24 24"><use href="#play"/></svg></button>
+      </div>
+      <figcaption><span>Two seats in a single River session</span><a href="media/features/multi-seat.mp4" data-video="Two seats in action">Watch with instructions ↗</a></figcaption>
+    </figure>
+    <div class="split wrap">
+      <div><div class="kicker">Multi-seat</div><h2>Share a screen.<br>Keep your focus.</h2></div>
+      <div>
+        <p>Pair each person’s keyboard and mouse in Settings. A numbered badge follows their pointer and marks the window receiving their keystrokes.</p>
+        <p>Everyone shares the same apps, files and screen lock. Use Seatwave with people you trust.</p>
+        <a class="link" href="media/features/pairing.mp4" data-video="Pair a keyboard and mouse">See how to pair devices <svg><use href="#play"/></svg></a>
+      </div>
+    </div>
+  </section>
+  <section class="band" id="modes">
+    <div class="wrap">
+      <div class="kicker">Window modes</div>
+      <h2>Four ways to arrange your work.</h2>
+      <div class="showcase">
+        <div class="choices" aria-label="Window modes">
+          <button aria-pressed="true" data-mode="standard" data-image="tiling"><strong>Standard</strong><span>Float windows freely, snap to edges or tile the screen.</span></button>
+          <button aria-pressed="false" data-mode="mosaic" data-image="mosaic"><strong>Mosaic</strong><span>Fill open space automatically. Overflow moves to a new workspace.</span></button>
+          <button aria-pressed="false" data-mode="scroll" data-image="scroll"><strong>Scroll</strong><span>Swipe through columns, split rows and stack tabs.</span></button>
+          <button aria-pressed="false" data-mode="canvas" data-image="canvas-growth"><strong>Canvas</strong><span>Spread out on an infinite desktop and find windows on a live map.</span></button>
+        </div>
+        <div>
+          <a id="example" href="media/features/standard.mp4" data-video="Standard mode">
+            <img src="screenshots/tiling.png" loading="lazy" alt="Standard mode">
+            <span class="button"><svg><use href="#play"/></svg><span>Watch Standard</span></span>
+          </a>
+          <p class="note">Mosaic, Scroll and Canvas are experimental.</p>
+        </div>
+      </div>
+    </div>
+  </section>
+  <section class="wrap block" id="features">
+    <div class="kicker">Desktop features</div>
+    <h2>See Seatwave in action.</h2>
+    <div class="clips">
+      <a href="media/features/tabs.mp4" data-video="Window tabs"><img loading="lazy" src="screenshots/window-tabs.png" alt=""><h3>Window tabs</h3><span>Drag one title bar onto another to stack apps.</span></a>
+      <a href="media/features/overview.mp4" data-video="Workspace overview"><img loading="lazy" src="screenshots/overview.png" alt=""><h3>Workspace overview</h3><span>Find a window across workspaces with Meta+W.</span></a>
+      <a href="media/features/panels.mp4" data-video="Custom panels"><img loading="lazy" src="screenshots/panels.png" alt=""><h3>Custom panels</h3><span>Choose widgets and layouts for each display.</span></a>
+      <a href="media/features/grouping.mp4" data-video="Magnetic groups"><img loading="lazy" src="screenshots/grouping.png" alt=""><h3>Magnetic groups</h3><span>Link neighboring windows and move them together.</span></a>
+      <a href="media/features/activities.mp4" data-video="Saved activities"><img loading="lazy" src="screenshots/activity-preview.png" alt=""><h3>Saved activities</h3><span>Save a layout and return to it later.</span></a>
+      <a href="media/features/touchpad.mp4" data-video="Touchpad gestures"><img loading="lazy" src="screenshots/touchpad.png" alt=""><h3>Touchpad gestures</h3><span>Switch workspaces or pan the canvas with a swipe.</span></a>
+    </div>
+  </section>
+  <section class="band" id="install">
+    <div class="wrap split">
+      <div><div class="kicker">Installation</div><h2>Get Seatwave.</h2>
+        <p>Use River 0.5.x on Linux. Start with the guide for your distribution.</p>
+        <div class="distros">
+          <a href="https://github.com/Mandarancio/seatwave#arch-linux">Arch Linux ↗</a>
+          <a href="https://github.com/Mandarancio/seatwave#fedora">Fedora ↗</a>
+          <a href="https://github.com/Mandarancio/seatwave#debian-and-ubuntu">Debian / Ubuntu ↗</a>
+        </div>
+      </div>
+      <div>
+        <div class="terminal">
+          <div>Terminal <button id="copy" aria-live="polite">Copy commands</button></div>
+          <pre><code>git clone https://github.com/Mandarancio/seatwave.git
+cd seatwave
+./install.sh --print-deps
+./install.sh --setup</code></pre>
+        </div>
+        <p class="note">Setup uses sudo for packages and performs a full system update on Arch. Debian and Ubuntu need River installed separately.</p>
+        <a class="link" href="https://github.com/Mandarancio/seatwave#build-and-launch">Launch your first session ↗</a>
+      </div>
+    </div>
+  </section>
+</main>
+<footer class="wrap"><a class="brand" href="#top"><img src="mark.svg" alt="" width="28" height="26">Seatwave</a><a href="https://github.com/Mandarancio/seatwave#readme">Documentation</a><a href="https://github.com/Mandarancio/seatwave/blob/main/ROADMAP.md">Roadmap</a><a href="https://github.com/Mandarancio/seatwave/blob/main/LICENSE">GPL-3.0</a></footer>
+<dialog aria-labelledby="video-title">
+  <div><h3 id="video-title"></h3><button aria-label="Close video">×</button></div>
+  <video controls muted playsinline></video>
+</dialog>
+</body>
+</html>
