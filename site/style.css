@@ -162,3 +162,8 @@ body:has(dialog[open]) { overflow: hidden }
   html { scroll-behavior: smooth }
   .button, .choices button { transition: background .2s, border-color .2s }
 }
+#chapters { background: #192940; border: 1px solid var(--line); padding: 6px; border-radius: 6px; font: inherit; font-size: 14px; margin-left: auto }
+@media (max-width: 560px) {
+  dialog div:has(select:not([hidden])) { flex-wrap: wrap }
+  #chapters { width: 100%; order: 3 }
+}

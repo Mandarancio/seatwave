@@ -5,11 +5,11 @@ It provides a stacking desktop with independent keyboard focus
 for up to six named mouse and keyboard pairs. Everyone shares the same applications,
 files, workspace layout and session lock. Use it with trusted participants.
 
-[Project website](https://mandarancio.github.io/seatwave/) · [Install](#install-and-start) · [Debian and Ubuntu](#debian-and-ubuntu) · [Arch Linux](#arch-linux) · [Fedora](#fedora) · [Build and launch](#build-and-launch) · [X11 apps](#run-x11-apps) · [Panels](#configure-panels) · [Seats](#pair-devices) · [Displays](#arrange-displays) · [Roadmap](ROADMAP.md)
+[Project website](https://mandarancio.github.io/seatwave/) · [Handbook](https://mandarancio.github.io/seatwave/wiki/) · [Install](#install-and-start) · [Debian and Ubuntu](#debian-and-ubuntu) · [Arch Linux](#arch-linux) · [Fedora](#fedora) · [Build and launch](#build-and-launch) · [X11 apps](#run-x11-apps) · [Panels](#configure-panels) · [Seats](#pair-devices) · [Displays](#arrange-displays) · [Roadmap](ROADMAP.md)
 
 [![Two seats type in separate windows, drag them simultaneously and exchange focus](media/seatwave.webp)](media/seatwave.mp4?raw=true)
 
-**[Watch the desktop walkthrough](media/seatwave.mp4?raw=true)** · 4 min 43 s · MP4 · 1440 × 900 · Silent with on-screen instructions
+**[Watch the desktop walkthrough](media/seatwave.mp4?raw=true)** · 5 min 41 s · MP4 · 1440 × 900 · Silent with on-screen instructions
 
 The preview shows two virtual keyboards and pointers driving independent seats
 in a nested River session. The full video includes 12 chapters. The swipes replay simulated
@@ -22,16 +22,16 @@ three-finger input through Seatwave’s gesture handler.
 | --- | --- |
 | 0:00 | Type, move windows and exchange focus on two seats |
 | 0:20 | Pair a keyboard and mouse in Settings |
-| 0:28 | Launch apps, stack tabs, tile and link windows |
-| 0:55 | Swipe horizontally with three fingers, Ctrl-drag to another workspace and search the map |
-| 1:14 | Save an activity, undo a move and restore a layout |
-| 1:32 | Choose a window mode |
-| 1:37 | Swap windows in Mosaic and see overflow move to a new workspace |
-| 2:07 | Stack tabs, split columns, resize rows and swipe vertically in Scroll |
-| 2:50 | Watch Canvas fill nearby gaps, then pan, rearrange previews and zoom to fit |
-| 3:39 | Change the wallpaper and add a panel |
-| 3:52 | Configure defaults, gestures, displays, power and keybindings |
-| 4:15 | Use panel controls, notifications and the shared lock |
+| 0:28 | Launch apps, stack tabs, tile and link windows, then open a parent-centered dialog |
+| 1:02 | Swipe horizontally with three fingers, Ctrl-drag to another workspace and search the map |
+| 1:21 | Save an activity, undo a move and restore a layout |
+| 1:39 | Choose a window mode |
+| 1:43 | Swap windows in Mosaic and see overflow move to a new workspace |
+| 2:14 | Stack tabs, split columns, resize rows and swipe vertically in Scroll |
+| 2:57 | Explore Canvas placement and the live map, then swipe, zoom, maximize and resize linked tabs |
+| 4:24 | Change the wallpaper and add a panel |
+| 4:37 | Configure defaults, gestures, displays, power and keybindings |
+| 5:00 | Use the power menu, panel controls, notifications and shared lock |
 
 </details>
 
@@ -590,13 +590,15 @@ To reset a bad profile, rename that file before starting River.
 
 ## Power management
 
-[▶ Configure sleep, lid and battery settings](media/features/power.mp4?raw=true) · 0:07
+[▶ Configure sleep and battery settings, then open the power menu](media/features/power.mp4?raw=true) · 0:20
 
 Open **Apps → Power** or click the power button beside the lock on the
 default panel. Choose **Lock**, **Suspend**, **Hibernate**, **Log out**,
 **Reboot** or **Shut down**. Log out, reboot and shutdown ask for confirmation
 because they end the session for every seat. Use **Cancel** or **Esc** to
 dismiss the dialog. Sleep options depend on system support.
+
+[▶ Open the power menu from Apps or the panel](media/features/power-menu.mp4?raw=true) · 0:13
 
 ![Power dialog with six actions and Cancel selected](screenshots/power-menu.png)
 
@@ -720,6 +722,7 @@ Meta is the Super or Windows key. Shortcuts act on the window focused by your se
 | Meta+W | Search all open windows across workspaces and displays. |
 | Meta+Z | Open the experimental canvas map or visit its centre. |
 | Meta+Ctrl+Arrow | Pan the canvas by half a screen. |
+| Meta+= / Meta+minus / Meta+0 | Zoom the Canvas desktop in, out or back to its original scale. |
 | Alt+Tab / Alt+Shift+Tab | Cycle forward or backward through windows. |
 | Meta+Ctrl+D / Meta+Shift+D | Show or hide the desktop. |
 | Meta+1…9 / Meta+Shift+1…9 | Select a configured workspace or send the focused window there. |
@@ -770,7 +773,7 @@ Meta+Shift+D = hide-desktop
 
 ## Standard mode
 
-[▶ Place, tab, tile and group windows](media/features/standard.mp4?raw=true) · 0:20
+[▶ Place, tab, tile and group windows, then open a dialog](media/features/standard.mp4?raw=true) · 0:26
 
 [![Windows forming a tab stack and switching tabs in Standard mode](media/features/standard.webp)](media/features/standard.mp4?raw=true)
 
@@ -784,6 +787,8 @@ it chooses a position that reduces overlap.
 In every window mode, dialogs open centered over the parent window identified
 by the application. They float above the layout and can be moved afterwards.
 Canvas pans if needed to show the dialog. Other modes keep it inside the work area.
+
+[▶ Open a dialog over a tiled window](media/features/dialogs.mp4?raw=true) · 0:07
 
 ![A dialog centered over its parent in the right tile](screenshots/dialog-parent.png)
 
@@ -1026,9 +1031,11 @@ and [MosaicWM](https://github.com/CleoMenezesJr/MosaicWM).
 
 ## Experimental canvas
 
-[▶ Pan the desktop and rearrange windows on the live map](media/features/canvas.mp4?raw=true) · 0:49
+[▶ Explore the desktop, live map and linked windows](media/features/canvas.mp4?raw=true) · 1:27
 
-[![Dragging window previews and zooming the Canvas map](media/features/canvas.webp)](media/features/canvas.mp4?raw=true)
+[▶ Jump to edge dragging, three-finger panning, zoom, maximize and tab groups](media/features/canvas-actions.mp4?raw=true) · 0:38
+
+[![Maximizing and restoring a window on the Canvas](media/features/canvas.webp)](media/features/canvas.mp4?raw=true)
 
 Enable **Settings → Window modes → Canvas**. Turn **Show grid and snap windows**
 off for [free placement](screenshots/canvas-free.png) and a clear background on the desktop and map. Turn it

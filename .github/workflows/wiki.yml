@@ -1,0 +1,25 @@
+name: Initialize Seatwave wiki
+on:
+  gollum:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  initialize:
+    if: github.repository == 'Mandarancio/seatwave' && (github.event_name == 'workflow_dispatch' || github.event.pages[0].action == 'created')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Populate the initial Home page and add the guides
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh auth setup-git
+          git clone "https://github.com/$GITHUB_REPOSITORY.wiki.git" "$RUNNER_TEMP/wiki"
+          git -C "$RUNNER_TEMP/wiki" config user.name 'github-actions[bot]'
+          git -C "$RUNNER_TEMP/wiki" config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          .github/scripts/seed-wiki.sh "$RUNNER_TEMP/wiki"

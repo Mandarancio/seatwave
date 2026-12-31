@@ -59,11 +59,19 @@ for (const mode of modes) {
 }
 
 const player = dialog.querySelector('video');
+const chapters = document.querySelector('#chapters');
+chapters.onchange = () => {
+  if (chapters.value === '') return;
+  player.currentTime = Number(chapters.value);
+  chapters.value = '';
+  player.play().catch(() => {});
+};
 for (const link of document.querySelectorAll('[data-video]')) {
   link.onclick = event => {
     if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey || !dialog.showModal) return;
     event.preventDefault();
     dialog.querySelector('h3').textContent = link.dataset.video;
+    chapters.hidden = !link.hasAttribute('data-tour');
     player.src = link.href;
     dialog.showModal();
     syncDemo();

@@ -36,7 +36,7 @@
       <p>Seatwave is a multi-seat desktop for River on Wayland. Up to six people can type, click and move windows at the same time.</p>
       <div class="actions">
         <a class="button primary" href="#install">Get started <svg class="arrow" viewBox="0 0 24 24"><use href="#next"/></svg></a>
-        <a class="button" href="media/seatwave.mp4" data-video="Seatwave walkthrough"><svg><use href="#play"/></svg>Watch tour <small>4:43</small></a>
+        <a class="button" href="media/seatwave.mp4" data-tour data-video="Seatwave walkthrough"><svg><use href="#play"/></svg>Watch tour <small>5:41</small></a>
       </div>
       <div class="cursor first" aria-hidden="true"><svg><use href="#pointer"/></svg><b>Seat 1</b></div>
       <div class="cursor second" aria-hidden="true"><svg><use href="#pointer"/></svg><b>Seat 2</b></div>
@@ -69,7 +69,7 @@
           <button aria-pressed="true" data-mode="standard" data-image="tiling"><strong>Standard</strong><span>Float windows freely, snap to edges or tile the screen.</span></button>
           <button aria-pressed="false" data-mode="mosaic" data-image="mosaic"><strong>Mosaic</strong><span>Fill open space automatically. Overflow moves to a new workspace.</span></button>
           <button aria-pressed="false" data-mode="scroll" data-image="scroll"><strong>Scroll</strong><span>Swipe through columns, split rows and stack tabs.</span></button>
-          <button aria-pressed="false" data-mode="canvas" data-image="canvas-growth"><strong>Canvas</strong><span>Spread out on an infinite desktop and find windows on a live map.</span></button>
+          <button aria-pressed="false" data-mode="canvas" data-image="canvas-growth"><strong>Canvas</strong><span>Swipe and zoom across an infinite desktop. Find windows on a live map.</span></button>
         </div>
         <div>
           <a id="example" href="media/features/standard.mp4" data-video="Standard mode">
@@ -85,6 +85,9 @@
     <div class="kicker">Desktop features</div>
     <h2>See Seatwave in action.</h2>
     <div class="clips">
+      <a href="media/features/canvas-actions.mp4" data-video="Canvas navigation and groups"><img loading="lazy" src="screenshots/canvas-group.png" alt=""><h3>Canvas navigation</h3><span>Swipe, zoom and maximize a window, then resize a linked tab stack.</span></a>
+      <a href="media/features/dialogs.mp4" data-video="Dialog placement"><img loading="lazy" src="screenshots/dialog-parent.png" alt=""><h3>Dialog placement</h3><span>Open a dialog over its parent without disturbing the tiles.</span></a>
+      <a href="media/features/power-menu.mp4" data-video="Power menu"><img loading="lazy" src="screenshots/power-menu.png" alt=""><h3>Power menu</h3><span>Open session controls from Apps or the panel and review a shutdown request.</span></a>
       <a href="media/features/tabs.mp4" data-video="Window tabs"><img loading="lazy" src="screenshots/window-tabs.png" alt=""><h3>Window tabs</h3><span>Drag one title bar onto another to stack apps.</span></a>
       <a href="media/features/overview.mp4" data-video="Workspace overview"><img loading="lazy" src="screenshots/overview.png" alt=""><h3>Workspace overview</h3><span>Find a window across workspaces with Meta+W.</span></a>
       <a href="media/features/panels.mp4" data-video="Custom panels"><img loading="lazy" src="screenshots/panels.png" alt=""><h3>Custom panels</h3><span>Choose widgets and layouts for each display.</span></a>
@@ -112,14 +115,30 @@ cd seatwave
 ./install.sh --setup</code></pre>
         </div>
         <p class="note">Setup uses sudo for packages and performs a full system update on Arch. Debian and Ubuntu need River installed separately.</p>
-        <a class="link" href="https://github.com/Mandarancio/seatwave#build-and-launch">Launch your first session ↗</a>
+        <a class="link" href="wiki/Installation.html">Launch your first session ↗</a>
       </div>
     </div>
   </section>
 </main>
-<footer class="wrap"><a class="brand" href="#top"><img src="mark.svg" alt="" width="28" height="26">Seatwave</a><a href="https://github.com/Mandarancio/seatwave#readme">Documentation</a><a href="https://github.com/Mandarancio/seatwave/blob/main/ROADMAP.md">Roadmap</a><a href="https://github.com/Mandarancio/seatwave/blob/main/LICENSE">GPL-3.0</a></footer>
+<footer class="wrap"><a class="brand" href="#top"><img src="mark.svg" alt="" width="28" height="26">Seatwave</a><a href="wiki/">Handbook</a><a href="https://github.com/Mandarancio/seatwave/blob/main/ROADMAP.md">Roadmap</a><a href="https://github.com/Mandarancio/seatwave/blob/main/LICENSE">GPL-3.0</a></footer>
 <dialog aria-labelledby="video-title">
-  <div><h3 id="video-title"></h3><button aria-label="Close video">×</button></div>
+  <div><h3 id="video-title"></h3>
+  <select id="chapters" aria-label="Jump to chapter" hidden>
+    <option value="">Jump to chapter</option>
+    <option value="0.000000">Independent seats</option>
+    <option value="20.433000">Pairing devices</option>
+    <option value="28.833000">Apps and windows</option>
+    <option value="62.467000">Workspaces and search</option>
+    <option value="81.633000">Saved activities</option>
+    <option value="99.600000">Window modes</option>
+    <option value="103.867000">Mosaic</option>
+    <option value="134.600000">Scroll</option>
+    <option value="177.100000">Canvas</option>
+    <option value="264.067000">Appearance and panels</option>
+    <option value="277.267000">Desktop settings</option>
+    <option value="299.967000">Panel controls</option>
+  </select>
+  <button aria-label="Close video">×</button></div>
   <video controls muted playsinline></video>
 </dialog>
 </body>

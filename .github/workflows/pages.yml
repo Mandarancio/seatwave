@@ -4,6 +4,7 @@ on:
     branches: [main]
     paths:
       - 'site/**'
+      - 'docs/wiki/**'
       - 'media/**'
       - 'screenshots/**'
       - '.github/workflows/pages.yml'
@@ -28,6 +29,10 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
+      - run: |
+          python3 -m venv "$RUNNER_TEMP/handbook"
+          "$RUNNER_TEMP/handbook/bin/pip" install Markdown==3.8.2
+          echo "$RUNNER_TEMP/handbook/bin" >> "$GITHUB_PATH"
       - run: ./site/build.sh
       - uses: actions/upload-pages-artifact@v5
       - id: deploy
