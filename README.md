@@ -152,7 +152,7 @@ and the layer-shell bindings ship with
 
 4. On the bottom panel, click **Apps** to open Foot. Click the gear for
    **Settings → Seats**. Pair your devices, then log out and start Seatwave
-   again to apply the assignments. **Apps → Log out → End session?**
+   again to apply the assignments. **Apps → Log out → Log out**
    ends the shared session for everyone.
 
 The optional **Super+Return** and **Super+D** bindings launch Ghostty and
@@ -592,8 +592,16 @@ To reset a bad profile, rename that file before starting River.
 
 [▶ Configure sleep, lid and battery settings](media/features/power.mp4?raw=true) · 0:07
 
-Open **Settings → Power**, choose **Power** in the Apps menu or click the
-panel battery. The **Active** label follows the hardware. Use the selector
+Open **Apps → Power** or click the power button beside the lock on the
+default panel. Choose **Lock**, **Suspend**, **Hibernate**, **Log out**,
+**Reboot** or **Shut down**. Log out, reboot and shutdown ask for confirmation
+because they end the session for every seat. Use **Cancel** or **Esc** to
+dismiss the dialog. Sleep options depend on system support.
+
+![Power dialog with six actions and Cancel selected](screenshots/power-menu.png)
+
+Add or move **Power menu** under **Settings → Panels**. Right-click its
+button to open **Settings → Power**. The **Active** label follows the hardware. Use the selector
 to edit any setup in advance, then click **Apply power settings** to save
 all three in `~/.config/river/power.json`.
 
@@ -771,7 +779,13 @@ to the launching seat’s cursor on its display. Existing windows stay in
 place. The cursor position is captured before focus moves. If there is no
 pointer, placement uses the center of the work area. If the requested size
 won’t fit, JrWM tries a smaller usable size. When the display is full,
-it chooses a position that reduces overlap. Dialogs keep their usual placement.
+it chooses a position that reduces overlap.
+
+In every window mode, dialogs open centered over the parent window identified
+by the application. They float above the layout and can be moved afterwards.
+Canvas pans if needed to show the dialog. Other modes keep it inside the work area.
+
+![A dialog centered over its parent in the right tile](screenshots/dialog-parent.png)
 
 Press Meta+T on one window to fill the work area. Focus a second window
 and press Meta+Shift+Left to put it on the left and move the first to the right.
@@ -1052,14 +1066,19 @@ or restores a group. Standard and Canvas share the magnetic distance setting.
 **Resize and maximize.** Drag a border to move nearby windows along with
 it. Each neighbor keeps its size and its gap from the moving edge. The
 movement continues through the row or column until it reaches open space.
-Dragging a corner can move both rows and columns. **Meta+M** makes room
-on all four sides for a maximized window. Press it again to restore the
-previous positions. Overlapping windows, paused neighbors and windows
-being moved by another seat stay independent.
+Dragging a corner can move both rows and columns. **Meta+M** resizes the window
+to fill the usable screen, moving neighbors just as a border drag would.
+It stays on the canvas when you pan or change focus. Press **Meta+M**
+again to restore its previous size, or drag an edge to choose a new size.
+Overlapping windows, paused neighbors and windows being moved by another
+seat stay independent.
+
+![Focus moved left to Notes while Drafts kept its expanded size](screenshots/canvas-maximize.png)
 
 Use **Meta+Arrow** to focus the nearest window in that direction. The
 viewport brings the entire frame into view with up to 32 px of space at
-the edge. Maximized windows stay flush with the work area. Drag an empty part of the wallpaper to pan directly, or use **Meta+Ctrl+Arrow** to
+the edge. A screen-sized window fits flush when focused. Drag an empty
+part of the wallpaper to pan directly, or use **Meta+Ctrl+Arrow** to
 move half a screen at a time. Panning affects only that display. The light
 dots track the canvas while the wallpaper moves more slowly behind them.
 Desktop shortcuts stay in place.
@@ -1070,9 +1089,26 @@ Minimized windows and windows without a usable capture show an [icon](screenshot
 title where space permits. Captures are released when no view needs them
 or the session locks.
 
-Zoom is limited to the [map](screenshots/canvas-zoom.png). The desktop keeps its configured display scale
-and applications keep their own layout. Desktop zoom and individual window
-scaling are [on hold](ROADMAP.md#canvas-navigation).
+**[Experimental desktop zoom](screenshots/canvas-display-zoom.png).** Press **Meta+=** or **Meta+plus** to zoom
+in, **Meta+minus** to zoom out and **Meta+0** to reset. With a custom
+shortcut file, use **Meta+P** and search for “zoom”, or add these bindings
+in **Settings → Edit config**.
+
+```ini
+Meta+equal = canvas-zoom-in
+Meta+plus = canvas-zoom-in
+Meta+minus = canvas-zoom-out
+Meta+0 = canvas-zoom-reset
+```
+
+Seatwave uses `wlr-randr` to change the focused display’s scale temporarily
+in 12.5% steps, from 75% to 150% of its starting scale. Everyone on that
+display sees the change. The panel compensates for scaling. Applications
+may redraw or adjust their size. Reset before editing display settings.
+Leaving Canvas also restores the original scale.
+
+[Map zoom](screenshots/canvas-zoom.png) stays independent of display scale.
+Use it for continuous scrolling and pinch gestures.
 
 ![Canvas map with live previews of two terminals and Settings](screenshots/canvas.png)
 

@@ -149,6 +149,7 @@ class WindowModes(Page):
                 ("Meta + arrows", "Focus the nearest window"),
                 ("Meta + Z", "Open the live window map"),
                 ("Swipe or Meta + Ctrl + arrows", "Pan the desktop"),
+                ("Meta + = / − / 0", "Zoom desktop in, out or reset"),
                 ("Scroll  /  drag", "Zoom the map or move a window"),
                 ("Drag the background", "Pan the desktop or map"),
                 ("G  /  0", "Arrange in a grid or fit all windows"),

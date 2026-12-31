@@ -41,7 +41,8 @@ enum Action {
 	LAUNCH,
 	LOCK,
 	POWER,
-	LOGOUT,
+	POWER_PICK,
+	POWER_RUN,
 	CANCEL,
 	TILE,
 	SPACE_PAGE,
@@ -519,7 +520,7 @@ static void window_control(struct Surface *s, cairo_t *cr, struct Window *w,
 	cairo_save(cr);
 	cairo_translate(cr, x + width / 2, y + (s->adwaita ? ADWAITA_CENTER : (FRAME + height) / 2));
 	if (s->adwaita) {
-		adwaita_control(cr, action, hot, s->seats != 0, w->snap == MAXIMIZE);
+		adwaita_control(cr, action, hot, s->seats != 0, is_maximized(w));
 		cairo_restore(cr);
 		return;
 	}
@@ -554,7 +555,7 @@ static void window_control(struct Surface *s, cairo_t *cr, struct Window *w,
 	} else if (action == MINIMIZE) {
 		cairo_move_to(cr, -half, s->window ? 1 : 2);
 		cairo_line_to(cr, half, s->window ? 1 : 2);
-	} else if (w->snap == MAXIMIZE) {
+	} else if (is_maximized(w)) {
 		if (s->window)
 			cairo_scale(cr, 1.25, 1.25);
 		cairo_rectangle(cr, -4, -2, 6, 6);
@@ -851,7 +852,7 @@ void render_frame(struct Window *w) {
 		if ((!header || (s->tab_signature == signature && s->adwaita == adwaita)) && s->tabbed == !!w->stack_id && s->fixed == fixed_size(w) &&
 		    s->width == r.width && s->height == r.height && s->seats == seats &&
 		    s->shadow == shadow && s->paired == (w->group && !w->pair_paused) &&
-		    (!header || (s->maximized == (w->snap == MAXIMIZE) && s->caption &&
+		    (!header || (s->maximized == is_maximized(w) && s->caption &&
 				 !strcmp(s->caption, title(w)))))
 			continue;
 		s->seats = seats;
@@ -863,7 +864,7 @@ void render_frame(struct Window *w) {
 		s->tab_signature = signature;
 		if (header) {
 			s->adwaita = adwaita;
-			s->maximized = w->snap == MAXIMIZE;
+			s->maximized = is_maximized(w);
 			free(s->caption);
 			s->caption = strdup(title(w));
 		}
@@ -989,6 +990,61 @@ struct Rect launcher_rect(struct Output *o, int width, int height) {
 	int y = o->menu_panel < 0 ? (height-h)/2 :
 	        o->panels[o->menu_panel].top ? gap : height-h-gap;
 	return (struct Rect){x, y, w, h};
+}
+
+enum PowerChoice { P_LOCK, P_SUSPEND, P_HIBERNATE, P_LOGOUT, P_REBOOT, P_SHUTDOWN };
+static const struct {
+	const char *name, *icon, *command;
+} power_choices[] = {
+	[P_LOCK] = {"Lock", "", NULL},
+	[P_SUSPEND] = {"Suspend", "", "suspend"},
+	[P_HIBERNATE] = {"Hibernate", "", "hibernate"},
+	[P_LOGOUT] = {"Log out", "", NULL},
+	[P_REBOOT] = {"Reboot", "", "reboot"},
+	[P_SHUTDOWN] = {"Shut down", "", "poweroff"},
+};
+
+static void render_power(struct Output *o, struct Surface *s, struct Rect b) {
+	int choice = o->power_confirm;
+	bool confirm = choice >= P_LOGOUT;
+	int width = 460, height = confirm ? 168 : 312;
+	double scale = MIN(1., MIN((double)b.width/width, (double)b.height/height))/(o->ui_scale ?: 1.);
+	int dw = MAX(1, round(width*scale)), dh = MAX(1, round(height*scale));
+	destination(s, dw, dh);
+	river_node_v1_set_position(s->node, b.x+(o->windowed.width-dw)/2, b.y+(o->windowed.height-dh)/2);
+	river_node_v1_place_top(s->node);
+	cairo_t *cr = begin(s, width, height, 0);
+	cairo_set_operator(cr, CAIRO_OPERATOR_CLEAR);
+	cairo_paint(cr);
+	cairo_set_operator(cr, CAIRO_OPERATOR_OVER);
+	box(cr, 0, 0, width, height, 18, 0x536785);
+	box(cr, 1, 1, width-2, height-2, 17, 0x151d2e);
+	g_autofree char *heading = confirm ? g_strdup_printf("%s?", power_choices[choice].name) : g_strdup("Power");
+	styled_label(cr, heading, 20, 32, width-40, 0xf1f5ff, true, "Sans Bold 20px");
+	label(cr, confirm ? "All seats will lose this session. Save your work first." :
+	      "These actions affect everyone using this computer.", 16, 59, width-32, 0xb5c4db, true);
+	if (!confirm) {
+		for (int i = 0; i < G_N_ELEMENTS(power_choices); i++) {
+			struct Rect r = {20+i%3*142, 82+i/3*86, 136, 80};
+			bool hot = target(s, r, POWER_PICK, i) || o->selection == i;
+			box(cr, r.x, r.y, r.width, r.height, 12, hot ? 0x32527c : 0x222e43);
+			styled_label(cr, power_choices[i].icon, r.x, r.y+26, r.width,
+			             i == P_SHUTDOWN ? 0xff9f9f : 0xa2caff, true, "Sans 21px");
+			label(cr, power_choices[i].name, r.x, r.y+57, r.width, 0xf1f5ff, true);
+		}
+	}
+	struct Rect cancel = {20, height-54, confirm ? 205 : 420, 36};
+	bool hot = o->selection == s->count;
+	hot |= target(s, cancel, CANCEL, 0);
+	box(cr, cancel.x, cancel.y, cancel.width, cancel.height, 10, hot ? 0x3268b7 : 0x283850);
+	label(cr, "Cancel", cancel.x, cancel.y+18, cancel.width, 0xffffff, true);
+	if (confirm) {
+		struct Rect r = {235, cancel.y, 205, 36};
+		hot = target(s, r, POWER_RUN, choice) || o->selection == 1;
+		box(cr, r.x, r.y, r.width, r.height, 10, hot ? 0xba4855 : 0x8c3544);
+		label(cr, power_choices[choice].name, r.x, r.y+18, r.width, 0xffffff, true);
+	}
+	commit(s, cr);
 }
 
 static void render_launcher(struct Output *o, struct Surface *s, struct Rect b) {
@@ -1123,8 +1179,7 @@ static void render_launcher(struct Output *o, struct Surface *s, struct Rect b) 
 	}
 	button(s, cr, width-264, bottom, 74, "Power", POWER, NULL, 0, 0x283850);
 	button(s, cr, width-188, bottom, 66, "Lock", LOCK, NULL, 0, 0x283850);
-	button(s, cr, width-120, bottom, 108, o->confirm_exit ? "End session?" : "Log out",
-	       LOGOUT, NULL, 0, o->confirm_exit ? 0x913d50 : 0x493040);
+	button(s, cr, width-120, bottom, 108, "Log out", POWER_PICK, NULL, P_LOGOUT, 0x493040);
 	commit(s, cr);
 }
 
@@ -1138,6 +1193,7 @@ void window_menu(struct Window *w, struct Seat *seat, int x, int y) {
 			other->menu_open = false;
 	o->menu_seat = seat;
 	o->menu_window = w;
+	o->power_menu = false;
 	o->menu_open = true;
 	o->menu_panel = -1;
 	o->menu_x = pixels(o, x-o->windowed.x);
@@ -1254,6 +1310,10 @@ static void render_menu(struct Output *o) {
 	b.width = pixels(o, b.width);
 	b.height = pixels(o, b.height);
 	struct Window *w = o->menu_window;
+	if (o->power_menu) {
+		render_power(o, s, b);
+		return;
+	}
 	if (!w) {
 		render_launcher(o, s, b);
 		return;
@@ -1292,7 +1352,7 @@ static void render_menu(struct Output *o) {
 	menu_row(s, cr, y, w->minimized ? UNMINIMIZE : MINIMIZE, w->minimized ? "Show window" : "Minimize");
 	if (!fixed) {
 		y += 34;
-		menu_row(s, cr, y, ZOOM, w->snap == MAXIMIZE ? "Restore window" : "Maximize");
+		menu_row(s, cr, y, ZOOM, is_maximized(w) ? "Restore window" : "Maximize");
 	}
 	menu_row(s, cr, y+34, FULL, "Full screen");
 	y += 68;
@@ -1440,6 +1500,8 @@ static void render_panel(struct Output *o, int index) {
 				widgets[count++] = (struct Widget){DESKTOP, 38, side, ""};
 			} else if (!strcmp(key, "custom/settings")) {
 				widgets[count++] = (struct Widget){SETTINGS, 38, side, ""};
+			} else if (!strcmp(key, "custom/power")) {
+				widgets[count++] = (struct Widget){POWER, 38, side, ""};
 			} else if (!strcmp(key, "custom/lock")) {
 				widgets[count++] = (struct Widget){LOCK, 38, side, ""};
 			} else {
@@ -1543,6 +1605,8 @@ static void render_tip(struct Output *o) {
 			const char *text = NULL;
 			if (b.action == STATUS)
 				text = field(s->items[j], "tip");
+			else if (b.action == POWER)
+				text = "Power menu · Right-click for power settings";
 			else if (b.action == DESKTOP)
 				text = has_visible_windows(o) ? "Show desktop" : "Hide desktop";
 			else if (b.action == SWITCH_SPACE)
@@ -2298,7 +2362,7 @@ static void overview_press(struct Seat *seat, uint32_t code, uint32_t state) {
 			w->minimized = w->desktop_hidden = false;
 			w->raise = true;
 			if (button->action == ZOOM)
-				set_snap(w, w->snap == MAXIMIZE ? FREE : MAXIMIZE);
+				set_snap(w, is_maximized(w) ? FREE : MAXIMIZE);
 			break;
 		case CLOSE:
 			w->close = true;
@@ -2580,7 +2644,7 @@ void desktop_render(void) {
 	}
 	struct Output *o;
 	wl_list_for_each(o, &wm.outputs, link) {
-		if (o->menu_window && (o->menu_window->space != o->active || wm.locked)) {
+		if (wm.locked || (o->menu_window && o->menu_window->space != o->active)) {
 			o->menu_open = false;
 			o->menu_window = NULL;
 		}
@@ -2718,6 +2782,11 @@ void set_desktop_visible(struct Output *o, bool visible) {
 
 static void click(struct Seat *seat, struct Output *o, struct Button b, bool right) {
 	struct Window *w = b.window;
+	if (wm.locked || (o && o->menu_open && o->power_menu && o->menu_seat != seat))
+		return;
+	if (b.action == POWER_RUN && (!o || !o->menu_open || !o->power_menu ||
+	    b.value != o->power_confirm || b.value < P_LOGOUT))
+		return;
 	wm.last_seat = seat;
 	if (o && seat->focused != o->active) {
 		seat->focused = o->active;
@@ -2735,9 +2804,9 @@ static void click(struct Seat *seat, struct Output *o, struct Button b, bool rig
 			if (other != o && other->menu_seat == seat)
 				other->menu_open = false;
 		o->menu_seat = seat;
-		o->confirm_exit = false;
-	} else if (o && b.action != LOGOUT) {
-		o->menu_open = o->confirm_exit = false;
+		o->power_menu = false;
+	} else if (o) {
+		o->menu_open = o->power_menu = false;
 		o->menu_window = NULL;
 	}
 	if (w && !right && !seat->op_window)
@@ -2761,7 +2830,7 @@ static void click(struct Seat *seat, struct Output *o, struct Button b, bool rig
 		break;
 	case TILE:
 		seat_focus_window(seat, w);
-		if (!mosaic && w->snap == MAXIMIZE && w->return_to_tile)
+		if (!mosaic && is_maximized(w) && w->return_to_tile)
 			w->return_to_tile = false;
 		if (!mosaic && w->snap != FREE)
 			set_snap(w, FREE);
@@ -2784,7 +2853,7 @@ static void click(struct Seat *seat, struct Output *o, struct Button b, bool rig
 	case ZOOM:
 	case SNAP:
 		seat_focus_window(seat, w);
-		set_snap(w, b.action == SNAP ? b.value : w->snap == MAXIMIZE ? FREE : MAXIMIZE);
+		set_snap(w, b.action == SNAP ? b.value : is_maximized(w) ? FREE : MAXIMIZE);
 		break;
 	case SEARCH:
 		break;
@@ -2799,7 +2868,6 @@ static void click(struct Seat *seat, struct Output *o, struct Button b, bool rig
 		o->query[0] = 0;
 		o->menu_open = !o->menu_open || o->menu_window;
 		o->menu_window = NULL;
-		o->confirm_exit = false;
 		if (o->menu_open)
 			load_apps();
 		break;
@@ -2822,7 +2890,6 @@ static void click(struct Seat *seat, struct Output *o, struct Button b, bool rig
 		break;
 	case PAGE:
 		o->app_page += b.value;
-		o->confirm_exit = false;
 		break;
 	case SWITCH_SPACE:
 		cycle_workspace(seat, right ? -1 : b.value);
@@ -2842,12 +2909,27 @@ static void click(struct Seat *seat, struct Output *o, struct Button b, bool rig
 		binding_spawn(seat, (union Arg){.v = (char *[]){"seatwave-lock", NULL}});
 		break;
 	case POWER:
-		binding_spawn(seat, (union Arg){.v = (char *[]){"seatwave-settings", "--power", NULL}});
-		break;
-	case LOGOUT:
-		if (o->confirm_exit)
+	case POWER_PICK:
+	case POWER_RUN:
+		if (right) {
+			binding_spawn(seat, (union Arg){.v = (char *[]){"seatwave-settings", "--power", NULL}});
+		} else if (b.action == POWER || (b.action == POWER_PICK && b.value >= P_LOGOUT)) {
+			struct Output *other;
+			wl_list_for_each(other, &wm.outputs, link)
+				if (other != o && other->menu_seat == seat)
+					other->menu_open = false;
+			o->power_menu = o->menu_open = true;
+			o->menu_seat = seat;
+			o->menu_panel = -1;
+			o->power_confirm = b.action == POWER ? -1 : b.value;
+			o->selection = b.action == POWER ? G_N_ELEMENTS(power_choices) : 0;
+		} else if (b.value == P_LOGOUT) {
 			binding_exit(seat, (union Arg){0});
-		o->confirm_exit = true;
+		} else if (b.value == P_LOCK) {
+			binding_spawn(seat, (union Arg){.v = (char *[]){"seatwave-lock", NULL}});
+		} else {
+			binding_spawn(seat, (union Arg){.v = (char *[]){"seatwave-power", (char *)power_choices[b.value].command, NULL}});
+		}
 		break;
 	case LAUNCH:
 		start_app(seat, apps->pdata[b.value]);
@@ -3113,7 +3195,7 @@ static void pressed(void *data, struct wl_pointer *p, uint32_t serial, uint32_t 
 		}
 		if (b.action == STATUS)
 			status_click(seat, s->items[index], code == BTN_RIGHT ? "right" : "click");
-		else if (code == BTN_LEFT || b.action == TASK || b.action == SETTINGS || b.action == SWITCH_SPACE)
+		else if (code == BTN_LEFT || b.action == TASK || b.action == SETTINGS || b.action == POWER || b.action == SWITCH_SPACE)
 			click(seat, s->output, b, code == BTN_RIGHT);
 		return;
 	}
@@ -3261,6 +3343,22 @@ static void key(void *data, struct wl_keyboard *keys, uint32_t serial, uint32_t 
 	if (sym == XKB_KEY_Escape) {
 		o->menu_open = false;
 		o->menu_window = NULL;
+	} else if (o->power_menu) {
+		struct Surface *s = o->menu;
+		int count = o->power_confirm < 0 ? G_N_ELEMENTS(power_choices)+1 : 2;
+		if (!s || s->count != count)
+			return;
+		int step = count == 2 ? 1 : 3;
+		if (sym == XKB_KEY_Left || sym == XKB_KEY_ISO_Left_Tab)
+			o->selection = (o->selection+count-1)%count;
+		else if (sym == XKB_KEY_Right || sym == XKB_KEY_Tab)
+			o->selection = (o->selection+1)%count;
+		else if (sym == XKB_KEY_Up)
+			o->selection = o->selection < step ? count-1 : o->selection-step;
+		else if (sym == XKB_KEY_Down)
+			o->selection = o->selection == count-1 ? 0 : MIN(count-1, o->selection+step);
+		else if (sym == XKB_KEY_Return || sym == XKB_KEY_KP_Enter || sym == XKB_KEY_space)
+			click(seat, o, s->buttons[o->selection], false);
 	} else if (o->menu_window) {
 		struct Surface *s = o->menu;
 		if (!s || !s->count)

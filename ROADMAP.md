@@ -124,7 +124,8 @@ panning across displays. Independent views on one screen remain open research.
 - [x] Keep the dragged window under the pointer while the canvas pans.
 - [x] Allow manual overlap. Fill nearby gaps and grow in all directions without moving existing windows.
 - [ ] Ask Isaac Freund about per-window transforms and input mapping in River. [Email draft](docs/river-window-scaling.eml)
-- [ ] **On hold** Desktop zoom and per-window scaling await protocol guidance. Map zoom remains available.
+- [x] Offer stepped Canvas desktop zoom using temporary output scaling.
+- [ ] **On hold** Independent per-window scaling awaits protocol guidance.
 
 ## Verification
 

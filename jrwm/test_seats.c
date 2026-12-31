@@ -381,6 +381,29 @@ static void test_map_zoom(void) {
 	struct Gesture g = {.fingers = 2, .is_pinch = true, .scale = 1};
 	assert(!pinch_zoom(&g, 0.8) && !canvas_pinch_map(&one, 0.8));
 	canvas_grid = 10;
+	canvas_viewport(&left);
+	canvas_viewport(&right);
+	left.pilot = &two;
+	binding_canvas_zoom(&one, (union Arg){.i=-1});
+	assert(!left.zoom_step);
+	left.pilot = NULL;
+	for (int i = 0; i < 6; i++)
+		binding_canvas_zoom(&one, (union Arg){.i=-1});
+	assert(left.zoom_step == -2 && !right.zoom_step);
+	left.real.width = right.real.x = 1200;
+	left.real.height = 800;
+	canvas_viewport(&left);
+	canvas_viewport(&right);
+	assert(left.ui_scale == 0.75 && local.layout.x == 350 && local.layout.y == 250);
+	assert(local.layout.width == 400 && local.layout.height == 300);
+	assert(remote.layout.x == 1400 && !right.canvas_x && right.ui_scale == 1.);
+	binding_canvas_zoom(&one, (union Arg){0});
+	left.real = left.windowed;
+	right.real = right.windowed;
+	canvas_viewport(&left);
+	canvas_viewport(&right);
+	assert(!left.zoom_base_width && left.ui_scale == 1. && !left.canvas_x && !left.canvas_y);
+	assert(local.layout.x == 200 && local.layout.y == 150 && remote.layout.x == 1100);
 	g.scale = 1;
 	double factor = pinch_zoom(&g, 0.9);
 	factor *= pinch_zoom(&g, 0.5);
@@ -455,6 +478,68 @@ static void test_canvas_growth(int grid) {
 	wl_list_init(&wm.outputs);
 }
 
+static void test_dialog_placement(void) {
+	struct Output left = {.windowed = {-1000, 40, 1000, 700}}, right = {.windowed = {0, 0, 900, 600}};
+	struct Space a = {.output = &left}, b = {.output = &right};
+	left.active = &a;
+	right.active = &b;
+	struct Window parent = {.space = &a, .layout = {-930, 160, 480, 360}, .csd = true};
+	struct Window other = {.space = &b, .layout = {120, 80, 320, 280}};
+	struct Window child = {.space = &b, .origin_pending = true, .has_origin = true};
+	struct Seat one = {.focused = &a}, two = {.focused = &b};
+	wl_list_init(&wm.outputs);
+	wl_list_insert(&wm.outputs, &left.link);
+	wl_list_insert(&wm.outputs, &right.link);
+	wl_list_init(&wm.windows);
+	wl_list_insert(&wm.windows, &parent.link);
+	wl_list_insert(&wm.windows, &other.link);
+	wl_list_insert(&wm.windows, &child.link);
+	wl_list_init(&wm.seats);
+	wl_list_insert(&wm.seats, &one.link);
+	wl_list_insert(&wm.seats, &two.link);
+	seat_focus_window(&one, &parent);
+	seat_focus_window(&two, &other);
+	seat_focus_window(&two, &child);
+	set_dialog_parent(&child, &parent);
+	assert(child.space == &a && child.floating && child.dialog && !child.origin_pending);
+	assert(seat_window(&one) == &child && seat_window(&two) == &other);
+	center_dialog(&child);
+	assert(child.center_pending && child.float_requested);
+	child.float_requested = false;
+	child.layout = (struct Rect){0, 0, 240, 160};
+	center_dialog(&child);
+	assert(child.layout.x == -810 && child.layout.y == 260+titlebar_height/2);
+	assert(!child.center_pending && !parent.floating && parent.layout.x == -930);
+	child.layout.x += 50;
+	center_dialog(&child);
+	assert(child.layout.x == -760); // A later frame must respect manual moves.
+
+	parent.floating = true;
+	child.csd = true;
+	child.layout.width = 800;
+	set_dialog_parent(&child, NULL);
+	set_dialog_parent(&child, &parent);
+	center_dialog(&child);
+	assert(child.layout.x == left.windowed.x+FRAME && child.layout.y == 260);
+
+	canvas_grid = 10;
+	set_dialog_parent(&child, NULL);
+	set_dialog_parent(&child, &parent);
+	center_dialog(&child);
+	assert(child.layout.x == left.windowed.x+FRAME+32);
+	assert(child.layout.x+400 == parent.layout.x+240 && child.layout.y == 260);
+	assert(other.layout.x == 120 && seat_window(&two) == &other);
+	replace_window(&child);
+	assert(seat_window(&one) == &parent);
+	canvas_grid = 0;
+	g_list_free(one.recent);
+	g_list_free(two.recent);
+	wm.last_seat = NULL;
+	wl_list_init(&wm.windows);
+	wl_list_init(&wm.outputs);
+	wl_list_init(&wm.seats);
+}
+
 static void test_canvas_neighbors(void) {
 	struct Output o = {.windowed = {0, 0, 1200, 780}};
 	struct Space space = {.output = &o}, other = {0};
@@ -487,27 +572,46 @@ static void test_canvas_neighbors(void) {
 	seat_focus_window(&b, &w[2]);
 	struct Rect original = w[0].layout;
 	struct Rect larger = {300,300,290,215};
-	canvas_resize(w, larger, false);
+	canvas_resize(w, larger);
 	assert(w[1].layout.x == 610 && w[2].layout.x == 870 && w[2].layout.width == 240);
 	assert(w[4].layout.y == 335+down && w[5].layout.y == 300-down);
 	assert(w[3].layout.x == 40 && w[6].layout.x == 325 && w[7].layout.x == 560 && w[8].layout.x == 560);
-	canvas_resize(w, original, false);
+	canvas_resize(w, original);
 	assert(w[1].layout.x == 560 && w[2].layout.x == 820 && w[4].layout.y == 300+down);
 	b.op_window = &w[1];
-	canvas_resize(w, larger, false);
+	canvas_resize(w, larger);
 	assert(w[1].layout.x == 560 && w[2].layout.x == 820);
-	canvas_resize(w, original, false);
+	canvas_resize(w, original);
 	b.op_window = NULL;
 
 	set_snap(w, MAXIMIZE);
 	assert(w[1].layout.x == 1216 && w[2].layout.x == 1476 && w[3].layout.x == -256);
 	assert(w[4].layout.y == 780+16+titlebar_height && w[5].layout.y == -196);
+	assert(canvas_window(w) && is_maximized(w) && w->snap == FREE);
+	assert(w->layout.x == FRAME && w->layout.y == titlebar_height+FRAME);
+	assert(w->layout.width == 1200-2*FRAME && w->layout.height == 780-titlebar_height-2*FRAME);
+	seat_focus_window(&a, &w[1]);
+	canvas_sync(10);
+	assert(is_maximized(w) && seat_window(&b) == &w[2]);
 	canvas_pan(&space, 30, -10);
+	assert(w->layout.x == FRAME-30 && w->layout.y == titlebar_height+FRAME+10);
 	set_snap(w, FREE);
 	assert(w[0].layout.x == 270 && w[0].layout.y == 310);
 	assert(w[1].layout.x == 530 && w[2].layout.x == 790 && w[3].layout.x == 10);
 	assert(w[4].layout.y == 310+down && w[5].layout.y == 310-down);
 	canvas_pan(&space, -30, 10);
+
+	// A border drag starts at the expanded edge, including client limits.
+	w->max_width = 900;
+	set_snap(w, MAXIMIZE);
+	assert(w->layout.width == 900 && w[1].layout.x == FRAME+900+20);
+	struct Rect narrowed = w->layout;
+	narrowed.width -= 45;
+	canvas_resize(w, narrowed);
+	assert(!is_maximized(w) && w[1].layout.x == FRAME+855+20);
+	canvas_resize(w, original);
+	assert(w[1].layout.x == 560 && w[2].layout.x == 820 && w[3].layout.x == 40);
+	w->max_width = 0;
 
 	w[2].layout.x = 1600; // Only the stack is in magnetic range.
 	stack_window(&w[9], w);
@@ -517,7 +621,7 @@ static void test_canvas_neighbors(void) {
 	seat_focus_window(&a, &w[9]);
 	set_snap(&w[9], MAXIMIZE);
 	binding_tabs(&a, (union Arg){.i=1});
-	assert(seat_window(&a) == w && w->snap == MAXIMIZE && seat_window(&b) == &w[2]);
+	assert(seat_window(&a) == w && is_maximized(w) && canvas_window(w) && seat_window(&b) == &w[2]);
 	set_snap(w, FREE);
 	assert(w[1].layout.x == 556 && same_group(w, &w[1]));
 	canvas_move(w, -300, -60);
@@ -1019,7 +1123,11 @@ static void test_mixed_focus(void) {
 	binding_focus_tile(&a, (union Arg){.i = RIVER_WINDOW_V1_EDGES_RIGHT});
 	assert(seat_window(&a) == &floating && hidden.minimized && !b.warp);
 	canvas_grid = 10;
-	floating.restore = (struct Rect){700, 300, 240, 200};
+	// Directional focus uses the expanded frame, even when the saved
+	// position would put the neighbor on the opposite side.
+	floating.snap = FREE;
+	floating.canvas_restore = (struct Rect){-1000, 300, 240, 200};
+	tile.layout.x = -610;
 	binding_focus_tile(&a, (union Arg){.i = RIVER_WINDOW_V1_EDGES_LEFT});
 	assert(seat_window(&a) == &tile && !tile.floating && a.reveal_focus);
 	canvas_grid = 0;
@@ -1887,6 +1995,7 @@ int main(void) {
 	test_decoration_cursors();
 	test_gestures();
 	test_navigation();
+	test_dialog_placement();
 	test_canvas_neighbors();
 	test_canvas_placement();
 	test_canvas_growth(1);

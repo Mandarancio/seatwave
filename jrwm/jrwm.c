@@ -160,8 +160,8 @@ static void window_handle_closed(void *data, struct river_window_v1 *obj) {
 	wl_list_for_each(other, &wm.windows, link)
 		if (other->canvas_anchor == window)
 			other->canvas_anchor = NULL;
-	if (!tab_neighbor(window, 1))
-		canvas_restore_neighbors(window);
+	if (canvas_grid && window->canvas_restore.width && !tab_neighbor(window, 1))
+		canvas_maximize(window, false);
 	unpair(window);
 	struct Seat *seat;
 	wl_list_for_each(seat, &wm.seats, link) {
@@ -192,15 +192,7 @@ static void window_handle_exit_fullscreen_requested(void *data, struct river_win
 }
 
 static void window_handle_parent(void *data, struct river_window_v1 *obj, struct river_window_v1 *parent) {
-	// From river-window-management-v1: “A surface with a parent set
-	// might be a dialog, file picker, or similar for the parent
-	// window.” Therefore, we treat such windows as floating.
-	struct Window *window = data;
-	window->dialog = parent != NULL;
-	if (parent != NULL)
-		window->floating = true;
-	if (window->floating && !window->layout.width)
-		window->float_requested = true;
+	set_dialog_parent(data, parent ? river_window_v1_get_user_data(parent) : NULL);
 }
 
 static void window_handle_dimensions_hint(void *data, struct river_window_v1 *obj, int32_t min_width, int32_t min_height, int32_t max_width, int32_t max_height) {
@@ -230,12 +222,22 @@ static void window_handle_dimensions(void *data, struct river_window_v1 *obj, in
 	if (window->fullscreen)
 		return;
 	struct Output *o = active_on_output(window->space);
+	window->client_width = width;
+	window->client_height = height;
+	// Terminals may change their logical cell size on a scale transition.
+	// Keep the top left stable and move neighbors with the changed edges.
+	if (window->scale_change_until && canvas_window(window) &&
+	    (width != window->layout.width || height != window->layout.height) &&
+	    g_get_monotonic_time() < window->scale_change_until && !canvas_held(window)) {
+		struct Rect restore = window->canvas_restore;
+		canvas_resize(window, (struct Rect){window->layout.x, window->layout.y, width, height});
+		window->canvas_restore = restore;
+		return;
+	}
 	if (width < window->layout.width)
 		window->layout.x += (window->layout.width - width)/2;
 	if (height < window->layout.height)
 		window->layout.y += (window->layout.height - height)/2;
-	window->client_width = width;
-	window->client_height = height;
 	window->layout.width = width;
 	window->layout.height = height;
 	// The first dimensions event gives us the footprint needed for placement.
@@ -255,7 +257,7 @@ static void window_handle_dimensions(void *data, struct river_window_v1 *obj, in
 			river_window_manager_v1_manage_dirty(window_manager_v1);
 		}
 		activity_pending(window);
-		if (canvas_grid) {
+		if (canvas_grid && !window->center_pending) {
 			canvas_place(window, window->canvas_anchor);
 			window->canvas_anchor = NULL;
 			struct Seat *seat;
@@ -278,7 +280,7 @@ static void window_handle_maximize_requested(void *data, struct river_window_v1 
 
 static void window_handle_unmaximize_requested(void *data, struct river_window_v1 *obj) {
 	struct Window *window = data;
-	if (window->snap == MAXIMIZE)
+	if (is_maximized(window))
 		set_snap(window, FREE);
 }
 
@@ -379,7 +381,7 @@ static void seat_handle_window_interaction(void *data, struct river_seat_v1 *obj
 	if (o && !seat->hover && (o->menu_window || o->menu_seat == seat)) {
 		o->menu_open = false;
 		o->menu_window = NULL;
-		o->confirm_exit = false;
+		o->power_menu = false;
 	}
 }
 
@@ -757,8 +759,15 @@ static void wm_handle_render_start(void *data, struct river_window_manager_v1 *w
 		step_slide(o);
 	}
 	struct Window *window;
-	wl_list_for_each(window, &wm.windows, link)
+	// All dimensions events for this frame have now arrived.
+	wl_list_for_each(window, &wm.windows, link) {
+		if (window->center_pending) {
+			center_dialog(window);
+			if (!window->center_pending)
+				river_window_manager_v1_manage_dirty(window_manager_v1);
+		}
 		river_window_v1_hide(window->obj);
+	}
 
 	struct Space *space;
 	wl_list_for_each(space, &wm.spaces, link)

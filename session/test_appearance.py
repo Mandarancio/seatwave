@@ -66,6 +66,21 @@ class TestAppearance(unittest.TestCase):
             widgets = [key for side in appearance.SIDES for key in bar[side]]
             self.assertCountEqual(widgets, appearance.WIDGETS.keys())
 
+    def test_power_widget_upgrade_and_removal(self):
+        for settings in (True, False):
+            old = deepcopy(appearance.DEFAULT_BAR)
+            old["right"].remove("custom/power")
+            if not settings:
+                old["right"].remove("custom/settings")
+            profiles = {"*": {"bars": [old]}, "DP-1": {"bars": [dict(old, right=["clock"])]}}
+            upgraded = appearance.profiles({"panel_profiles": profiles})
+            right = upgraded["*"]["bars"][0]["right"]
+            self.assertEqual(right[right.index("custom/lock")+1], "custom/power")
+            self.assertEqual(upgraded["DP-1"], profiles["DP-1"])
+            right.remove("custom/power")
+            appearance.update(panel_profiles=upgraded)
+            self.assertEqual(appearance.profiles(appearance.read()), profiles)
+
     def test_legacy_layout_and_display_overrides(self):
         appearance.update(pins=[], position="bottom", height=36)
         layouts = appearance.profiles(appearance.read())

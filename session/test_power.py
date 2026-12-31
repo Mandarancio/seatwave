@@ -1,5 +1,6 @@
 """Simulate supply, display and lid changes without touching hardware."""
 from pathlib import Path
+import runpy
 import tempfile
 import unittest
 from unittest.mock import patch, call
@@ -19,6 +20,22 @@ class PowerTest(unittest.TestCase):
         for key, value in values.items():
             (path / key).write_text(value)
         return path
+
+    @patch("subprocess.run")
+    def test_power_menu_actions(self, run):
+        request = runpy.run_path(str(Path(__file__).with_name("seatwave-power")))["request"]
+        run.return_value.returncode = 0
+        for action in ("suspend", "hibernate", "reboot", "poweroff"):
+            self.assertEqual(request(action), 0)
+            run.assert_called_once_with(["systemctl", action], capture_output=True, text=True)
+            run.reset_mock()
+        self.assertEqual(request("cancel"), 2)
+        run.assert_not_called()
+        run.return_value.returncode = 1
+        run.return_value.stderr = "Hibernation unavailable"
+        with patch("sys.stderr"):
+            self.assertEqual(request("hibernate"), 1)
+        run.assert_called_with(["notify-send", "--", "Hibernate failed", "Hibernation unavailable"])
 
     def test_supply(self):
         self.assertEqual(power.source(self.root), "ac")

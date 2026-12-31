@@ -160,6 +160,9 @@ enum ActionId {
 	PAIR_WINDOWS,
 	LOCK_SESSION,
 	SCREENSHOT,
+	ZOOM_IN,
+	ZOOM_OUT,
+	ZOOM_RESET,
 	CLAIM,
 	RELEASE,
 	SHARE,
@@ -221,13 +224,16 @@ void palette_update(struct Palette *p, struct Seat *s, GPtrArray *apps) {
 	                                "Group or ungroup windows",
 	                                "Lock session",
 	                                "Take screenshot",
+	                                "Zoom in on Canvas",
+	                                "Zoom out on Canvas",
+	                                "Reset Canvas zoom",
 	                                "Claim Canvas display",
 	                                "Release Canvas display",
 	                                "Allow handoff and followers",
 	                                "Stop sharing Canvas",
 	                                "Stop following"};
 	for (int i = 0; i < G_N_ELEMENTS(actions); i++) {
-		if ((i == UNDO && !s->undo) || (i >= CLAIM && !canvas_grid) || (i == CLAIM && s->camera) ||
+		if ((i == UNDO && !s->undo) || (i >= ZOOM_IN && !canvas_grid) || (i == CLAIM && s->camera) ||
 		    (i > CLAIM && !s->camera) || (i == UNFOLLOW && !s->camera->follow) ||
 		    (i == SHARE && s->receive_windows) || (i == STOP_SHARE && !s->receive_windows) ||
 		    (i == PAIR_WINDOWS && (mosaic || scroll_mode)) ||
@@ -373,6 +379,11 @@ bool palette_run(struct Seat *s, struct Result *r, GPtrArray *apps) {
 		case SCREENSHOT:
 			binding_spawn(s,
 			              (union Arg){.v = (char *[]){"seatwave-screenshot", "full", s->name, NULL}});
+			break;
+		case ZOOM_IN:
+		case ZOOM_OUT:
+		case ZOOM_RESET:
+			binding_canvas_zoom(s, (union Arg){.i = r->id == ZOOM_IN ? 1 : r->id == ZOOM_OUT ? -1 : 0});
 			break;
 		case CLAIM:
 		case UNFOLLOW:

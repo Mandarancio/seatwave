@@ -15,6 +15,7 @@ gi.require_version("Gdk", "4.0")
 from gi.repository import Gtk4LayerShell as Layer, Gtk, Gdk, Gio, GLib, Pango
 import appearance as style
 from wallpaper import background, lock_background, CanvasBackground
+from canvas import Zoom
 from panel_status import Panels
 from notifications import Notifications
 
@@ -110,6 +111,10 @@ class Desktop:
         self.pending = None
         self.panels = Panels()
         self.backgrounds = {}
+        self.zoom = Zoom()
+        self.zoom_target = {}
+        self.zoom_timer = None
+        app.connect("shutdown", self.reset_zoom)
         self.view_path = self.panels.path.parent / "canvas" / "view.json"
         self.view_path.parent.mkdir(parents=True, exist_ok=True)
         self.view_monitor = Gio.File.new_for_path(str(self.view_path.parent)).monitor_directory(
@@ -162,7 +167,27 @@ class Desktop:
             view = views.get(name)
             if view:
                 area.move(view["x"], view["y"])
+        # Coalesce key repeats. Panning updates must never restart the timer.
+        target = {name: {"scale": v["scale"]} for name, v in views.items()
+                  if name in self.backgrounds and v.get("scale", 1) != 1}
+        if target != self.zoom_target:
+            self.zoom_target = target
+            if self.zoom_timer:
+                GLib.source_remove(self.zoom_timer)
+            self.zoom_timer = GLib.timeout_add(130 if target else 1, self.apply_zoom)
         return False
+
+    def apply_zoom(self):
+        self.zoom_timer = None
+        try:
+            self.zoom.update(self.zoom_target)
+        except (OSError, ValueError, KeyError, subprocess.TimeoutExpired) as error:
+            print(f"Canvas zoom unavailable: {error}", flush=True)
+        return False
+
+    def reset_zoom(self, *_):
+        self.zoom_target = {}
+        self.apply_zoom()
 
     def config_changed(self, watcher, file, other, event):
         if any(f and f.get_path() == str(style.PREFS) for f in (file, other)):

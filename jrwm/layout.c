@@ -178,6 +178,78 @@ void float_window(struct Window *window) {
 	r->y = b.y + (b.height - r->height)/2;
 }
 
+void set_dialog_parent(struct Window *w, struct Window *parent) {
+	uint64_t id = window_id(parent);
+	if (w->parent_id == id)
+		return;
+	w->parent_id = id;
+	w->dialog = parent != NULL;
+	w->center_pending = w->dialog;
+	if (!parent)
+		return;
+	w->floating = true;
+	if (!w->layout.width)
+		w->float_requested = true;
+
+	// The initial placement runs before River identifies the parent. Undo
+	// provisional cursor placement and prefer the seat using the parent.
+	w->origin_pending = w->has_origin = false;
+	w->canvas_anchor = NULL;
+	struct Seat *s, *owner = NULL, *initial = NULL;
+	wl_list_for_each(s, &wm.seats, link) {
+		if (seat_window(s) == w)
+			initial = s;
+		if (seat_window(s) == parent)
+			owner = s;
+	}
+	struct Window *previous = initial ? g_list_nth_data(initial->recent, 1) : NULL;
+	if (previous == parent)
+		owner = initial;
+	if (w->space != parent->space || (owner && initial != owner)) {
+		replace_window(w);
+		if (previous && owner && owner != initial && previous->space == initial->focused &&
+		    !previous->minimized && !previous->tab_hidden) {
+			initial->focused_window = previous;
+			initial->warp = false;
+		}
+		w->space = parent->space;
+		if ((owner || initial) && active_on_output(w->space))
+			seat_focus_window(owner ?: initial, w);
+	}
+}
+
+void center_dialog(struct Window *w) {
+	if (!w->center_pending || w->float_requested || !w->layout.width || !w->layout.height)
+		return;
+	struct Window *parent = find_window(w->parent_id);
+	struct Output *o = active_on_output(w->space);
+	if (!parent || parent->space != w->space) {
+		w->center_pending = false;
+		return;
+	}
+	if (!o || !parent->layout.width || !parent->layout.height || parent->center_pending)
+		return;
+	struct Rect a = parent->layout, *r = &w->layout;
+	int top = parent->csd && !parent->stack_id ? 0 : titlebar_height;
+	int title = w->csd ? 0 : titlebar_height;
+	r->x = a.x + (a.width-r->width)/2;
+	r->y = a.y + (a.height-r->height+title-top)/2;
+	if (!canvas_grid) {
+		struct Rect b = snap_rect(o->windowed, MAXIMIZE, w->csd);
+		r->x = CLAMP(r->x, b.x, b.x+MAX(0, b.width-r->width));
+		r->y = CLAMP(r->y, b.y, b.y+MAX(0, b.height-r->height));
+	}
+	w->center_pending = false;
+	struct Seat *s;
+	wl_list_for_each(s, &wm.seats, link) {
+		if (seat_window(s) != w)
+			continue;
+		if (canvas_grid && !wm.locked && camera_allowed(s, o))
+			canvas_reveal(w);
+		s->warp = true;
+	}
+}
+
 void replace_window(struct Window *window) {
 	struct Space *space = window->space;
 	struct Window *w, *replacement = NULL;
@@ -186,6 +258,11 @@ void replace_window(struct Window *window) {
 			replacement = w;
 			break;
 		}
+	}
+	if (window->parent_id) {
+		struct Window *parent = find_window(window->parent_id);
+		if (parent && parent->space == space && !parent->minimized && !parent->tab_hidden)
+			replacement = parent;
 	}
 	if (space->focused == window)
 		space->focused = replacement;
@@ -295,6 +372,10 @@ void toggle_tile(struct Window *w) {
 		restore_float(w);
 }
 
+bool is_maximized(struct Window *w) {
+	return w->snap == MAXIMIZE || (canvas_grid && w->canvas_restore.width > 0);
+}
+
 void set_snap(struct Window *w, enum Snap snap) {
 	if (snap != FREE && fixed_size(w))
 		return;
@@ -303,6 +384,10 @@ void set_snap(struct Window *w, enum Snap snap) {
 	if (!canvas_grid)
 		leave_group(w);
 	w->exit_fullscreen = w->fullscreen || w->fake_fullscreen;
+	if (canvas_grid && canvas_window(w)) {
+		canvas_maximize(w, snap == MAXIMIZE);
+		return;
+	}
 	if (snap != FREE && snap != MAXIMIZE) {
 		if (mosaic) {
 			struct Window *other;
@@ -318,7 +403,6 @@ void set_snap(struct Window *w, enum Snap snap) {
 		return;
 	}
 	if (snap == FREE) {
-		canvas_restore_neighbors(w);
 		if (w->return_to_tile) {
 			w->floating = w->return_to_tile = false;
 			w->snap = w->tile_slot;
@@ -327,13 +411,8 @@ void set_snap(struct Window *w, enum Snap snap) {
 		}
 		return;
 	}
-	if (w->floating && w->snap == FREE) {
+	if (w->floating && w->snap == FREE)
 		w->restore = w->layout;
-		if (canvas_window(w) && active_on_output(w->space)) {
-			struct Rect b = w->space->output->windowed;
-			canvas_resize(w, snap_rect(b, MAXIMIZE, w->csd && !w->stack_id), true);
-		}
-	}
 	w->return_to_tile = snap == MAXIMIZE && (!w->floating || w->return_to_tile);
 	w->floating = true;
 	w->float_requested = false;
@@ -644,7 +723,7 @@ extern void manage_seat_focus(struct Seat *seat) {
 	}
 	struct Window *focus = seat_window(seat);
 
-	if ((seat->warp || seat->reveal_focus) && focus && !seat->op_window && !wm.locked &&
+	if ((seat->warp || seat->reveal_focus) && focus && !focus->center_pending && !seat->op_window && !wm.locked &&
 	    camera_allowed(seat,active_on_output(focus->space)))
 		canvas_reveal(focus);
 	seat->reveal_focus = false;
@@ -676,7 +755,7 @@ extern void manage_seat_focus(struct Seat *seat) {
 
 	// Warp the pointer to the focused window
 	if (pointer_follows_focus && seat->warp && !wm.locked && !seat->ls_focused &&
-	    !seat->op_window && focus && !(focus->float_requested && (canvas_grid || focus->has_origin)) && active_on_output(focus->space)) {
+	    !seat->op_window && focus && !focus->center_pending && !(focus->float_requested && (canvas_grid || focus->has_origin)) && active_on_output(focus->space)) {
 		struct Rect r = focus->layout;
 		// New floating windows are centred after their first dimensions event.
 		if (focus->fullscreen || !r.width || !r.height)
@@ -805,11 +884,6 @@ void manage_pointer_op(struct Seat *s) {
 			goto finish;
 		}
 		bool snapped = !w->floating || w->snap != FREE;
-		if (canvas_grid && snapped) {
-			canvas_restore_neighbors(w);
-			if (w->restore.width > 0)
-				w->layout = w->restore;
-		}
 		w->floating = true;
 		w->return_to_tile = false;
 		w->snap = FREE;
@@ -826,7 +900,7 @@ void manage_pointer_op(struct Seat *s) {
 		if (s->op_edges) {
 			struct Rect resized = constrain_size(w, resize_rect(r, s->op_edges, dx, dy), s->op_edges);
 			if (canvas_window(w))
-				canvas_resize(w, resized, false);
+				canvas_resize(w, resized);
 			else if (in_strip(w))
 				scroll_resize(s, resized);
 			else {
@@ -956,7 +1030,7 @@ extern void manage_space(struct Space *space) {
 		if (window->floating) {
 			if (window->snap != FREE && (!mosaic || window->snap == MAXIMIZE))
 				window->layout = snap_rect(output->windowed, window->snap, window->csd && !window->stack_id);
-			bool max = window->snap == MAXIMIZE;
+			bool max = is_maximized(window);
 			if (max != window->maximized) {
 				if (max) river_window_v1_inform_maximized(window->obj);
 				else river_window_v1_inform_unmaximized(window->obj);

@@ -38,7 +38,7 @@ void panel_read(void) {
 	    "{\"panel_profiles\":{\"*\":{\"bars\":[{"
 	    "\"left\":[\"apps\",\"workspace\",\"pins\",\"tasks\"],\"center\":[],"
 	    "\"right\":[\"tray\",\"network\",\"bluetooth\",\"brightness\",\"pulseaudio\",\"battery\",\"custom/notifications\","
-	    "\"quick\",\"custom/settings\",\"custom/lock\",\"desktop\",\"clock\"]}]}}}");
+	    "\"quick\",\"custom/settings\",\"custom/lock\",\"custom/power\",\"desktop\",\"clock\"]}]}}}");
 	const char *style = json_object_get_string(json_object_object_get(preferences, "decoration_style"));
 	titlebar_height = !g_strcmp0(style, "adwaita") ? ADWAITA_TITLE : COMPACT_TITLE;
 	json_object *motion = json_object_object_get(preferences, "animations");
@@ -178,7 +178,7 @@ void canvas_publish(void) {
 		json_object *view = json_object_new_object();
 		json_object_object_add(view, "x", json_object_new_int64(o->canvas_x - (o->active ? o->active->shift_x : 0)));
 		json_object_object_add(view, "y", json_object_new_int64(o->canvas_y - (o->active ? o->active->shift_y : 0)));
-		json_object_object_add(view, "scale", json_object_new_double(1.));
+		json_object_object_add(view, "scale", json_object_new_double(1. + o->zoom_step/8.));
 		json_object_object_add(state, o->connector, view);
 	}
 	const char *data = json_object_to_json_string(state);

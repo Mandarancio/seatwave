@@ -299,7 +299,7 @@ extern void binding_snap(struct Seat *seat, union Arg arg) {
 	if (!w)
 		return;
 	enum Snap target = arg.i;
-	if (target == MAXIMIZE && w->snap == MAXIMIZE)
+	if (target == MAXIMIZE && is_maximized(w))
 		target = FREE;
 	set_snap(w, target);
 	seat->warp = true;
@@ -322,9 +322,6 @@ extern void binding_change_main_depth(struct Seat *seat, union Arg arg) {
 }
 
 static struct Rect focus_bounds(struct Window *w) {
-	// A maximized canvas client still occupies its original place on the map.
-	if (canvas_grid && w->snap == MAXIMIZE && w->restore.width > 0)
-		return w->restore;
 	if (!canvas_grid && !w->floating && w->space->layout == tiled_layout && w->tile.width > 0)
 		return w->tile;
 	return w->layout;
@@ -583,7 +580,7 @@ extern void init_xkb_bindings(struct Seat *seat) {
 		    b->dispatch == binding_change_main_depth || b->dispatch == binding_move_next ||
 		    b->dispatch == binding_move_prev || (b->dispatch == binding_snap && b->arg.i != MAXIMIZE)))
 			continue;
-		if (!canvas_grid && (b->dispatch == binding_pan ||
+		if (!canvas_grid && (b->dispatch == binding_pan || b->dispatch == binding_canvas_zoom ||
 		    (b->dispatch == binding_view && b->arg.i == VIEW_CANVAS)))
 			continue;
 		if (static_spaces == 1 && b->action && g_str_has_suffix(b->action, "workspace"))

@@ -22,8 +22,8 @@ struct Window *find_window(uint64_t id) {
 }
 
 struct State {
-	uint64_t id, space, group, revision, previous, push_owner;
-	int push_x, push_y;
+	uint64_t id, space, group, revision, previous;
+	struct Rect canvas_restore;
 	unsigned stack_id;
 	bool reordered, tab_hidden;
 	struct Rect layout, restore, pair_home, preferred;
@@ -76,9 +76,7 @@ static struct State capture(struct Window *w) {
 	    .previous = window_id(previous_window(w)),
 	    .layout = w->layout,
 	    .restore = w->restore,
-	    .push_owner = w->push_owner,
-	    .push_x = w->push_x,
-	    .push_y = w->push_y,
+	    .canvas_restore = w->canvas_restore,
 	    .pair_home = w->pair_home,
 	    .preferred = w->preferred,
 	    .snap = w->snap,
@@ -104,7 +102,7 @@ static struct State capture(struct Window *w) {
 static bool changed(struct State a, struct State b) {
 	return a.space != b.space || a.group != b.group || a.stack_id != b.stack_id || a.tab_hidden != b.tab_hidden ||
 	       a.paused != b.paused || a.floating != b.floating ||
-	       a.snap != b.snap || a.minimized != b.minimized || a.detached != b.detached ||
+	       a.canvas_restore.width != b.canvas_restore.width || a.snap != b.snap || a.minimized != b.minimized || a.detached != b.detached ||
 	       a.row != b.row || a.row_weight != b.row_weight || a.order != b.order || a.width != b.width || a.weight != b.weight || a.slot != b.slot ||
 	       (!a.floating && (a.split != b.split || a.bottom != b.bottom || a.depth != b.depth)) ||
 	       (a.floating && !scroll_mode && !mosaic &&
@@ -227,9 +225,7 @@ void binding_undo(struct Seat *s, union Arg arg) {
 					w->layout.y += a.pan_y - p->output->canvas_y;
 				}
 				w->restore = a.restore;
-				w->push_owner = a.push_owner;
-				w->push_x = a.push_x;
-				w->push_y = a.push_y;
+				w->canvas_restore = a.canvas_restore;
 				w->preferred = a.preferred;
 				w->floating = a.floating;
 				w->snap = a.snap;

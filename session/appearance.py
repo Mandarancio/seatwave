@@ -25,7 +25,7 @@ WIDGETS = {
     "brightness": "Brightness", "bluetooth": "Bluetooth",
     "network": "Network", "pulseaudio": "Volume", "battery": "Battery",
     "custom/notifications": "Notifications", "custom/lock": "Lock",
-    "custom/settings": "Settings", "quick": "Quick settings",
+    "custom/power": "Power menu", "custom/settings": "Settings", "quick": "Quick settings",
 }
 LEGACY_BAR = {
     "left": ["pins", "custom/settings"], "center": ["clock"],
@@ -35,7 +35,7 @@ LEGACY_BAR = {
 DEFAULT_BAR = {
     "left": ["apps", "workspace", "pins", "tasks"], "center": [],
     "right": ["tray", "network", "bluetooth", "brightness", "pulseaudio", "battery", "custom/notifications",
-              "quick", "custom/settings", "custom/lock", "desktop", "clock"],
+              "quick", "custom/settings", "custom/lock", "custom/power", "desktop", "clock"],
     "height": 44, "position": "bottom", "clock12": False, "compact": False,
 }
 DEFAULTS = {
@@ -97,6 +97,7 @@ def read():
 def update(**changes):
     prefs = read()
     if "panel_profiles" in changes:
+        changes["power_widget_configured"] = True
         for key in LEGACY_BAR:
             prefs.pop(key, None)
     if changes.get("scroll"):
@@ -126,6 +127,15 @@ def profiles(prefs):
             layout["bars"] = [dict(deepcopy(DEFAULT_BAR), enabled=False)]
         task = layout.pop("taskbar", None)
         if task is None:
+            # Upgrade only the two previous stock bar layouts. Once the user
+            # saves a layout, respect removal of the power button.
+            if not prefs.get("power_widget_configured") and len(layout["bars"]) == 1:
+                bar = layout["bars"][0]
+                for omitted in ({"custom/power"}, {"custom/power", "custom/settings"}):
+                    right = [key for key in DEFAULT_BAR["right"] if key not in omitted]
+                    if bar == dict(DEFAULT_BAR, right=right):
+                        bar["right"].insert(right.index("custom/lock")+1, "custom/power")
+                        break
             continue
         left = ["apps"] if task.get("apps", True) else []
         right = ["desktop"] if task.get("desktop", True) else []

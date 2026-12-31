@@ -52,17 +52,7 @@ static void inherit_slot(struct Window *w, struct Window *front) {
 		w->strip_width = front->strip_width;
 	}
 	w->pair_home = front->pair_home;
-	if (canvas_grid) {
-		w->push_owner = front->push_owner;
-		w->push_x = front->push_x;
-		w->push_y = front->push_y;
-		if (front->snap == MAXIMIZE) {
-			struct Window *p;
-			wl_list_for_each(p, &wm.windows, link)
-				if (p->push_owner && p->push_owner == window_id(front))
-					p->push_owner = window_id(w);
-		}
-	}
+	w->canvas_restore = front->canvas_restore;
 }
 
 static void set_group(struct Window *w, unsigned id) {

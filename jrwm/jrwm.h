@@ -93,6 +93,7 @@ struct Output {
 	int64_t canvas_x, canvas_y;
 	struct Rect viewport;
 	double ui_scale;
+	int zoom_step, zoom_base_width;
 	struct Seat *pilot;
 	struct Output *follow;
 	int64_t pan_id;
@@ -102,7 +103,8 @@ struct Output {
 	int category, selection, columns, page_size;
 	char query[128];
 	struct Seat *menu_seat;
-	bool menu_open, confirm_exit;
+	bool menu_open, power_menu;
+	int power_confirm;
 	struct Window *menu_window;
 
 	struct Seat *swipe_seat;
@@ -165,14 +167,15 @@ struct Window {
 	int strip_width, strip_order, strip_row, strip_weight;
 	bool strip_saved;
 	struct Window *canvas_anchor;
-	uint64_t push_owner;
-	int push_x, push_y;
+	struct Rect canvas_restore; // Position relative to the expanded window.
 	struct Rect preferred, manual_layout;
 	enum Snap manual_snap;
 	bool manual_floating, manual_return;
 	int min_width, min_height, max_width, max_height;
 	int client_width, client_height;
-	bool dialog, detached, packed;
+	int64_t scale_change_until;
+	bool dialog, detached, packed, center_pending;
+	uint64_t parent_id;
 	struct Space *mosaic_home;
 	struct Space *home;
 	struct Rect home_layout, home_restore;
@@ -367,8 +370,9 @@ void canvas_swipe(struct Space *, int, int);
 void canvas_place(struct Window *, struct Window *);
 void canvas_sync(int previous_grid);
 bool canvas_held(struct Window *);
-void canvas_resize(struct Window *, struct Rect, bool maximizing);
-void canvas_restore_neighbors(struct Window *);
+void canvas_resize(struct Window *, struct Rect);
+bool is_maximized(struct Window *);
+void canvas_maximize(struct Window *, bool);
 void canvas_move(struct Window *, int, int);
 void canvas_drop(struct Window *);
 void canvas_viewport(struct Output *);
@@ -378,6 +382,7 @@ void canvas_zoom(struct Navigation *, double, int, int);
 void canvas_fit(struct Seat *);
 void canvas_arrange(struct Seat *);
 bool canvas_offscreen(struct Window *);
+void binding_canvas_zoom(struct Seat *, union Arg);
 void binding_pan(struct Seat *, union Arg);
 void binding_view(struct Seat *, union Arg);
 void focus_from_overview(struct Seat *, struct Window *);
@@ -416,6 +421,8 @@ extern void place_output(struct Output *);
 void placement_origin(struct Window *, struct Seat *);
 extern void place_window(struct Window *);
 extern void float_window(struct Window *);
+void set_dialog_parent(struct Window *, struct Window *);
+void center_dialog(struct Window *);
 extern void place_seat(struct Seat *);
 
 // Called on deletion of objects

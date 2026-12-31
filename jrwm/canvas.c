@@ -64,7 +64,7 @@ struct Shift {
 
 // Resolve both axes from the same geometry. Each frame can be reached by
 // several paths through a cluster but must move at most once per axis.
-void canvas_resize(struct Window *w, struct Rect next, bool maximizing) {
+void canvas_resize(struct Window *w, struct Rect next) {
 	struct Rect a = footprint(w, w->layout), b = footprint(w, next);
 	// Left, right, top and bottom edge travel in logical pixels.
 	int delta[] = {b.x-a.x, b.x+b.width-a.x-a.width, b.y-a.y, b.y+b.height-a.y-a.height};
@@ -109,29 +109,31 @@ void canvas_resize(struct Window *w, struct Rect next, bool maximizing) {
 			continue;
 		p->layout.x += s->dx;
 		p->layout.y += s->dy;
-		if (maximizing) {
-			p->push_owner = window_id(w);
-			p->push_x = s->dx;
-			p->push_y = s->dy;
-		}
 	}
+	w->canvas_restore = (struct Rect){0};
 	w->layout = next;
 }
 
-// Reversing the original displacements avoids pulling unrelated windows
-// that only became neighbours after the maximize.
-void canvas_restore_neighbors(struct Window *w) {
-	if (!canvas_grid || w->snap != MAXIMIZE || w->tab_hidden)
+// Keep the window floating. A relative restore position follows pans,
+// group moves and resizes of adjacent windows without special handling.
+void canvas_maximize(struct Window *w, bool expand) {
+	struct Output *o = active_on_output(w->space);
+	if (!canvas_window(w) || !o || expand == (w->canvas_restore.width > 0))
 		return;
-	struct Window *p;
-	wl_list_for_each(p, &wm.windows, link) {
-		if (!p->push_owner || p->push_owner != window_id(w))
-			continue;
-		if (p->space == w->space && (!canvas_held(p) || same_group(w, p))) {
-			p->layout.x -= p->push_x;
-			p->layout.y -= p->push_y;
-		}
-		p->push_owner = 0;
+	if (expand) {
+		struct Rect target = snap_rect(o->windowed, MAXIMIZE, w->csd && !w->stack_id);
+		target = constrain_size(w, target, 0);
+		struct Rect saved = w->layout;
+		saved.x -= target.x;
+		saved.y -= target.y;
+		canvas_resize(w, target);
+		w->canvas_restore = saved;
+	} else {
+		struct Rect target = w->canvas_restore;
+		target.x += w->layout.x;
+		target.y += w->layout.y;
+		canvas_resize(w, constrain_size(w, target, 0));
+		w->canvas_restore = (struct Rect){0};
 	}
 }
 
@@ -261,7 +263,7 @@ void canvas_sync(int previous_grid) {
 	wl_list_for_each(w, &wm.windows, link) {
 		if (!canvas_grid) {
 			w->canvas_anchor = NULL;
-			w->push_owner = 0;
+			w->canvas_restore = (struct Rect){0};
 			if (!w->home)
 				continue;
 			if (w->space->focused == w && w->space != w->home)
@@ -286,7 +288,14 @@ void canvas_sync(int previous_grid) {
 			w->home_floating = w->floating;
 			w->home_snap = w->snap;
 			w->home_return = w->return_to_tile;
-			if (!w->floating) {
+			if (w->snap == MAXIMIZE && w->floating) {
+				if (w->restore.width > 0) {
+					w->canvas_restore = w->restore;
+					w->canvas_restore.x -= w->layout.x;
+					w->canvas_restore.y -= w->layout.y;
+				}
+				w->snap = FREE;
+			} else if (!w->floating) {
 				if (w->restore.width > 0)
 					w->layout = w->restore;
 				w->snap = FREE;
@@ -307,9 +316,6 @@ void canvas_sync(int previous_grid) {
 			w->space->layout_state = NULL;
 			w->space = o->active;
 			place = true;
-		}
-		if (!w->tab_hidden && w->snap == MAXIMIZE && w != w->space->focused) {
-			set_snap(w, FREE);
 		}
 		// Keep magnetic gaps exact, even when they fall between grid lines.
 		if (w->group && !w->pair_paused)
@@ -409,10 +415,6 @@ static void translate(struct Space *space, int dx, int dy, bool smooth) {
 	}
 	struct Window *w;
 	wl_list_for_each(w, &wm.windows, link) {
-		if (w->space == space && w->snap == MAXIMIZE) {
-			w->restore.x -= dx;
-			w->restore.y -= dy;
-		}
 		if (w->space == space && w->pair_paused) {
 			w->pair_home.x -= dx;
 			w->pair_home.y -= dy;
@@ -548,17 +550,49 @@ bool canvas_pinch_map(struct Seat *seat, double factor) {
 	return true;
 }
 
+// Output changes are expensive. Request absolute eighth steps relative to
+// the user's scale and wait for River's actual logical size before panning.
+void binding_canvas_zoom(struct Seat *seat, union Arg arg) {
+	if (!canvas_grid || wm.locked || seat->op_window || !seat->focused)
+		return;
+	struct Output *o = active_on_output(seat->focused);
+	if (!camera_allowed(seat, o) || !o->real.width)
+		return;
+	if (!o->zoom_base_width)
+		o->zoom_base_width = o->real.width;
+	o->zoom_step = arg.i ? CLAMP(o->zoom_step+arg.i, -2, 4) : 0;
+}
+
 void canvas_viewport(struct Output *o) {
 	struct Rect old = o->viewport, now = o->real;
 	o->viewport = now;
 	o->ui_scale = 1.;
 	if (!canvas_grid) {
+		o->zoom_step = o->zoom_base_width = 0;
 		o->canvas_x = o->canvas_y = 0;
 		return;
 	}
-	if (old.width && now.width && (old.x != now.x || old.y != now.y)) {
-		int dx = canvas_snap(old.x-now.x), dy = canvas_snap(old.y-now.y);
-		translate(o->active, dx, dy, false);
+	if (!old.width || !now.width)
+		return;
+	int dx = old.x-now.x, dy = old.y-now.y;
+	int cx = 0, cy = 0;
+	if (o->zoom_base_width) {
+		o->ui_scale = (double)o->zoom_base_width/now.width;
+		// Subtract rounded centers so repeated steps and resets never drift.
+		cx = old.width/2 - now.width/2;
+		cy = old.height/2 - now.height/2;
+		if (cx || cy) {
+			int64_t until = g_get_monotonic_time()+500000;
+			struct Window *w;
+			wl_list_for_each(w, &wm.windows, link)
+				if (w->space == o->active && canvas_window(w) && !canvas_held(w))
+					w->scale_change_until = until;
+		}
+		if (!o->zoom_step && now.width == o->zoom_base_width)
+			o->zoom_base_width = 0;
+	}
+	if (dx || dy || cx || cy) {
+		translate(o->active, dx+cx, dy+cy, false);
 		o->canvas_x -= dx;
 		o->canvas_y -= dy;
 	}
